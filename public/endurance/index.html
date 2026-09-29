@@ -1191,7 +1191,8 @@ H.gl.init = (canvas) => {
   G.ext.anisotropic = e('EXT_texture_filter_anisotropic');
   G.ext.floatBlend = e('EXT_float_blend');
   G.ext.clipControl = H.url.get('depth') === 'log' ? null : e('EXT_clip_control');
-  G.ext.timer = null;
+  // Note: timer queries are opt-in because they add some GPU/driver overhead and results arrive asynchronously.
+  G.ext.timer = H.url.flag('debug') || H.url.flag('gputime') ? e('EXT_disjoint_timer_query_webgl2') : null;
   G.ext.parallel = H.url.flag('noparallel') ? null : e('KHR_parallel_shader_compile');
   G.hdrFormat = G.ext.colorBufferFloat || G.ext.colorBufferHalfFloat ? gl.RGBA16F : gl.RGBA8;
   if (G.hdrFormat === gl.RGBA8) H.warn('no float color buffers; HDR falls back to RGBA8');
@@ -1575,6 +1576,65 @@ H.gl.drawFullscreen = () => {
   H.gl.stats.drawCalls++;
   H.gl.stats.tris++;
 };
+
+// Note: asynchronous per-pass GPU timing; disjoint samples are dropped and pending results are bounded.
+H.gl.gpuTime = (() => {
+  const pool = [], pending = [], ema = {}, order = [];
+  let frame = null, active = false, total = 0;
+  function query() { return pool.pop() || H.gl.ctx.createQuery(); }
+  function mark(label) {
+    const gl = H.gl.ctx, x = H.gl.ext.timer;
+    if (!x) return;
+    if (!frame) frame = [];
+    if (active) gl.endQuery(x.TIME_ELAPSED_EXT);
+    if (pending.length > 6) { active = false; return; }
+    const q = query();
+    gl.beginQuery(x.TIME_ELAPSED_EXT, q);
+    frame.push({ q, label });
+    active = true;
+  }
+  function collect() {
+    const gl = H.gl.ctx, x = H.gl.ext.timer;
+    while (pending.length) {
+      const f = pending[0];
+      if (!gl.getQueryParameter(f[f.length - 1].q, gl.QUERY_RESULT_AVAILABLE)) break;
+      pending.shift();
+      const disjoint = gl.getParameter(x.GPU_DISJOINT_EXT);
+      const sums = {};
+      let sum = 0;
+      for (const e of f) {
+        const ms = gl.getQueryParameter(e.q, gl.QUERY_RESULT) / 1e6;
+        sums[e.label] = (sums[e.label] || 0) + ms; sum += ms;
+        pool.push(e.q);
+      }
+      if (disjoint) continue;
+      for (const k in sums) {
+        if (!(k in ema)) { ema[k] = sums[k]; order.push(k); } else ema[k] = ema[k] * 0.9 + sums[k] * 0.1;
+      }
+      total = total ? total * 0.9 + sum * 0.1 : sum;
+    }
+  }
+  function endFrame() {
+    const gl = H.gl.ctx, x = H.gl.ext.timer;
+    if (!x) return;
+    if (active) gl.endQuery(x.TIME_ELAPSED_EXT);
+    active = false;
+    if (frame && frame.length) pending.push(frame);
+    frame = null;
+    collect();
+  }
+  function results() {
+    if (!H.gl.ext.timer) return null;
+    const out = { total: +total.toFixed(2) };
+    for (const k of order) out[k] = +ema[k].toFixed(2);
+    return out;
+  }
+  function line() {
+    if (!H.gl.ext.timer) return 'gpu n/a';
+    return `gpu ${total.toFixed(1)} ms: ` + order.map((k) => `${k} ${ema[k].toFixed(1)}`).join('  ');
+  }
+  return { mark, endFrame, results, line };
+})();
 
 H.gl.checkError = (label) => {
   const gl = H.gl.ctx;
@@ -5784,11 +5844,13 @@ H.render = (() => {
     const mods = H.modules;
 
     // Note: 0) preDraw hooks see the camera Frame UBO (e.g. the sky's env cube refresh); they bind their own FBO and state.
+    H.gl.gpuTime.mark('prepare');
     H.gl.uboUpload(ubo, 0);
     f.pass = 'prepare'; f.cascade = -1; f.planes = cam.planes; f.shadowVP = null;
     for (let k = 0; k < mods.length; k++) if (mods[k].preDraw) callHook(mods[k], 'preDraw', f);
 
     // Note: 1) shadow cascades.
+    H.gl.gpuTime.mark('shadow');
     bindShadowUnits(false);
     for (let i = 0; i < shadow.active; i++) {
       const u = uboShadow[i];
@@ -5806,6 +5868,7 @@ H.render = (() => {
     }
 
     // Note: 2) opaque HDR pass.
+    H.gl.gpuTime.mark('statics');
     H.gl.uboUpload(ubo, 0);
     bindShadowUnits(true);
     bindSceneCopies();
@@ -5816,12 +5879,15 @@ H.render = (() => {
     f.pass = 'opaque'; f.cascade = -1; f.planes = cam.planes; f.shadowVP = null;
     R.stats.staticsDrawn = drawStatics(false, cam.planes);
     drawDynamics(false, cam.planes);
-    if (DEBUG_GL) H.gl.checkError('opaque statics/dynamics');
+    if (DEBUG_GL && (R.stats.frames % 120) === 0) H.gl.checkError('opaque statics/dynamics');
+    H.gl.gpuTime.mark('modules');
     for (let k = 0; k < mods.length; k++) if (mods[k].drawOpaque) { stateOpaque(); callHook(mods[k], 'drawOpaque', f); }
     f.pass = 'sky';
+    H.gl.gpuTime.mark('sky');
     for (let k = 0; k < mods.length; k++) if (mods[k].drawSky) { stateSky(); callHook(mods[k], 'drawSky', f); }
 
     // Note: 3) copies for refraction / soft particles.
+    H.gl.gpuTime.mark('copy');
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, R.hdr.fb);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, R.copyFBO.fb);
     gl.blitFramebuffer(0, 0, R.width, R.height, 0, 0, R.width, R.height, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
@@ -5834,10 +5900,12 @@ H.render = (() => {
       sortedVersion = mods.length;
     }
     f.pass = 'transparent';
+    H.gl.gpuTime.mark('transp');
     for (let k = 0; k < sortedTransparent.length; k++) { stateTransparent(); callHook(sortedTransparent[k], 'drawTransparent', f); }
 
     // Note: 5) post to the canvas.
     f.pass = 'post';
+    H.gl.gpuTime.mark('post');
     statePost();
     let posted = false;
     if (H.post && typeof H.post.run === 'function') {
@@ -5845,6 +5913,7 @@ H.render = (() => {
     }
     if (!posted) R.fallbackPost();
     gl.bindVertexArray(null);
+    H.gl.gpuTime.endFrame();
 
     R.stats.drawCalls = H.gl.stats.drawCalls;
     R.stats.tris = H.gl.stats.tris;
@@ -5884,8 +5953,8 @@ void main() { o = vec4(tonemap(texture(uHdr, vUv).rgb, exposureValue()), 1.0); }
     R.stats.fps = 1000 / Math.max(1, R.stats.frameMs);
     if (R.dynamicResolution && !H.app.manual) {
       dynT += dt;
-      if (ms > 20) { dynSlow += dt; dynFast = 0; } else if (ms < 11) { dynFast += dt; dynSlow = Math.max(0, dynSlow - dt); } else { dynSlow = Math.max(0, dynSlow - dt * 0.5); dynFast = 0; }
-      if (dynSlow > 2 && R.renderScale > 0.6 + 1e-6) { R.renderScale = Math.max(0.6, +(R.renderScale - 0.1).toFixed(2)); dynSlow = 0; R.resize(true); }
+      if (ms > 16) { dynSlow += dt; dynFast = 0; } else if (ms < 11) { dynFast += dt; dynSlow = Math.max(0, dynSlow - dt); } else { dynSlow = Math.max(0, dynSlow - dt * 0.5); dynFast = 0; }
+      if (dynSlow > 2 && R.renderScale > 0.3 + 1e-6) { R.renderScale = Math.max(0.3, +(R.renderScale - 0.1).toFixed(2)); dynSlow = 0; R.resize(true); }
       else if (dynFast > 5 && R.renderScale < H.Q.renderScale - 1e-6) { R.renderScale = Math.min(H.Q.renderScale, +(R.renderScale + 0.1).toFixed(2)); dynFast = 0; R.resize(true); }
     }
   };
@@ -9981,7 +10050,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     mt(mb, 0xc9ced3, 0.35, 0.8);
     for (const y of [sy(22.8), sy(17.2)]) mb.tube([geo.cyl(wrapS(U(-9)) / R, y, R - 0.95), geo.cyl(wrapS(U(9)) / R, y, FR - 0.95)], 0.035, 6);
     mt(mb, 0xbfc5ca, 0.4, 0.3, 0, 3); bx(mb, U(liftU + 0.27), sy(liftY), 0.04, 0.8, 0.02, 2.2, FR);
-    mt(mb, 0x1b2127, 0.6); text(mb, 'LIFT ↑ DECK', plateM(U(liftU + 0.12), sy(liftY), 2.5, 't-', FR), 0.035);
+    mt(mb, 0x1b2127, 0.6); text(mb, 'LIFT ↑ RING DECK', plateM(U(liftU + 0.12), sy(liftY), 2.5, 't-', FR), 0.035);
     ob(U(1.65), sy(23.3), 11.2, 0.2, 11.5, FR, 'portal');
     ob(U(-0.5), sy(16.7), 9.0, 0.2, 11.5, FR, 'portal');
     ob(U(10.6), sy(16.7), 2.2, 0.2, 1.2, R, 'portal');
@@ -10365,6 +10434,10 @@ bool ring_inBuilding(float s, float y, float hgt) {
       ctx.fillStyle = S.ink; ctx.font = `300 34px ${S.sans}`; ctx.textBaseline = 'top';
       ctx.fillText('RING DECK · DIRECTORY', 28, 30);
       ctx.fillStyle = S.dim; ctx.font = `16px ${S.mono}`; ctx.fillText('ENDURANCE  ·  CREW 30  ·  10.5 KM', 28, 74);
+      ctx.fillStyle = S.accent; ctx.font = `600 20px ${S.sans}`;
+      ctx.fillText(k === 0 ? 'OPERATIONS CENTRE · SPOKE A · SECTOR 1' : 'FIRST STOP · OPERATIONS CENTRE · SPOKE A', 28, 108);
+      ctx.fillStyle = S.ink; ctx.font = `15px ${S.sans}`;
+      ctx.fillText(k === 0 ? 'Follow the Sector 1 signs to Operations.' : 'Follow the ring signs to SPOKE A, then Sector 1.', 28, 137);
       const cx = w / 2, cy0 = h / 2 + 40, r = 150;
       ctx.lineWidth = 26;
       for (let g = 0; g < 6; g++) {
@@ -10389,6 +10462,8 @@ bool ring_inBuilding(float s, float y, float hgt) {
       ctx.fillStyle = S.dim; ctx.font = `12px ${S.mono}`; ctx.fillText('HUB', cx, cy0 - 6);
       ctx.textAlign = 'left'; ctx.fillStyle = S.accent; ctx.font = `600 16px ${S.sans}`;
       ctx.fillText('● YOU ARE HERE · SPOKE ' + C.SPOKE_LABELS[k], 28, h - 44);
+      ctx.fillStyle = S.dim; ctx.font = `12px ${S.mono}`;
+      ctx.fillText('FIRST STORY STOP: OPERATIONS CENTRE · SECTOR 1 · SPOKE A', 28, h - 22);
     };
   }
   const hatches = [];
@@ -12201,6 +12276,7 @@ void main() {
     PA('life-support', 'Life support');
     PA('fabrication', 'Fabrication hall');
     PA('eva', 'Hull access · robots / cargo');
+    P('home-cabin', 'Home Core · sleeping cabin C-09', U(-28), 6.5, lookDir(SPORT - 28, 0, -1, 0), FR);
   }
   function addLabelsAndInteractions() {
     H.zone.addLabeler((p, zone) => {
@@ -13912,8 +13988,15 @@ window.__halcyonFile = "36-screens.js";
     }
     dot(cx, cy, 18, P.bg); ring(cx, cy, 18, P.rule, 1);
     for (let k = 0; k < 6; k++) { const th = C.SPOKE_THETA[k]; dot(cx + Math.cos(th) * R0, cy - Math.sin(th) * R0, 6, P.acc); text(C.SPOKE_LABELS[k], cx + Math.cos(th) * R0, cy - Math.sin(th) * R0 + 3, 7, '#fff', 700, 'center'); }
-    C.SEGMENT_PROGRAMS.forEach((p, i) => { const y = 42 + i * 25; text(String(i + 1), 164, y + 4, 13, P.acc, 300, 'left', true); text(p.toUpperCase(), 182, y, 7.5, P.ink, 600); text('SPOKE ' + C.SPOKE_LABELS[i] + ' → ' + C.SPOKE_LABELS[(i + 1) % 6], 182, y + 10, 6.3, P.dim, 500); });
-    foot('HOME CORE BELOW SECTOR 1 · PORTAL LIFTS');
+    card(160, 30, 190, 164, 'FIND OPERATIONS · SPOKE A');
+    text('CREW & OPS · SECTOR 1', 168, 58, 7, P.acc, 700, 'left', true);
+    text('RING DECK / OPERATIONS CENTRE', 168, 76, 6.4, P.ink, 600, 'left', true);
+    text('/ OPERATIONS / OPERATIONS CENTRE', 168, 91, 6.1, P.ink, 600, 'left', true);
+    text('CONSOLE', 168, 106, 6.4, P.ink, 600, 'left', true);
+    text('First pair = area and sector.', 168, 132, 5.8, P.dim, 500, 'left', true);
+    text('Slashes narrow the location.', 168, 144, 5.8, P.dim, 500, 'left', true);
+    text('Follow spoke arrows as you walk.', 168, 156, 5.8, P.dim, 500, 'left', true);
+    text('HOME CORE · PORTAL LIFTS', 168, 180, 5.6, P.dim, 600, 'left', true);
   });
   L('lobby', 'status', 0.5, false, (w, h) => {
     head('Station status');
@@ -40919,7 +41002,7 @@ uplink (TEXT): the neighbour the node currently uses as its uplink (primary or t
     id: 'COMMS-ENDPOINTS', rev: 1, title: 'Comms endpoints · buoy gateway G-2 and the shelf network', kind: 'service', terminal: 'doc.ops',
     covers: { equipment: ['comms.relay_a'] },
     sections: [
-      S(1, 'Buoy gateway G-2', `G-2 is a moored buoy gateway on the eastern continental shelf of Calliope-3 at 15° N, in 64 m of water. The expedition set it from entry probe EP-4 (entry probe kit, aeroshell 4 of 6) on D150; the mooring keeps it inside a 20 m watch circle, so its position is fixed. It is Endurance's only surface endpoint. Relay A passes over it several times a day (FLIGHT-OPS §1). Deployment and commissioning: records.log.buoy_g2_deploy.`),
+      S(1, 'Buoy gateway G-2', `G-2 is an external, moored buoy gateway on the eastern continental shelf of Calliope-3 at 15° N, in 64 m of water. It is not a ship location and cannot be reached by walking. The expedition set it from entry probe EP-4 (entry probe kit, aeroshell 4 of 6) on D150; the mooring keeps it inside a 20 m watch circle, so its position is fixed. It is Endurance's only surface endpoint. Relay A passes over it several times a day (FLIGHT-OPS §1). Deployment and commissioning: records.log.buoy_g2_deploy.`),
       S(2, 'Why only relay A', `G-2 carries a 10 W S-band radio with a low-gain patch antenna sized for relay A: 1 600 km away when overhead, about 3 400 km at the 15° elevation mask, where the link still closes with about 6 dB margin. Endurance is at least 11 500 km from the buoy even when directly overhead, and usually much farther: over three times the range, about 11 dB more path loss, below the receive threshold. Endurance also sees the site only about a third of the time. Every G-2 frame therefore reaches the ship through relay A, and a contact exists only while relay A is above the buoy horizon, in line of sight of the ship and inside the comms mast field of regard (COMMS-SERVICE §5).`),
       S(3, 'Shelf acoustic network', `An acoustic modem hangs on the mooring line below the float collar (9–14 kHz, about 5 km range, a few kbit/s). It listens to the expedition's ocean assets on the shelf channel: profiling floats F-1…F-9 and ocean probe OP-3. Frames heard between passes wait in the buoy buffer (256 MB) and go up at the next relay A pass; teleop commands travel the other way. G-2 forwards frames as received and does not check the origin field.\n\nShip registry endpoints: 1A buoy gateway G-2 · 21–29 floats F-1…F-9 · 31 probe OP-3.`),
       S(4, 'Drawing', [
@@ -42297,10 +42380,14 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
   // ------------------------------------------------------------ observatory
   rec({
     id: 'records.observatory.ionescu_log', type: 'OBS_LOG', title: 'Observing log · P. Ionescu · R-0931', category: 'observatory', evidence: true,
-    location: 'Observatory · CONTROL ROOM', readAt: ['info.labs'],
+    location: 'LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / IONESCU LOG', readAt: ['info.labs'],
     provenance: { source: 'observatory log (P. Ionescu)', t: at(209, 16, 10), note: 'Plates and log marked restricted by P. Ionescu D205 (NOTICE-SCI-11); not replicated.' },
     copies: ONE('store.observatory', at(209, 16, 10)),
     data: { text: [
+      'CONSULT AT: LABS · SECTOR 2 : RING DECK / SCIENCE WING / SCIENCE OFFICES / INFO LABS',
+      'SOURCE: LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / IONESCU LOG',
+      'COPY HELD: Observatory plate and log store · no replicated copy',
+      '',
       'D203  R-0931 opened: Thalia south limb, every opportunity, 40 s, same filter.',
       'D204  TL-118. Point source 1.8 px above the terminator. Checked derotator ghost positions: not a ghost.',
       'D205  TL-119. Same position relative to the limb. Thalia is half an orbit further on; the dot moved with it.',
@@ -42751,8 +42838,6 @@ window.__halcyonFile = "87-ops-ui.js";
     ['term.transport.prog', 'prog', 'Transport programming terminal · Spoke A', 'lobbyA', 'SPOKE A LOBBY', ['transport'], 0, 'transport'],
     ['info.medical', 'info', 'Medical Centre records terminal', 'medical', 'COUNSELING', [], 0, null],
     ['info.haven', 'info', 'Haven A records terminal', 'core', 'SHELTER COMMONS', [], 0, null],
-    // Note: PLOT: Haven A routine/status console for shelter watches (same routine authority as Ops, no editor).
-    ['term.ops.haven', 'altops', 'Haven A routine console', 'core', 'SHELTER COMMONS', ['routine'], 0, null],
     ['info.labs', 'info', 'Science offices records terminal', 'science', 'SCIENCE OFFICES', [], 1, null],
   ];
   // Note: equipment panels (spec §4): hardwired to one device, local readings and only the controls the hardware has; wing 'deck' = open ring deck at arc s.
@@ -43936,6 +44021,15 @@ window.__halcyonFile = "87-ops-ui.js";
     sel.open = sel.open || {};
     const keep = main.scrollTop;
     main.innerHTML = '';
+    const fault = recordsAt(t.id, (r) => r.id === 'records.ops.active_debris_report').find((x) => x.ok);
+    if (fault) {
+      const cue = el('div', { class: 'card', style: 'border-left: 4px solid #c28a00; margin-bottom: 12px' },
+        el('div', { class: 'mono', style: 'font-weight:700; color:#8b6100' }, 'ACTIVE FAULT · FIRST DIAGNOSTIC STOP'),
+        el('div', { style: 'margin-top:6px' }, 'THERMAL DOC · POWER / SECTOR 4 · Ring Deck · Machine Hall 1 · Control Room 1'),
+        el('div', { class: 'dim', style: 'margin-top:4px' }, 'Fabrication Hall is a later robot repair stage. Do not go there for this report.'),
+        el('button', { type: 'button', style: 'margin-top:8px', onclick: () => { S(t.id).rec = fault.r.id; switchView('records'); } }, 'Open active fault report'));
+      main.appendChild(cue);
+    }
     const pw = OPS.power && OPS.power.summary ? safe(() => OPS.power.summary(), null) : null;
     if (pw) {
       main.appendChild(sectionTitle('Power bus summary'));
@@ -44088,7 +44182,7 @@ window.__halcyonFile = "87-ops-ui.js";
   const CW_LAMP = { emergency: '#d93a2b', warning: '#f08c00', caution: '#e0bd12' };
   const cwApi = () => (OPS.cw && OPS.cw.active ? OPS.cw : null);
   // Note: the C&W acknowledge push-button fitted on each routine console desk (95-ops-controls places them, 90-ops-cw binds them).
-  const CW_ACK = { 'term.ops.main': 'cw.ack.ops_main', 'term.ops.alt': 'cw.ack.ops_alt', 'term.ops.haven': 'cw.ack.haven_a' };
+  const CW_ACK = { 'term.ops.main': 'cw.ack.ops_main', 'term.ops.alt': 'cw.ack.ops_alt' };
   function cwReach(t) { return !!(t && OPS.equip.get('cw.system') && reachable(t.node, 'cw.system')); }
   function updateCwStrip() {
     const b = ui.cws;
@@ -47666,7 +47760,8 @@ window.__halcyonFile = "90-ops-cw.js";
     const flash = list.some((x) => x.cls === a.cls && !x.acked);
     const label = DEF[a.code] ? DEF[a.code].label : a.code;
     const more = list.length - 1;
-    return { cls: a.cls, flash, id: a.id, text: CLS_TEXT[a.cls] + ' · ' + label + (a.where ? ' · ' + a.where : ''), title: a.title, count: list.length, more, unacked: list.filter((x) => !x.acked).length };
+    const response = list.some((x) => x.code === 'IMPACT' || x.code === 'TRIP') ? ' · REPORT: OPS · SPOKE A' : '';
+    return { cls: a.cls, flash, id: a.id, text: CLS_TEXT[a.cls] + ' · ' + label + (a.where ? ' · ' + a.where : '') + response, title: a.title, count: list.length, more, unacked: list.filter((x) => !x.acked).length };
   }
   // Note: true while an emergency is annunciated for either compartment a gate bounds (gate door lamps flash red).
   function gateEmergency(gi) {
@@ -54772,7 +54867,7 @@ window.__halcyonFile = "94-ops-campaign.js";
   const nextPulse = (t) => Math.ceil(daySec(t) / PULSE_S - 1e-9) * PULSE_S - O.clock.epochHour * 3600;
 
   // ------------------------------------------------------------ state (persisted under 'campaign')
-  const fresh = () => ({ v: 1, seed: null, beats: {}, pkg: {}, rel: {}, pred: {}, plates: [], tl: 120, cs: 0, series: {}, exp: [], visits: {}, flags: {}, spe: null, arcEnd: null, arcOutcome: null, sealImages: {} });
+  const fresh = () => ({ v: 1, seed: null, beats: {}, pkg: {}, rel: {}, pred: {}, plates: [], tl: 120, cs: 0, series: {}, exp: [], visits: {}, flags: {}, spe: null, arcEnd: null, arcOutcome: null });
   let S = fresh();
   const seen = new Set();
   const mark = (k, how) => { if (!S.beats[k]) S.beats[k] = { t: now(), how: how || '' }; };
@@ -54793,10 +54888,107 @@ window.__halcyonFile = "94-ops-campaign.js";
   const CREW30 = () => (O.content && O.content.CREW ? O.content.CREW : []);
   const section = (k) => CREW30().filter((c) => c.section === k).map((c) => c.short).join(', ');
   function buildRecords() {
+    rec({
+      id: 'records.ops.active_debris_report', type: 'LOG', title: 'Active fault report · sector 4 debris impact', category: 'log', evidence: false,
+      location: 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
+      readAt: ['term.ops.main', 'term.ops.alt'],
+      provenance: { source: 'live Operations fault trace and the D214 seeded debris event', t: 301, note: 'Current incident report; physical state remains the station record.' },
+      copies: OPSR(301),
+      data: { text: P([
+        'ACTIVE FAULT REPORT · debris impact · D214 10:05',
+        'The established impact has tripped sector 4 hull power and interrupted the thermal controller B data path.',
+        'The alarm is active. Damage, protective response and recovery state are reported by the live diagnostics and plant.',
+        '',
+        'FIRST DIAGNOSTIC STOP · THERMAL DOC · RING DECK · SECTOR 4',
+        'Do not go to Fabrication Hall or Hull Access for this report. Fabrication is a later robot-repair stage in Sector 6.',
+        '',
+        'EQUIPMENT ADDRESS',
+        'POWER · SECTOR 4 : RING DECK / MACHINE HALL 1 / CONTROL ROOM 1 / THERMAL DOC',
+        'DIAGNOSTIC REFERENCE: E-LINK-0217 · controller acknowledgement unavailable',
+        'MANUAL REFERENCE: CTRL-LINK §4.2; THERM-SERVICE §3',
+        '',
+        'Go to Thermal DOC first. Compare the controller link state with the independent loop B flow and temperature readings.',
+        'Find the sector/function on the corridor plate, MACHINE HALL 1 on the facade, CONTROL ROOM 1 at the door, then use the shared documentation index for THERMAL DOC.',
+        '',
+        'CONSULT AT: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
+        'SOURCE: live sector 4 fault and plant diagnostics',
+        'COPY HELD: Operations record store',
+      ]) },
+    });
+    rec({
+      id: 'records.ops.wayfinding', type: 'NOTICE', title: 'Ring directory and destination index', category: 'directory', evidence: false,
+      location: 'Spoke lobby directories; index copy at Operations Centre',
+      readAt: ['term.ops.main', 'term.ops.alt'],
+      provenance: { source: 'station directory and terminal location register', t: at(214, 10, 5), note: 'General navigation reference; no personal route or ship changes.' },
+      copies: OPSR(at(214, 10, 5)),
+      data: { text: P([
+        'WAYFINDING KEY',
+        'Address format: FUNCTION · SECTOR : LEVEL / FACILITY / ROOM / TERMINAL.',
+        'The first pair matches the corridor function/sector label. The slash-separated names narrow the place using level-entry, facade, door and console labels. Spoke letters and distance arrows are walking cues, not address fields.',
+        'On the Ring Deck, ring sectors run clockwise: 1 A–B CREW & OPS; 2 B–C LABS; 3 C–D HYDROPONICS; 4 D–E POWER; 5 E–F LIFE SUPPORT; 6 F–A FABRICATION.',
+        'FIRST STORY STOP: OPERATIONS CENTRE · CREW & OPS · SECTOR 1 · SPOKE A. From Home Core, take the lift to Ring Deck, then follow the posted spoke signs to A and the Sector 1 signs to Operations.',
+        'After Operations, follow the active fault report to Thermal DOC in Sector 4. Fabrication Hall and Hull Access are later destinations; do not use them for the opening debris report.',
+        'Use the general directory at any spoke lobby; follow the named spoke and posted arrows. Home Core, Garden, Deck −2 and Exterior name levels, not facilities.',
+        '',
+        'OPERATIONS · first story terminal',
+        'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
+        'OPERATIONS DOCUMENTATION: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / BRIEFING / OPERATIONS DOCUMENTATION TERMINAL',
+        'FLIGHT DIRECTOR: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / FLIGHT DIRECTOR / FLIGHT DIRECTOR CONSOLE',
+        '',
+        'THERMAL DOC · active debris report',
+        'POWER · SECTOR 4 : RING DECK / MACHINE HALL 1 / CONTROL ROOM 1 / THERMAL DOC',
+        '',
+        'SWITCHGEAR & STORAGE · optional repair support',
+        'POWER · SECTOR 4 : RING DECK / SWITCHGEAR & STORAGE / SWITCHGEAR / POWER PROGRAMMING TERMINAL',
+        '',
+        'AQUAPONICS & STORES · stock search',
+        'HYDROPONICS · SECTOR 3 : RING DECK / AQUAPONICS & STORES / OFFICE / STORES TERMINAL',
+        '',
+        'SPARES VAULT · DECK −2',
+        'FABRICATION · SECTOR 6 : DECK −2 / SPARES VAULT / — / STORES',
+        'ENTRY VIA: RING DECK / SECTOR 6 / SPARES VAULT · DECK −2 ↓',
+        '',
+        'FABRICATION HALL · LATER ROBOT-REPAIR STAGE · not the opening fault destination',
+        'FABRICATION · SECTOR 6 : RING DECK / FABRICATION HALL / ROBOT BAY / ROBOTICS PROGRAMMING TERMINAL',
+        '',
+        'HULL ACCESS · optional radiator or port survey',
+        'FABRICATION · SECTOR 6 : RING DECK / HULL ACCESS / LOCK CONTROL / HULL ACCESS PROGRAMMING TERMINAL',
+        '',
+        'OBSERVATORY · science records and observations',
+        'LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / OBSERVATORY PROGRAMMING TERMINAL',
+        'SCIENCE DOC: LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / SCIENCE DOC',
+        '',
+        'SCIENCE OFFICES · received records',
+        'LABS · SECTOR 2 : RING DECK / SCIENCE WING / SCIENCE OFFICES / INFO LABS',
+        '',
+        'GARDEN · optional visit via the existing spoke lift',
+        'HYDROPONICS · SECTOR 3 : GARDEN / SPOKE A / GARDEN KIOSK / —',
+        'Take the existing lift at Spoke A to the Garden stop; follow Garden level labels to the paths and Great Fountain.',
+        '',
+        'GROW HALL A · garden lighting',
+        'HYDROPONICS · SECTOR 3 : RING DECK / GROW HALL A / LED CONTROL / GROW HALL PROGRAMMING TERMINAL',
+        'WATER RECOVERY · fountain and misting schedules',
+        'LIFE SUPPORT · SECTOR 5 : RING DECK / WATER RECOVERY / PUMPS · FILTERS / WATER PROGRAMMING TERMINAL',
+        '',
+        'HOME CORE · Medical Centre (optional)',
+        'CREW & OPS · SECTOR 1 : HOME CORE / MEDICAL CENTRE / COUNSELING / MEDICAL RECORDS TERMINAL',
+        'ENTRY VIA: RING DECK / SECTOR 1 / HOME CORE PORTAL · HOME CORE · HAVEN A ↓',
+        '',
+        'HAVEN A · shelter commons',
+        'CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / SHELTER COMMONS / HAVEN A INFO',
+        'ENTRY VIA: RING DECK / SECTOR 1 / HOME CORE PORTAL · HOME CORE · HAVEN A ↓',
+        '',
+        'HAVEN D · optional archive detour',
+        'POWER · SECTOR 4 : DECK −2 / HAVEN D / ALT OPS / ALTERNATE OPS CONSOLE',
+        'ENTRY VIA: RING DECK / SECTOR 4 / HAVEN D · ALT OPS ↓',
+        '',
+        'The destination directory supplies names; it does not create access. If a route is closed, use another existing addressed branch.',
+      ]) },
+    });
     // Note: beat 1 · the running handover still assigns the next watch to absent people (rotation R-7 day 5 on D214).
     rec({
       id: 'records.watch.handover_d214', type: 'SCHEDULE', title: 'Watch handover sheet · D214 · rotation R-7 day 5', category: 'schedule', evidence: false,
-      location: 'Operations Centre · OPERATIONS', readAt: ['term.ops.main', 'term.ops.alt', 'term.ops.haven'],
+      location: 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE', readAt: ['term.ops.main', 'term.ops.alt'],
       provenance: { source: 'ctl.ops watch planner (handover sheet)', t: at(214, 6, 0), note: 'Printed by the planner at each handover; the sign-off field is manual.' },
       copies: OPSR(at(214, 6, 0)),
       data: { text: P([
@@ -54827,6 +55019,9 @@ window.__halcyonFile = "94-ops-campaign.js";
       copies: ONE('store.datahall_a', at(191, 8, 15)),
       data: { text: P([
         'ROBOT BAY · HOUSE RULES',
+        'CONSULT AT: FABRICATION · SECTOR 6 : RING DECK / FABRICATION HALL / ROBOT BAY / ROBOTICS PROGRAMMING TERMINAL',
+        'SOURCE: Fabrication Hall robot bay notice panel',
+        'COPY HELD: Data Hall A',
         '',
         '1. Service unit A is not sulking when she stops at a door. She is waiting for the door.',
         '   Ten minutes, then she brings the spare back and docks. Fix the door, not the robot.',
@@ -54846,6 +55041,11 @@ window.__halcyonFile = "94-ops-campaign.js";
       copies: ONE('store.datahall_a', at(188, 16, 40)),
       data: { text: P([
         'CL-2 LINK MODULE · for comms.service_connection_b (WO-3350)',
+        'ITEM ADDRESS: FABRICATION · SECTOR 6 : DECK −2 / SPARES VAULT / — / STORES',
+        'ENTRY VIA: RING DECK / SECTOR 6 / SPARES VAULT · DECK −2 ↓',
+        'CONSULT AT: HYDROPONICS · SECTOR 3 : RING DECK / AQUAPONICS & STORES / OFFICE / STORES',
+        'SOURCE: Spares Vault locker B handwritten label, transcribed at audit',
+        'COPY HELD: Data Hall A',
         'Bench test D188: pass. Serial on the bag, not on the module, sorry.',
         '',
         'If you are a robot: you know all this already.',
@@ -54866,6 +55066,10 @@ window.__halcyonFile = "94-ops-campaign.js";
       copies: [{ store: 'store.datahall_a', t: at(203, 11, 0) }, { store: 'store.ops_servers', t: at(203, 11, 0) }],
       data: { text: P([
         'CL-2 LINK MODULE · FAB JOB fab.jobs.link_module_cl2 (FAB-SERVICE §2)',
+        'CONSULT AT: HYDROPONICS · SECTOR 3 : RING DECK / AQUAPONICS & STORES / OFFICE / STORES',
+        'SOURCE: Fabrication Hall QA log · T. Varga',
+        'COPY HELD: Data Hall A; Operations servers',
+        'FABRICATION HALL: FABRICATION · SECTOR 6 : RING DECK / FABRICATION HALL / ROBOT BAY / ROBOTICS PROGRAMMING TERMINAL',
         '',
         'D161  unit 1  pass    150 min + QA',
         'D162  unit 2  FAIL    QA: connector solder voids. Board kit and feedstock gone. Kit 2 of 3 used.',
@@ -54881,11 +55085,17 @@ window.__halcyonFile = "94-ops-campaign.js";
     // Note: beat 5 · Kimura's gathering in the garden and the children's route.
     rec({
       id: 'records.notice.garden_evening_kimura', type: 'NOTICE', title: 'Notice · evening in the garden (U. Kimura)', category: 'notice', evidence: false,
-      location: 'Home Core · learning room', readAt: ['info.haven', 'term.ops.haven', 'term.ops.main'],
+      location: 'CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / LEARNING ROOM / HAVEN A INFO', readAt: ['info.haven', 'term.ops.main'],
       provenance: { source: 'learning room notice panel', t: at(205, 16, 0), note: 'Posted by U. Kimura.' },
       copies: ONE('store.haven_a', at(205, 16, 0)),
       data: { text: P([
         'EVENING IN THE GARDEN · every day 18:00–19:30',
+        'CONSULT AT: CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / LEARNING ROOM / HAVEN A INFO',
+        'SOURCE: Home Core learning room notice panel · U. Kimura',
+        'COPY HELD: Haven A shelter store',
+        'GARDEN: HYDROPONICS · SECTOR 3 : GARDEN / SPOKE A / GARDEN KIOSK / —',
+        'WATER RECOVERY: LIFE SUPPORT · SECTOR 5 : RING DECK / WATER RECOVERY / PUMPS · FILTERS / WATER PROGRAMMING TERMINAL',
+        'GROW HALL A: HYDROPONICS · SECTOR 3 : RING DECK / GROW HALL A / LED CONTROL · SEEDLINGS / GROW HALL PROGRAMMING TERMINAL',
         '',
         'Route for the children: Haven A portal → Spoke A lobby → lift to the garden stop →',
         'down the terrace path to the lower fountain. An adult rides the lift with them.',
@@ -54899,28 +55109,24 @@ window.__halcyonFile = "94-ops-campaign.js";
         '— U. Kimura',
       ]) },
     });
-    // Note: beat 7 · the dated witness-seal baseline on port B's external service cover.
+    // Note: port evidence uses the existing docking sequencer history; no physical witness seal or added local panel.
     rec({
-      id: 'records.docking.port_b_seal_baseline', type: 'LOG', title: 'Port B external service cover · witness seal WS-0417 (baseline)', category: 'log', evidence: true,
-      location: 'Hull Access', readAt: ['term.ops.main', 'term.ops.alt'],
-      provenance: { source: 'docking.sequencer maintenance record + crawler C survey image SURV-188-B2', t: at(188, 11, 20), note: 'Fitted during WO-3366 preparation; image taken by hull_crawler_c on the spindle survey.' },
+      id: 'records.docking.port_b_sequencer_baseline', type: 'LOG', title: 'Port B sequencer history · baseline', category: 'log', evidence: true,
+      location: 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE', readAt: ['term.ops.main', 'term.ops.alt'],
+      provenance: { source: 'docking sequencer maintenance history', t: at(188, 11, 20), note: 'Independent pre-D210 port-cycle record; not an external fixture.' },
       copies: [{ store: 'store.ops_servers', t: at(188, 11, 20) }, { store: 'store.datahall_a', t: at(188, 11, 25) }, { store: 'store.havend', t: at(188, 11, 35) }],
       data: { text: P([
-        'PORT B · EXTERNAL SERVICE COVER · WITNESS SEAL',
+        'PORT B · DOCKING SEQUENCER HISTORY',
+        'CONSULT AT: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
+        'SOURCE: ship docking sequencer maintenance history',
+        'COPY HELD: Operations servers; Data Hall A; Haven D data hall',
         '',
-        'D188 11:20  seal WS-0417 fitted across the outer-hatch manual release linkage   W. Hale',
-        '            The seal tape bridges the release lever and its keeper. Opening the outer',
-        '            hatch by any means (motor, manual lever, from either side) moves the lever',
-        '            and parts the tape. A parted seal cannot be re-joined; the number is printed',
-        '            across the join.',
-        'D188 11:40  baseline image SURV-188-B2 (crawler C, spindle survey)',
+        'D188 11:20  port B service and sequencer maintenance recorded; normal, closed',
+        'D188–D210  no port B open, cycle, transfer or pressure equalisation recorded',
+        'D210 02:40  no port B event coincident with the G-2 ingress blocks',
         '',
-        '   ┌──────────── service cover ────────────┐',
-        '   │   keeper ▐█▌══════ WS-0417 ══════▐█▌ lever│',
-        '   │            └──── tape intact ────┘      │',
-        '   └──────────────────────────────────────────┘',
+        'Compare this independent sequencer history with the port-state survey result and the Haven D stores log.',
         '',
-        'Re-inspect with DCK_CTL mission spindle_survey (crawler C) and compare.',
       ]) },
     });
     rec({
@@ -54930,6 +55136,10 @@ window.__halcyonFile = "94-ops-campaign.js";
       copies: ONE('store.havend', at(213, 6, 0)),
       data: { text: P([
         'HAVEN D · EVACUATION STORES (port B contingency)',
+        'CONSULT AT: POWER · SECTOR 4 : DECK −2 / HAVEN D / ALT OPS / ALTERNATE OPS CONSOLE',
+        'ENTRY VIA: RING DECK / SECTOR 4 / HAVEN D · ALT OPS ↓',
+        'SOURCE: Haven D evacuation stores panel daily seal check',
+        'COPY HELD: Haven D data hall',
         '',
         'Suit bags packed for 30 (26 adult, 4 child)   seals intact',
         'Portable oxygen, 30 × 6 h                     seals intact',
@@ -54941,11 +55151,14 @@ window.__halcyonFile = "94-ops-campaign.js";
     });
     rec({
       id: 'records.log.haven_a_stores_draw', type: 'LOG', title: 'Haven A stores · draw log D209', category: 'log', evidence: true,
-      location: 'Home Core · Haven A (shelter commons)', readAt: ['info.haven', 'term.ops.haven'],
+      location: 'CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / SHELTER COMMONS / HAVEN A INFO', readAt: ['info.haven'],
       provenance: { source: 'Haven A stores panel', t: at(209, 23, 35), note: 'Stores panel log as last written.' },
       copies: ONE('store.haven_a', at(209, 23, 35)),
       data: { text: P([
         'HAVEN A · STORES DRAW',
+        'CONSULT AT: CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / SHELTER COMMONS / HAVEN A INFO',
+        'SOURCE: Haven A stores panel · last written D209 23:35',
+        'COPY HELD: Haven A shelter store',
         '',
         'D209 21:40  water packs 30, meal packs 30             O. Walsh',
         'D209 22:05  dosimeters to chargers 26                 O. Walsh',
@@ -54956,21 +55169,20 @@ window.__halcyonFile = "94-ops-campaign.js";
       ]) },
     });
     rec({
-      id: 'records.notice.haven_a_console', type: 'NOTICE', title: 'Notice · Haven A routine console', category: 'notice', evidence: false,
-      location: 'Home Core · Haven A (shelter commons)', readAt: ['info.haven', 'term.ops.haven'],
+      id: 'records.notice.haven_a_shelter', type: 'NOTICE', title: 'Notice · using Haven A for shelter', category: 'notice', evidence: false,
+      location: 'CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / SHELTER COMMONS / HAVEN A INFO', readAt: ['info.haven'],
       provenance: { source: 'Haven A notice panel', t: at(190, 10, 0), note: 'E. Brandt.' },
       copies: ONE('store.haven_a', at(190, 10, 0)),
       data: { text: P([
-        'HAVEN A ROUTINE CONSOLE (term.ops.haven)',
+        'HAVEN A · SHELTER COMMONS',
         '',
-        'For shelter events. It shows caution & warning, contact windows, records and traces like',
-        'the Ops main console. It has no editor: prepare anything special at the specialist',
-        'terminals before you come down.',
-        'Power from the ' + sectorName(0) + ' bus, data through the ' + sectorName(0) + ' switch. If either is dark, so is this.',
+        'Prepare and Save observation or receiver programs at their existing specialist terminals before you travel here.',
         '',
-        'Shelter: the HAVEN A · SHELTER button beside this console (shelter_refuge).',
-        'Release: HAVEN A · RELEASE (release_refuge; it checks the ring dose rate first',
-        'and refuses while it is high).',
+        'Use the existing HAVEN A · SHELTER control at the shelter door. Installed refuge rules handle the automatic closure and services.',
+        'After the event, use the existing HAVEN A · RELEASE control only when its procedure reports a safe ring dose rate.',
+        '',
+        'ADDRESS: CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / SHELTER COMMONS / HAVEN A INFO',
+        'ENTRY VIA: RING DECK / SECTOR 1 / HOME CORE · HAVEN A ↓',
         '',
         '— E. Brandt',
       ]) },
@@ -54978,10 +55190,14 @@ window.__halcyonFile = "94-ops-campaign.js";
     // Note: beat 10 · Ionescu's plan: the experiment is hers, not a quest instruction.
     rec({
       id: 'records.observatory.ionescu_plan', type: 'OBS_LOG', title: 'Observing plan · P. Ionescu · R-0931 next', category: 'observatory', evidence: true,
-      location: 'Observatory · CONTROL ROOM', readAt: ['info.labs'],
+      location: 'LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / IONESCU LOG', readAt: ['info.labs'],
       provenance: { source: 'observatory log (P. Ionescu)', t: at(209, 16, 40), note: 'Restricted by P. Ionescu (NOTICE-SCI-11); not replicated.' },
       copies: ONE('store.observatory', at(209, 16, 40)),
       data: { text: P([
+        'CONSULT AT: LABS · SECTOR 2 : RING DECK / SCIENCE WING / SCIENCE OFFICES / INFO LABS',
+        'SOURCE: LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / IONESCU LOG',
+        'COPY HELD: Observatory plate and log store · no replicated copy',
+        '',
         'R-0931 · WHAT I WANT TO KNOW',
         '',
         'The 7F header listed TL-120 before I took it. Julien says he never sent the number.',
@@ -55013,7 +55229,7 @@ window.__halcyonFile = "94-ops-campaign.js";
         id: 'TIME-SYNC', rev: 3, title: 'Ship time distribution and timestamps', kind: 'service', terminal: 'doc.ops',
         sections: [
           S2(1, 'Master clock', 'ctl.ops supplies ship time and calendar from two caesium references; drift is below 1e-11.'),
-          S2(2, 'Who stamps what', 'Controllers resync every 10 min (<5 ms) and stamp Saves, runs, rule firings and received control events; receiver records <20 ms; observatory plates <50 ms; G-2 ingress <0.5 s.'),
+          S2(2, 'Who stamps what', 'Controllers resync every 10 min (<5 ms) and stamp Saves, runs, rule firings and received control events; receiver records <20 ms; observatory plates <50 ms; external G-2 ingress <0.5 s.'),
           S2(3, 'Comparing timestamps', 'AT rules start within 1 s; cross-clock order requires a difference beyond combined uncertainty: 2 s for receptions or plates against scheduled runs, 2.5 s for G-2 against aboard events.'),
         ],
       },
@@ -55032,7 +55248,7 @@ window.__halcyonFile = "94-ops-campaign.js";
         id: 'WATCH-PLAN', rev: 2, title: 'Shelter watch: consoles, host procedures and failure behaviour', kind: 'service', terminal: 'doc.lifesupport',
         covers: { interfaces: ['RAD_REF@1'] },
         sections: [
-          S2(1, 'Consoles', 'Haven A routine console is read-only; its SHELTER and RELEASE buttons run shelter_refuge or release_refuge for rad.refuge.home_core. Power/data use the ' + sectorName(0) + ' bus and switch.'),
+          S2(1, 'Existing shelter controls', 'Prepare and Save routines at existing specialist programming terminals. At Haven A, the existing SHELTER and RELEASE controls invoke shelter_refuge or release_refuge for rad.refuge.home_core; installed refuge rules perform automatic service actions.'),
           S2(2, 'Host procedures', 'Work runs on subsystem hosts: science, comms, lighting, water and life support; coordinate by AT schedule, reachable condition or received DONE event (OPS-LANG §13).'),
           S2(3, 'Failure behaviour', 'A failed or timed-out procedure stops issuing instructions, not machinery; encode required recovery as its own step or rule. Leaving optional science idle and the economical configuration in place is a valid failure plan.'),
           S2(4, 'Returning to normal', 'release_refuge checks ring dose and solar monitors before unsealing; post-watch lighting or water can wait on the same safe condition. Example:'),
@@ -55219,6 +55435,12 @@ window.__halcyonFile = "94-ops-campaign.js";
   function bundleE1() {
     const p = origPackageFor(0);
     const lines = String(p.body || '').split('\n');
+    lines.unshift(
+      'CONSULT AT: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
+      'SOURCE: external moored buoy gateway G-2 · endpoint 7F is not registered aboard Endurance',
+      'COPY HELD: onboard incoming archive · records.incoming',
+      ''
+    );
     const i = lines.findIndex((l) => /^FORMAT\s/.test(l));
     if (i >= 0) lines.splice(i, 1, lines[i] + ' · text, headers and reduced previews (essential)', BULK_LINE);
     return { title: p.title, sizeMB: BUNDLE_MB.E1, body: lines.join('\n') };
@@ -55228,6 +55450,10 @@ window.__halcyonFile = "94-ops-campaign.js";
     return {
       title: 'RX · relay A forward · plate ' + b[0] + ' full resolution (bulk)', sizeMB: b[2],
       body: P([
+        'CONSULT AT: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
+        'SOURCE: external moored buoy gateway G-2 · endpoint 7F is not registered aboard Endurance',
+        'COPY HELD: onboard incoming archive · records.incoming',
+        '',
         'ROUTING   buoy gateway G-2 → relay A forward · bulk block 7F-0412/' + b[0],
         'ORIGIN    endpoint 7F (not in ship registry)',
         'FORMAT    Endurance science archive plate, revision 6 · raw, 2048 × 3072 px, 16 bit, lossless',
@@ -55258,6 +55484,10 @@ window.__halcyonFile = "94-ops-campaign.js";
     f3[0] = f3[0].replace(/reduced$/, 'reduced preview (optical)');
     f3.push('  radio    relay A housekeeping receiver, same interval: narrow emission at the', '           1.42 GHz band edge from the direction of Thalia, not thermal');
     const body = P([
+      'CONSULT AT: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
+      'SOURCE: external moored buoy gateway G-2 · endpoint 7F is not registered aboard Endurance',
+      'COPY HELD: onboard incoming archive · records.incoming',
+      '',
       'ROUTING   buoy gateway G-2 → relay A forward · blocks 7F-0413 … 7F-0415 (essential set)',
       'ORIGIN    endpoint 7F (not in ship registry)',
       'FRAMES    3, 4, 5 (tail), 6, 7, 8, 10, 11 of 11 · 9 failed CRC at relay ingress',
@@ -55359,6 +55589,10 @@ window.__halcyonFile = "94-ops-campaign.js";
   function bundleP(key) {
     const pr = S.pred[key] || { rel: now(), sched: [] };
     const lines = [
+      'CONSULT AT: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
+      'SOURCE: external moored buoy gateway G-2 · endpoint 7F is not registered aboard Endurance',
+      'COPY HELD: onboard incoming archive · records.incoming',
+      '',
       'ROUTING   buoy gateway G-2 → relay A forward · block 7F-05' + String(Object.keys(S.pred).indexOf(key) + 1).padStart(2, '0'),
       'ORIGIN    endpoint 7F (not in ship registry)',
       'INGRESS   G-2 acoustic modem · ' + fmt(pr.rel) + '.0 (buoy clock ±0.5 s) · carrier: none seen',
@@ -55389,6 +55623,10 @@ window.__halcyonFile = "94-ops-campaign.js";
     return {
       title: 'RX · relay A forward · frame 9 of 11 (repeat)', sizeMB: 6.4,
       body: P([
+        'CONSULT AT: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
+        'SOURCE: external moored buoy gateway G-2 · endpoint 7F is not registered aboard Endurance',
+        'COPY HELD: onboard incoming archive · records.incoming',
+        '',
         'ROUTING   buoy gateway G-2 → relay A forward · block 7F-0414/9R',
         'ORIGIN    endpoint 7F (not in ship registry)',
         'INGRESS   G-2 acoustic modem · ' + fmt(rel) + '.0 (buoy clock ±0.5 s) · carrier: none seen',
@@ -55427,6 +55665,10 @@ window.__halcyonFile = "94-ops-campaign.js";
     return {
       title: 'RX · relay A forward · reply block (R-0931)', sizeMB: 2.8,
       body: P([
+        'CONSULT AT: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
+        'SOURCE: external moored buoy gateway G-2 · endpoint 7F is not registered aboard Endurance',
+        'COPY HELD: onboard incoming archive · records.incoming',
+        '',
         'ROUTING   buoy gateway G-2 → relay A forward · block 7F-0601',
         'ORIGIN    endpoint 7F (not in ship registry)',
         'INGRESS   G-2 acoustic modem · ' + fmt(rel) + '.0 (buoy clock ±0.5 s) · carrier: none seen',
@@ -55743,27 +55985,6 @@ window.__halcyonFile = "94-ops-campaign.js";
       const e1 = O.net.get(link), e2 = O.net.get(link + '~b2');
       if (e1 && e2 && S.beats.b3 && O.net.usable(e1) && O.net.usable(e2)) mark('b8', 'both control links usable');
     }
-    // Note: port B cover imaging follows the crawler's own spindle survey record (same survey, same camera).
-    if (O.recordStores && O.recordStores.append) {
-      for (const r of O.records.list((x) => x.type === 'SURVEY' && x.data && x.data.zone === 'ext.spindle' && !S.sealImages[x.id])) {
-        S.sealImages[r.id] = true;
-        const res = O.recordStores.append('store.ops_servers', { type: 'SURVEY_IMAGE', prefix: 'port_b_cover', category: 'log', evidence: true, title: 'Survey image · port B external service cover · ' + fmt(r.provenance.t), source: (r.data && r.data.robot) || 'hull_crawler_c', t: r.provenance.t, note: 'camera frame from ' + r.id, readAt: ['term.ops.main', 'term.ops.alt', 'term.ops.haven'], sizeMB: 1.2, body: P([
-          'PORT B · EXTERNAL SERVICE COVER · crawler camera, spindle survey (' + r.id + ')',
-          '',
-          '   ┌──────────── service cover ────────────┐',
-          '   │   keeper ▐█▌══════ WS-0417 ══════▐█▌ lever│',
-          '   │            └──── tape intact ────┘      │',
-          '   └──────────────────────────────────────────┘',
-          '',
-          'Seal WS-0417 in place across the outer-hatch release linkage; number legible, tape',
-          'unbroken at the join. Lever at rest against its keeper.',
-          'Compared with baseline SURV-188-B2 (D188 11:40): no change visible.',
-          'The outer hatch has not been opened since D188 by any means that moves the lever.',
-          'This image says nothing about other ways off the ship.',
-        ]) });
-        if (res && res.ok) mark('b7', 'port B cover image ' + res.id);
-      }
-    }
   }
   // Note: beat 11 bookkeeping reads only the environment model, the refuge and the player's compartment.
   function refugeRead(f) { const d = O.equip.get('rad.refuge.home_core'); if (!d || !d.impl || !d.impl.read) return null; try { const s = d.impl.read(f, { local: 'campaign' }); return s ? (s.v !== undefined ? s.v : s) : null; } catch (e) { return null; } }
@@ -55831,7 +56052,6 @@ window.__halcyonFile = "94-ops-campaign.js";
 
   // ------------------------------------------------------------ registration
   function registerContent() {
-    if (O.types && !O.types.get('SURVEY_IMAGE')) O.types.define('SURVEY_IMAGE', { title: 'Survey image product', owner: 'plot' });
     for (const n of ['SCHEDULE', 'NOTICE', 'LOG', 'OBS_LOG']) if (O.types && !O.types.get(n)) O.types.define(n, { title: n, owner: 'plot' });
     buildRecords();
     for (const r of REC) {
@@ -56134,7 +56354,7 @@ window.__halcyonFile = "95-ops-controls.js";
       SW('lighting.crop_bays.manual_switch', 'CROP LIGHTS|AUTO / MANUAL', 'Crop bay lights · manual switch', 'ctl.lighting', 'garden', 'off', { values: ['AUTO', 'MAN'] }),
       B('garden.crop_bays.care_button', 'CARE|ROUNDS', 'Garden care rounds', 'ctl.garden', 'garden', 'white'),
     ] },
-    { id: 'station.haven', label: 'Haven A shelter panel', anchor: 'term.ops.haven', rows: 1, controls: [
+    { id: 'station.haven', label: 'Haven A shelter controls', anchor: 'info.haven', rows: 1, controls: [
       B('rad.refuge.home_core.shelter_button', 'HAVEN A|SHELTER', 'Haven A · shelter', 'ctl.lifesupport', 'radiation', 'yellow', { lamp: devLamp('rad.refuge.home_core', 'sealed', (v) => v === true) }),
       B('rad.refuge.home_core.release_button', 'HAVEN A|RELEASE', 'Haven A · release', 'ctl.lifesupport', 'radiation', 'green'),
       SEL('lighting.core.scene_selector', 'CORE LIGHTS|SCENE', 'Home Core lighting · scene selector', 'ctl.lighting', 'lighting', ['DAY', 'QUIET'], 'DAY'),
@@ -57270,13 +57490,24 @@ window.__halcyonFile = "99-main.js";
       if (H.app.applyView(view)) { H.app.startView = view; return; }
       H.warn('view link: no ground at ' + view.pos.join(','));
     }
-    const want = H.url.get('place') || 'plaza-A';
-    let p = H.places.get(want) || H.places.get('plaza-A');
+    const want = H.url.get('place') || 'home-cabin';
+    let p = H.places.get(want) || H.places.get('home-cabin');
     if (!p) {
       const d = H.geo.deckPoint(0.01, 0, 0);
       p = { pos: d.pos, look: d.t };
     }
     H.player.teleport(p.pos, p.look);
+    // Note: fresh story starts after the existing D214 10:05 debris event; advance the authoritative simulation, including its physical effects and annunciation.
+    if (!rest && !view && (!H.url.get('place') || H.url.get('place') === 'home-cabin') && H.ops && H.ops.clock.t < 301) {
+      const remaining = 301 - H.ops.clock.t;
+      const hold = H.ops.save && H.ops.save.hold;
+      if (H.ops.save) H.ops.save.hold = true;
+      try { H.ops.advance(remaining, Math.ceil(remaining / H.ops.clock.DT) + 2); }
+      finally { if (H.ops.save) H.ops.save.hold = hold; }
+      H.time.sync();
+      H.env.jumpNext = true; H.env.snapNext = true;
+      H.env.update(0);
+    }
   }
 
   async function boot() {
@@ -57376,6 +57607,7 @@ window.__halcyonFile = "99-main.js";
       const cy = H.geo.toCyl(p.pos);
       debugEl.textContent = `${s.fps.toFixed(0)} fps  ${s.frameMs.toFixed(1)} ms  cpu ${s.cpuMs.toFixed(1)} ms\n` +
         `draws ${s.drawCalls}  tris ${(s.tris / 1000).toFixed(0)}k  scale ${s.renderScale.toFixed(2)}  ${s.width}x${s.height}\n` +
+        H.gl.gpuTime.line() + (H.glass && H.glass.off && H.glass.off.length ? '  glassoff ' + H.glass.off.join(',') : '') + '\n' +
         `${H.Q.name}  depth ${H.gl.reversedZ ? 'reversed' : 'log'}  zone ${p.zone}  ${p.grounded ? 'ground ' + p.surface : 'air'}\n` +
         `θ ${(cy.theta / H.C.DEG).toFixed(2)}°  y ${cy.y.toFixed(2)}  ρ ${cy.rho.toFixed(2)}  phase ${H.time.phaseDeg().toFixed(0)}°  ship ${H.time.dayClock()}  world ${H.ops ? H.ops.clock.t.toFixed(0) : '-'} s${H.ops && !H.ops.worldRunning() ? ' (stopped)' : ''}\n` +
         H.zone.label(p.pos, p.zone);
@@ -57436,6 +57668,7 @@ window.__halcyonFile = "99-main.js";
       return Object.assign({}, s, {
         quality: H.Q.name, depthMode: H.gl.reversedZ ? 'reversed' : 'log', bootMs: H.app.bootMs, errorsDropped: H.errorsDropped,
         zone: H.player.zone, cameraMode: H.camera.mode, programs: H.gl.programs.size,
+        gpu: H.gl.gpuTime.results(),
         moduleInitMs: Object.fromEntries(H.modules.map((m) => [m.name, Math.round((m.initMs || 0) + (m.lateInitMs || 0))])),
       });
     },
