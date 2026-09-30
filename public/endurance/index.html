@@ -393,7 +393,7 @@ self.__HALCYON_FILES_IN_WORKER = ["00-namespace.js","01-math.js","81-ops-core.js
     const [root, method] = String(path || '').split('.');
     const api = O[root];
     if (!api || typeof api[method] !== 'function') throw new Error('unknown simulation view ' + path);
-    if (!['list', 'get', 'status', 'summary', 'reading', 'gate', 'lighting', 'lamp', 'misting', 'fountain', 'trace', 'docIndex', 'catalogue', 'sources', 'draft', 'meta', 'snapshot', 'line', 'active', 'state', 'stateOf', 'condition', 'exposure', 'compartmentAt', 'boundary', 'areaPowered', 'hum', 'pumpRpm', 'springFlow', 'streamFlow', 'fallFlow', 'riverSpeed', 'irrigation', 'waterDesign', 'flux', 'orbitPhase', 'eclipse', 'sunFrac', 'windows', 'link', 'targets', 'at', 'risk', 'mistZones', 'detections', 'marks', 'glass', 'damage', 'breach', 'doseRate', 'pressure', 'item', 'jobs', 'search', 'record', 'readable', 'controlRecord', 'guardOpen', 'power', 'lastChange', 'chain', 'chainLines', 'alarm', 'docking', 'health', 'mask', 'carry', 'source', 'solar', 'zones', 'bus', 'breaker', 'circuit', 'load', 'pipes', 'vessels', 'revInfo', 'library', 'receiver', 'packages', 'packageFor', 'packageCount', 'gateEmergency', 'geo', 'pipeGeo', 'pipeState'].includes(method)) throw new Error('simulation view is not readable: ' + path);
+    if (!['list', 'get', 'observe', 'status', 'summary', 'reading', 'gate', 'lighting', 'lamp', 'misting', 'fountain', 'trace', 'docIndex', 'catalogue', 'sources', 'draft', 'meta', 'snapshot', 'line', 'active', 'history', 'state', 'stateOf', 'condition', 'exposure', 'compartmentAt', 'boundary', 'areaPowered', 'hum', 'pumpRpm', 'springFlow', 'streamFlow', 'fallFlow', 'riverSpeed', 'irrigation', 'waterDesign', 'flux', 'orbitPhase', 'eclipse', 'sunFrac', 'windows', 'link', 'targets', 'at', 'risk', 'mistZones', 'detections', 'marks', 'glass', 'damage', 'breach', 'doseRate', 'pressure', 'item', 'jobs', 'search', 'record', 'readable', 'controlRecord', 'guardOpen', 'power', 'lastChange', 'chain', 'chainLines', 'alarm', 'docking', 'health', 'mask', 'carry', 'source', 'solar', 'zones', 'bus', 'breaker', 'circuit', 'load', 'pipes', 'vessels', 'revInfo', 'library', 'receiver', 'packages', 'packageFor', 'packageCount', 'gateEmergency', 'geo', 'pipeGeo', 'pipeState'].includes(method)) throw new Error('simulation view is not readable: ' + path);
     return api[method](...(args || []));
   }
 
@@ -431,7 +431,7 @@ self.__HALCYON_FILES_IN_WORKER = ["00-namespace.js","01-math.js","81-ops-core.js
         if (watches.size >= 2048 && !watches.has(m.key)) watches.delete(watches.keys().next().value);
         watches.set(m.key, { path: m.path, args: m.args, last: JSON.stringify(value) });
         send('response', { key: m.key, value }, m.requestId);
-      } else if (m.type === 'read') send('response', { value: read(m.path, m.args) }, m.requestId);
+      } else if (m.type === 'read') send('response', { value: read(m.path, m.args), sampledAt: O.clock.t }, m.requestId);
       else if (m.type === 'command') send('response', { value: command(m.path, m.args) }, m.requestId);
       else if (m.type === 'serialize') send('response', { value: O.persist.snapshot() }, m.requestId);
       else if (m.type === 'sense') {
@@ -10435,7 +10435,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
       ctx.fillText('RING DECK · DIRECTORY', 28, 30);
       ctx.fillStyle = S.dim; ctx.font = `16px ${S.mono}`; ctx.fillText('ENDURANCE  ·  CREW 30  ·  10.5 KM', 28, 74);
       ctx.fillStyle = S.accent; ctx.font = `600 20px ${S.sans}`;
-      ctx.fillText(k === 0 ? 'OPERATIONS CENTRE · SPOKE A · SECTOR 1' : 'FIRST STOP · OPERATIONS CENTRE · SPOKE A', 28, 108);
+      ctx.fillText('OPERATIONS CENTRE · SPOKE A · SECTOR 1', 28, 108);
       ctx.fillStyle = S.ink; ctx.font = `15px ${S.sans}`;
       ctx.fillText(k === 0 ? 'Follow the Sector 1 signs to Operations.' : 'Follow the ring signs to SPOKE A, then Sector 1.', 28, 137);
       const cx = w / 2, cy0 = h / 2 + 40, r = 150;
@@ -10463,7 +10463,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
       ctx.textAlign = 'left'; ctx.fillStyle = S.accent; ctx.font = `600 16px ${S.sans}`;
       ctx.fillText('● YOU ARE HERE · SPOKE ' + C.SPOKE_LABELS[k], 28, h - 44);
       ctx.fillStyle = S.dim; ctx.font = `12px ${S.mono}`;
-      ctx.fillText('FIRST STORY STOP: OPERATIONS CENTRE · SECTOR 1 · SPOKE A', 28, h - 22);
+      ctx.fillText('OPERATIONS CENTRE · SECTOR 1 · SPOKE A', 28, h - 22);
     };
   }
   const hatches = [];
@@ -21209,6 +21209,7 @@ H.ui = H.ui || {};
     const nw = $('title-new');
     if (nw) nw.classList.toggle('hidden', !active || H.app.started);
   }
+  H.ui.syncBoard = syncBoard;
   function confirmNewAttempt(show) {
     const c = $('title-confirm'), nw = $('title-new');
     if (!c) return;
@@ -23120,7 +23121,8 @@ H.ops = (() => {
     DT: 0.25,
     acc: 0,
     tick: 0,
-    epochHour: 10,
+    // Note: the opening debris event lands at world t=300; a 09:55 epoch puts its existing 300 s impact at 10:00.
+    epochHour: 9 + 55 / 60,
     epochDay: 214,
     shipHour() { return (((this.epochHour + this.t / 3600) % 24) + 24) % 24; },
     dayIndex() { return this.epochDay + Math.floor((this.epochHour * 3600 + this.t) / 86400); },
@@ -23320,6 +23322,13 @@ H.ops = (() => {
     },
     get: (id) => equip.get(id) || null,
     list: (filter) => [...equip.values()].filter((e) => !filter || (typeof filter === 'function' ? filter(e) : Object.entries(filter).every(([k, v]) => e[k] === v))),
+    // Note: read-only console view; only samples equipment already reachable from the named terminal, without raising dispatch diagnostics.
+    observe(id, field, context) {
+      const d = equip.get(id), t = context && context.terminal ? ops.term.get(context.terminal) : null;
+      if (!d || !t || !ops.net || !ops.net.reachable(t.node, id)) return { reachable: false, sample: null };
+      try { return { reachable: true, sample: d.impl && d.impl.read ? d.impl.read(field, { terminal: t.id, view: true }) || null : null }; }
+      catch (_) { return { reachable: true, sample: null }; }
+    },
     addToGroup(g, id) {
       if (!groups.has(g)) { groups.set(g, []); ops.entity.add(g, 'group', ['GROUP'], { id: g }); }
       const l = groups.get(g);
@@ -35219,7 +35228,7 @@ window.__halcyonFile = "84-ops-services.js";
     V: { store: 'Spares Vault · Deck −2', where: 'cages', node: 'stores.vault' }, R: { store: 'Spares Vault · Deck −2', where: 'returns bin', node: 'stores.returns' },
     Q: { store: 'Aquaponics & Stores', where: 'consumables shelving', node: 'stores.aqua' }, F: { store: 'Fabrication Hall', where: 'output rack', node: 'fab.output' },
   };
-  // Note: ship-calendar time (day D, hh:mm) as world seconds; the run starts D214 10:00.
+  // Note: ship-calendar time (day D, hh:mm) as world seconds; the fresh run starts D214 09:55 so the opening event can occur at 10:00.
   const atD = (day, h = 12, m = 0) => (day - O.clock.epochDay) * DAY + (h - O.clock.epochHour) * 3600 + m * 60;
   const AUDIT = [atD(172, 15, 0), 'counted', 'vault audit D172 (O. Walsh)', ''];
   // Note: [id, name, model, category, type, loc, qty, unit, spec, condition [[t, result, source, note]], hidden?]
@@ -39838,7 +39847,7 @@ window.__halcyonFile = "86-ops-content.js";
   const content = (O.content = O.content || {});
 
   // ------------------------------------------------------------ time stamps
-  // Note: record times are world seconds relative to the default run epoch (D214 10:00); negative means before the run began.
+  // Note: record times are world seconds relative to the default run epoch (D214 09:55); negative means before the run began.
   const EPOCH_DAY = 214, EPOCH_HOUR = 10;
   const at = (day, h, m = 0, s = 0) => (day - EPOCH_DAY) * 86400 + (h - EPOCH_HOUR) * 3600 + m * 60 + s;
   const stamp = (day, h, m = 0) => 'D' + day + ' ' + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
@@ -39863,6 +39872,8 @@ window.__halcyonFile = "86-ops-content.js";
   // Note: a section is {n, h, body, mono?}; `n` is the reference number used by diagnostics and routines ("CTRL-LINK §4.2").
   // Note: headings carry their number ("§4.2 E-LINK-0217 …") so a reference is findable on the page; `n` stays machine-readable.
   const S = (n, h, body, mono) => (mono ? { n: String(n), h: '§' + n + '  ' + h, body, mono: true } : { n: String(n), h: '§' + n + '  ' + h, body });
+  const SDocTable = (n, h, columns, rows) => ({ n: String(n), h: '§' + n + '  ' + h, body: '', table: { columns, rows } });
+  const SDocSteps = (n, h, steps) => ({ n: String(n), h: '§' + n + '  ' + h, body: '', steps });
   const MANUALS = [];
   const man = (d) => { MANUALS.push(d); return d; };
   // Note: interface manual ids follow IF-<CODE>-001 with underscores as hyphens (catalogue `manual` field).
@@ -39881,7 +39892,7 @@ window.__halcyonFile = "86-ops-content.js";
       S(8, 'Error references', o.errors),
     ];
     if (o.extra) for (const x of o.extra) secs.push(x);
-    return man({ id: ifId(code), code, rev: o.rev || 1, title: o.title + ' · ' + code + ' v1', kind: 'interface', terminal: o.terminal, covers: { interfaces: [code + '@1'], equipment: o.equipment || [], errors: o.errorCodes || [], ops: o.ops || [] }, sections: secs, store: o.store });
+    return man({ id: ifId(code), code, rev: o.rev || 1, title: o.title + ' · ' + code + ' v1', kind: 'interface', terminal: o.terminal, covers: { interfaces: [code + '@1'], equipment: o.equipment || [], errors: o.errorCodes || [], ops: o.ops || [] }, sections: secs, store: o.store, aliasOf: o.aliasOf || null, aliasSection: o.aliasSection || null });
   }
 
   // ============================================================ MANUALS: thermal plant (doc.thermal)
@@ -40054,7 +40065,7 @@ END`,
 
   // ============================================================ MANUALS: robotics (doc.robotics)
   ifMan('ROB_SVC', {
-    title: 'Robot service interface', terminal: 'doc.robotics',
+    title: 'Robot service interface', terminal: 'doc.robotics', aliasOf: 'ROBOT-SERVICE', aliasSection: '8',
     equipment: ['robots.service_unit_a'], ops: ['replace_module', 'inspect_equipment'],
     purpose: 'ROB_SVC is the job interface of the general service robots. It accepts documented service jobs against identified equipment and reports their progress through an operation handle. For the installed robot profile the supported replacement is a control-link module (CTL_LINK) in a matching service slot. Additional service capabilities require explicitly declared interfaces.',
     operation: 'A job runs on the robot, not on the issuing terminal. The robot plans its route from its dock, collects the replacement from stores (the reservation is made when the robot accepts the job, not when a procedure is written), travels, performs the work and runs the documented connection checks. The job continues if the issuing procedure times out, is edited or is reapplied; the same handle keeps reporting.\n\nReplace_module sequence (ROBOT-SERVICE §8.3): accept → reserve spare → retrieve → travel → isolate slot → remove module → install → connection check → return. Typical duration for sector 4 exterior slots from the Fabrication Hall bay: 12–20 min.',
@@ -40070,13 +40081,29 @@ END`,
     id: 'ROBOT-SERVICE', rev: 6, title: 'Service robots · operation and supported work', kind: 'service', terminal: 'doc.robotics',
     covers: { equipment: ['robots.service_unit_a'], interfaces: ['ROB_SVC@1'] },
     sections: [
-      S(1, 'Fleet', 'Endurance carries general service units (robots.service_unit_a, robots.service_unit_b), vault gantries (one per sector, glazing work only), garden care units and inspection drones (hangar). Only the general service units and the hull crawler accept ROB_SVC jobs. Service units A and B dock and charge in the Fabrication Hall robot bay; spares come up from the Spares Vault lockers by service lift R-5. The exterior tether of unit B is removed for repair, so exterior work falls to unit A. Exterior surveys use robots.hull_crawler_c from Hull Access (DOCK-SERVICE §2).'),
-      S(2, 'Scheduled work', 'Filter swaps and glazing work are scheduled by ctl.robotics. These schedules were written for an occupied ship and are still active; since D196 they wait for crew sign-off at the Robotics terminal (notice NOTICE-ROB-14), which has not come since D210. Installed procedures and how they start:\n  replace_service_link  one control-link module replacement (slot, spare) · REPAIR · SERVICE LINK B and REPAIR · SERVICE LINK B2 (receiver B service panel beside the Robotics programming terminal, Fabrication Hall), each binding passing its slot and the spare on record for it; or automatically through link_recovery after a failed controller B transfer (once; a completed replacement rearms it)\n  inspect_radiator      service unit A inspects a radiator set from the conduit (target) · INSPECT RADIATOR A/B/C/D on the same panel pass their radiator\n  fabricate_part        ctl.fabrication · START JOB at fab.printer_a (printer, job)\nA second press while the job is running is refused as busy (REPEAT BUSY); the robot keeps working on the first job. Stopping a job is done with the STOP control at the robot bay, not by leaving a terminal.'),
-      S(8, 'Supported service jobs', 'Supported jobs are those declared by the robot\'s installed interfaces. A job not declared cannot be requested; the robot does not improvise repairs.'),
-      S('8.1', 'Access', 'Robots travel on ring lanes, service lifts and powered doors. A door without supply holds its position. The robot waits at a closed door up to its route wait limit (10 min), then reports the route blocked.\n\nThe ring lanes cross every gate arch through its pedestrian leaf −Y (bnd.gate_<n>). The robot asks for passage like a walker (presence request): a leaf in auto opens unless the ΔP interlock holds it. A gate leaf held closed (mode closed or the leak response), without supply or jammed is avoided when the other way round the ring is open. Otherwise the robot waits at the gate and reports E-ROB-0205 once; the job continues when passage becomes possible, up to the route wait limit.'),
-      S('8.2', 'Energy', 'A full battery supports about 90 min of travel and work. A sector 4 exterior slot job from the Fabrication Hall bay uses 25–35 % of charge. The robot declines a job it cannot complete and return from.'),
-      S('8.3', 'Control-link module replacement', 'Declared by ROB_SVC v1 as replace_module(target: SLOT<CTL_LINK>, replacement: STOCK<CTL_LINK>).\n\nSequence:\n  1  accept job, reserve the named spare (reservation visible at Stores terminals)\n  2  retrieve spare from its locker; pre-install test of the module\n  3  travel to the slot (route per drawing DWG-ROBOT-ROUTE-S4 for sector 4)\n  4  isolate slot, remove the installed module\n  5  install spare, restore slot power\n  6  connection check: link test over the slot to its sector switch\n  7  return removed module to stores (condition: removed, failed or unknown), return to bay\n\nThe job needs: an accessible route (all doors powered), a CL-2 module for retrofitted slots (CONTROL-LINK §4.2), tool head TH-3 and battery for the round trip. Duration about 20–25 min for sector 4, including two airlock passages of about 2 min each at bnd.hull_door_4. A spare that is not at its recorded location ends the job at step 2 with E-STO-0303; the robot corrects the stock record to the physical count and returns. The job reports DONE or FAILED as an event (robots.service_unit_a.replace_module DONE), which other programs may use.\n\nBoth loop B link slots (comms.service_connection_b, comms.service_connection_b2) are in the same conduit bay and use the same route. After the swap, the field controller behind the slot is reachable again but keeps whatever configuration it holds. For loop B, verify_controller_link (ctl.thermal) reacts to the DONE event, checks that controller B answers and runs restore_loop_config with its baseline (THERM-SERVICE §6).'),
-      S(9, 'Robot error references', 'E-ROB-* codes report robot observations: route blocked, battery below reserve, spare absent at location, spare failed pre-install test, tool fault. The code names what the robot observed, not why a door was unpowered or a spare missing.'),
+      S(1, 'Operation', 'ROBOT-SERVICE covers supported inspection and module replacement by the general service robots; ROB_SVC v1 exposes replace_module and inspect_equipment for robots.service_unit_a, with each requested job running on the robot and reporting through its operation handle.'),
+      SDocTable(2, 'Before starting', ['Condition to check', 'Where/how to check', 'Blocking indication'], [
+        ['Battery for route and return', 'ROB_SVC battery observation and the intended route/work.', 'The robot declines a job it cannot complete and return from.'],
+        ['Route access', 'Trace the route drawing and check the supply/state of doors; the sector 4 exterior route uses bnd.hull_door_4.', 'A closed or unpowered door blocks passage; the robot waits or reports a blocked route.'],
+        ['Named spare', 'At a Stores terminal, check the current record, location, reservation and condition; binding an ID does not reserve it.', 'A spare absent from its recorded location ends the job with E-STO-0303.'],
+        ['Module compatibility', 'For the retrofitted sector 4 slots, check CONTROL-LINK §4.2.', 'Use CL-2. A CL-1 module physically fits but does not come up on the link; a different stock type fails validation.'],
+      ]),
+      S(3, 'Controls', 'The physical legends are REPAIR · LINK B (MAIN) and REPAIR · LINK B2 (BACKUP), on the receiver B service panel beside the Robotics programming terminal in Fabrication Hall. Each binding starts replace_service_link with its matching slot and configured spare. The automatic link_recovery procedure can also request one replacement after a failed controller B configuration transfer; a completed replacement rearms it.\n\nA second press while the job is running is refused as busy. STOP at the robot bay stops a job; leaving a terminal does not.'),
+      SDocSteps(4, 'Procedure', [
+        'For a supported control-link module replacement, open the installed binding for the selected control at the Robotics programming terminal: bind.receiver_b_repair_button (main) or bind.receiver_b2_repair_button (backup).',
+        'Check that its slot operand matches the selected link. Check the spare operand against the current Stores record and CONTROL-LINK §4.2.',
+        'If the spare binding is outdated or unavailable, edit it to an available compatible stock ID and Save the binding. Save installs the edit; it does not start the procedure.',
+        'Leave the terminal and press the matching REPAIR · LINK B or REPAIR · LINK B2 control on the receiver B service panel.',
+      ]),
+      S(5, 'During work', 'The robot accepts the job and reserves the spare, retrieves and tests it, travels to the slot, isolates the connection, removes the installed module, installs the replacement, restores slot power and checks the connection to the sector switch. At the Robotics terminal, inspect robots.service_unit_a and follow its job, state and location observations. Leaving the terminal does not stop the job; its operation handle keeps reporting. A blocked door can leave the robot waiting or end the job as route blocked. STOP is at the robot bay.'),
+      S(6, 'Completion', 'Success means the replacement is installed and its connection check passes; the removed module is returned to stores and the robot returns to the bay. For loop B, restored link reachability and restored controller configuration are separate. After the DONE event, verify_controller_link checks that controller B answers and runs restore_loop_config with its baseline (THERM-SERVICE §6).'),
+      SDocTable(7, 'Troubleshooting', ['Observed symptom', 'Check', 'Next physical action'], [
+        ['Robot waits or reports route blocked', 'Check the route and door supply/state, including bnd.hull_door_4 for the sector 4 exterior path.', 'Restore door supply or clear the obstruction; submit a new job from the matching REPAIR control after the failed job ends.'],
+        ['E-STO-0303 or spare absent at its recorded location', 'Compare the physical locker contents with the current Stores record and the binding spare operand.', 'Correct the stock record and bind an available compatible spare before pressing REPAIR again.'],
+        ['Replacement installed but link stays down', 'Check the sector switch and field-controller supply (CTRL-LINK §4.1).', 'Restore a path, then let verify_controller_link check the controller; use LOOP B · RESTORE CONFIG if the baseline remains unrestored (THERM-SERVICE §6).'],
+        ['CL-1 installed in a retrofitted slot', 'Confirm the slot variant in CONTROL-LINK §4.2.', 'Use a compatible CL-2 spare and the matching REPAIR control.'],
+      ]),
+      S(8, 'Technical reference', 'Interface definition for the installed robot service interface. Member names, types and parameters below are generated from ROB_SVC v1.'),
     ],
   });
 
@@ -40096,30 +40123,13 @@ END`,
     id: 'DWG-ROBOT-ROUTE-S4', rev: 3, title: 'Drawing · robot route, Fabrication Hall bay to sector 4 exterior conduit', kind: 'drawing', terminal: 'doc.robotics',
     covers: { equipment: ['robots.service_unit_a', 'bnd.hull_door_4', 'comms.service_connection_b', 'comms.service_connection_b2'] },
     sections: [
-      S(1, 'Route', [
-        '  FABRICATION HALL (seg 5)              SPARES VAULT · Deck −2',
-        '  ┌────────────────────────┐            ┌──────────────────────────────┐',
-        '  │ robot bay              │── lift ────│ locker A · B · C · D, cages   │',
-        '  │ service_unit_a (tether)│   R-5      │ B: stores.service_link_module_b│',
-        '  │ service_unit_b         │            │ C: stores.locker_c.link_09    │',
-        '  └───────────┬────────────┘            └──────────────────────────────┘',
-        '              │',
-        '              └── lane 5 ─► lane 4 ─► lane 3   (antispinward, about 2.8 km, 7 m/s)',
-        '                  crosses gates F1, E2, E1 through each pedestrian leaf −Y (opens on the robot presence request)',
-        '                                         │',
-        '                           ┌─────────────▼─────────────┐   near the sector 4/5 boundary',
-        '                           │ HULL SERVICE DOOR 4       │',
-        '                           │ bnd.hull_door_4  BND_CTL  │',
-        '                           │ supply: power.cb.s4.hull  │',
-        '                           └─────────────┬─────────────┘',
-        '                                         │ exterior conduit rail (0.5 m/s, tether)',
-        '                           [SLOT] comms.service_connection_b   (main)',
-        '                           [SLOT] comms.service_connection_b2  (backup, 1 m further)',
-        '',
-        '  One exterior entry for sector 4. With power.cb.s4.hull open, hull door 4 stays closed.',
-        '  With gate E1, E2 or F1 held closed the robot takes the lanes the other way round (about 7.8 km) if those gates are open.',
-        '  Service unit B has no exterior tether fitted and cannot work in the conduit.',
-      ].join('\n'), true),
+      SDocTable(1, 'Route', ['From', 'Via / condition', 'To'], [
+        ['Fabrication Hall robot bay', 'Service lift R-5 to the Spares Vault.', 'Locker A, B, C or D for the named stock item; check its current record.'],
+        ['Fabrication Hall robot bay', 'Ring lanes 5 → 4 → 3, antispinward (about 2.8 km at 7 m/s); cross gates F1, E2 and E1 via each pedestrian leaf −Y.', 'Hull Service Door 4 near the sector 4/5 boundary.'],
+        ['Hull Service Door 4 · bnd.hull_door_4', 'Supply from power.cb.s4.hull; with that breaker open the door stays closed. Exterior conduit rail is limited to 0.5 m/s and requires the unit A tether.', 'comms.service_connection_b (main), then comms.service_connection_b2 (backup, about 1 m farther).'],
+        ['Gate E1, E2 or F1 held closed', 'The robot can take the other way around the ring (about 7.8 km) if those gates are open.', 'Sector 4 exterior route; otherwise it waits or reports the route blocked.'],
+        ['Service unit B', 'No exterior tether is fitted.', 'It cannot work in the exterior conduit; service unit A is tethered.'],
+      ]),
     ],
   });
 
@@ -42498,15 +42508,29 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
     for (const d of O.docs.list()) { const b = best.get(d.id); if (!b || d.rev > b.rev) best.set(d.id, d); }
     return [...best.values()].map((d) => ({ manual: d.id, rev: d.rev, title: d.title, kind: d.kind, terminal: d.terminal, terminalLabel: content.termLabel(d.terminal) })).sort((a, b) => a.manual.localeCompare(b.manual));
   };
-  // Note: resolves "CTRL-LINK §4.2" to {manual, section, terminal} or null.
+  // Note: resolves a written reference to its current manual section while keeping the requested alias visible to search.
   content.resolveRef = (ref) => {
     const m = /^([A-Z0-9-]+)(?:\s*§\s*([0-9.]+))?/.exec(String(ref || '').trim());
     if (!m) return null;
-    const d = O.docs.get(m[1]);
+    const requested = m[1] + (m[2] ? ' §' + m[2] : '');
+    let manual = m[1], section = m[2] || null;
+    let aliased = false;
+    const robotSectionAliases = { '1': '1', '2': '3', '8': '1', '8.1': '5', '8.2': '2', '8.3': '4', '9': '8' };
+    const interfaceSectionAliases = { '1': '1', '2': '1', '3': '8', '4': '4', '5': '2', '6': '5', '7': '6', '8': '8' };
+    if (manual === 'IF-ROB-SVC-001') {
+      manual = 'ROBOT-SERVICE';
+      section = section ? interfaceSectionAliases[section] : '8';
+      if (!section) return null;
+      aliased = true;
+    } else if (manual === 'ROBOT-SERVICE' && section && robotSectionAliases[section]) {
+      section = robotSectionAliases[section];
+      aliased = true;
+    }
+    const d = O.docs.get(manual);
     if (!d) return null;
-    const sec = m[2] ? d.sections.find((s) => s.n === m[2]) : null;
-    if (m[2] && !sec) return null;
-    return { manual: d.id, rev: d.rev, section: sec ? sec.n : null, heading: sec ? sec.h : null, terminal: d.terminal, terminalLabel: content.termLabel(d.terminal) };
+    const sec = section ? d.sections.find((s) => s.n === section) : null;
+    if (section && !sec) return null;
+    return { manual: d.id, rev: d.rev, section: sec ? sec.n : null, heading: sec ? sec.h : null, terminal: d.terminal, terminalLabel: content.termLabel(d.terminal), matchedRef: requested, aliased };
   };
 
   // ------------------------------------------------------------ registration
@@ -42569,13 +42593,6 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
     if (vals && vals.length) out += ' {' + vals.join(' | ') + '}';
     return out;
   }
-  function catalogueError(code) {
-    const d = O.diag && O.diag.get(code);
-    const description = oneLine(d && (d.semantics || d.title)) || 'No diagnostic description is registered.';
-    const causes = d && d.causes && d.causes.length ? 'Inspect for ' + d.causes.join('; ') + '.' : 'Inspect the reported device and its service prerequisites.';
-    const refs = d && d.refs && d.refs.length ? ' See ' + d.refs.join(', ') + '.' : '';
-    return code + '\n' + description + '\n' + causes + refs;
-  }
   function catalogueMembers(decls) {
     const methods = [], events = [], observations = [], settings = [], others = [];
     for (const decl of decls) {
@@ -42616,7 +42633,7 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
   function catalogueErrors(decls, covers) {
     const codes = new Set(covers && covers.errors || []);
     for (const decl of decls) for (const m of Object.values(decl.members || {})) for (const code of m.errors || []) codes.add(code);
-    return 'ERROR CODES\n' + ([...codes].sort().map(catalogueError).join('\n\n') || 'No error codes are assigned to this interface.');
+    return [...codes].sort().join('\n') || 'No error references are registered for this interface.';
   }
   function schematicParagraphs(body) {
     return String(body == null ? '' : body).split('\n').map(oneLine).filter(Boolean).join('\n');
@@ -42640,7 +42657,7 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
           const desc = oneLine(def && (def.semantics || def.title) || meaning && meaning[1] || body);
           const action = oneLine(fix && fix[1]) || (def && def.causes && def.causes.length ? 'Inspect for ' + def.causes.join('; ') + '.' : 'Inspect the reported device and its service prerequisites.');
           const detail = body.split(/\n\s*\n/).map(oneLine).filter((p) => p && !/^(Reported by:|Meaning:|Recovery:)/i.test(p));
-          sec.body = 'ERROR CODES\n' + error[1] + '\n' + desc + '\n' + action + detail.map((p) => '\n' + p).join('');
+          sec.body = error[1] + '\n' + desc + '\n' + action + detail.map((p) => '\n' + p).join('');
         } else if (i === 0) {
           const paragraphs = body.split(/\n\s*\n/).map(oneLine).filter(Boolean);
           sec.body = (paragraphs.length ? paragraphs.shift() : d.title) + paragraphs.map((p) => '\n' + p).join('');
@@ -42692,7 +42709,7 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
         S(5, 'Physical prerequisites', 'Supply of the equipment and a working connection to its host controller.'),
         S(6, 'Side effects', prim ? prim.effects + (primitive ? ' Mechanical protections act regardless of any request.' : '') : primitive ? 'A setting of this interface is a request. The equipment responds with its own physical dynamics (torque and inertia, stroke speed, thermal mass), and mechanical protections act regardless of the request.' : 'As described for each member; issued operations continue when the issuing program ends.'),
         S(7, 'Completion semantics', ms.some((m) => m.kind === 'op') ? 'Operations report done or failed through their handle and fire DONE or FAILED events (OPS-LANG §13).' : 'Settings take effect at the equipment\'s next control cycle; observations carry their sample time and quality.'),
-        S(8, 'Error codes', catalogueErrors([decl], decl.errors ? { errors: decl.errors } : null)),
+        S(8, 'Error references', catalogueErrors([decl], decl.errors ? { errors: decl.errors } : null)),
       ],
     };
   }
@@ -43293,6 +43310,21 @@ window.__halcyonFile = "87-ops-ui.js";
   #ops-ws .man .sec { margin: 10px 0; } #ops-ws .man .sec h2 { font-size: 12px; font-weight: 600; margin: 0 0 3px; letter-spacing: 0.04em; }
   #ops-ws .man .body { white-space: pre-wrap; line-height: 1.55; }
   #ops-ws .man pre.draw { white-space: pre; overflow-x: auto; font: 11.5px/1.2 var(--mono, ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, monospace); letter-spacing: 0; background: #f7f8f9; border: 1px solid rgba(27,33,39,0.1); padding: 8px 10px; tab-size: 8; max-width: 100%; }
+  #ops-ws .doc-surface { font-family: var(--font, system-ui, sans-serif); font-size: 16px; line-height: 1.5; }
+  #ops-ws .doc-surface * { font-family: var(--font, system-ui, sans-serif) !important; font-size: inherit !important; letter-spacing: normal !important; overflow-wrap: anywhere; }
+  #ops-ws .doc-surface h1 { font-size: 24px !important; line-height: 1.2; font-weight: 500; margin: 0 0 8px; }
+  #ops-ws .doc-surface h2 { font-size: 20px !important; line-height: 1.25; font-weight: 600; margin: 12px 0 5px; }
+  #ops-ws .doc-surface h3 { font-size: 17px !important; line-height: 1.3; }
+  #ops-ws .doc-surface h4 { font-size: 16px !important; line-height: 1.3; }
+  #ops-ws .doc-surface pre { white-space: pre-wrap !important; overflow-wrap: anywhere; overflow-x: hidden; max-width: 100%; }
+  #ops-ws .doc-surface .body { max-width: 80ch; line-height: 1.5; }
+  #ops-ws .doc-surface .doc-table { width: 100%; max-width: 100%; table-layout: fixed; margin: 2px 0 8px; }
+  #ops-ws .doc-surface .doc-table th { text-transform: none; letter-spacing: normal; font-size: 14px !important; font-weight: 600; padding: 5px 8px 5px 0; }
+  #ops-ws .doc-surface .doc-table td { padding: 6px 10px 6px 0; vertical-align: top; border-bottom: 1px solid rgba(27,33,39,0.12); }
+  #ops-ws .doc-surface .doc-steps { max-width: 80ch; margin: 4px 0 8px; padding-left: 1.7em; }
+  #ops-ws .doc-surface .doc-steps li { padding: 0 0 7px 4px; line-height: 1.5; }
+  #ops-ws .doc-surface .row { flex-wrap: wrap; }
+  #ops-ws .doc-surface .lst { max-width: 100%; }
   #ops-ws .kv td:first-child { width: 150px; color: #69737c; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; }
   #ops-ws .dirty { color: #d45f00; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; }
   #ops-ws .edstate { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; padding: 2px 6px; border: 1px solid #c9ced3; border-radius: 2px; }
@@ -43368,8 +43400,8 @@ window.__halcyonFile = "87-ops-ui.js";
   };
 
   const VIEWS = {
-    ops: [['overview', 'Subsystems'], ['runs', 'Execution'], ['diag', 'Diagnostics'], ['contacts', 'Contact windows'], ['docindex', 'Documentation index'], ['programs', 'Programs'], ['records', 'Records'], ['cw', 'Caution & warning'], ['controls', 'Controls']],
-    prog: [['editor', 'Programs'], ['runs', 'Traces'], ['readings', 'Readings'], ['diag', 'Diagnostics'], ['inspect', 'Inspect'], ['controls', 'Controls']],
+    ops: [['overview', 'Subsystems'], ['work', 'Work'], ['runs', 'Execution'], ['diag', 'Diagnostics'], ['contacts', 'Contact windows'], ['docindex', 'Documentation index'], ['programs', 'Programs'], ['records', 'Records'], ['cw', 'Caution & warning'], ['controls', 'Controls']],
+    prog: [['editor', 'Programs'], ['work', 'Work'], ['runs', 'Traces'], ['readings', 'Readings'], ['diag', 'Diagnostics'], ['inspect', 'Inspect'], ['controls', 'Controls']],
     doc: [['search', 'Search'], ['manuals', 'Manuals held'], ['errors', 'Error catalogue']],
     stores: [['stock', 'Stock catalogue'], ['records', 'Notices']],
     info: [['records', 'Records'], ['notices', 'Notices & schedules'], ['controls', 'Controls']],
@@ -43541,7 +43573,7 @@ window.__halcyonFile = "87-ops-ui.js";
     // Note: each view carries its digit key cap (1–9 in CMD mode).
     (VIEWS[t.role] || []).forEach(([k, label], i) => nav.appendChild(el('button', { class: k === ui.view ? 'on' : '', 'data-view': k, 'data-item': '', role: 'tab', 'aria-selected': k === ui.view ? 'true' : 'false', 'aria-keyshortcuts': String(i + 1), onclick: () => switchView(k) }, el('span', { class: 'kc' }, String(i + 1)), label)));
     // Note: main scrolls by keyboard (arrows, PgUp/PgDn) when focused on its own.
-    const main = el('div', { class: 'main', tabindex: '0', 'data-scroll': '', 'data-keep': 'main' });
+    const main = el('div', { class: 'main' + (t.role === 'doc' || ui.view === 'docindex' ? ' doc-surface' : ''), tabindex: '0', 'data-scroll': '', 'data-keep': 'main' });
     // Note: soft-key bar along the bottom (SCADA/HMI style): mode indicator, the view's letter keys, then movement keys.
     const sk = el('div', { class: 'sk', role: 'toolbar', 'aria-label': 'Soft keys' });
     ui.main = main; ui.nav = nav; ui.sk = sk; ui.skSig = null; ui.kmap = null;
@@ -43567,10 +43599,99 @@ window.__halcyonFile = "87-ops-ui.js";
   }
   function renderView(full) {
     const t = OPS.term.get(ui.open);
+    if (ui.main) ui.main.classList.toggle('doc-surface', !!t && (t.role === 'doc' || ui.view === 'docindex'));
     header();
     const fn = RENDER[ui.view];
     if (!fn) { ui.main.innerHTML = ''; ui.main.appendChild(el('div', { class: 'unavail' }, 'View unavailable')); return; }
     try { fn(ui.main, t, full); } catch (e) { H.error('ops-ui view ' + ui.view, e); ui.main.innerHTML = ''; ui.main.appendChild(el('div', { class: 'unavail' }, 'Display fault · ' + e.message)); }
+  }
+  const overviewCache = new Map(), overviewPending = new Set();
+  function overviewData(t) {
+    const id = t.id, worker = H.simThread;
+    if (worker && worker.mode === 'worker' && worker.ready && typeof worker.read === 'function') {
+      let cached = overviewCache.get(id) || null;
+      if ((!cached || performance.now() - cached.at >= 900) && !overviewPending.has(id)) {
+        overviewPending.add(id);
+        const read = (path, args) => worker.read(path, args).then((value) => value, () => null);
+        const readSnapshot = (path, args) => worker.readSnapshot ? worker.readSnapshot(path, args).catch(() => ({ value: null, sampledAt: null })) : read(path, args).then((value) => ({ value, sampledAt: null }));
+        Promise.all([
+          read('cw.active', []), read('cw.history', [30]), read('runs.list', [{ limit: 60 }]),
+          read('equip.observe', ['thermal.loop_b', 'flow', { terminal: id }]),
+          read('equip.observe', ['thermal.loop_b', 'outlet_temperature', { terminal: id }]),
+          read('equip.observe', ['thermal.controller_b', 'link_status', { terminal: id }]),
+          read('op.list', []), read('robots.jobs', []), readSnapshot('robots.list', []), read('events.history', [{ limit: 200 }]),
+          id === 'term.robotics.prog' ? read('prog.get', ['replace_service_link']) : Promise.resolve(null),
+        ]).then(async ([active, history, runs, flow, outlet, controllerPath, operations, robotJobs, robotSnapshot, events, serviceProcedure]) => {
+          const robots = robotSnapshot && robotSnapshot.value;
+          const runList = Array.isArray(runs) ? runs : [];
+          const opList = Array.isArray(operations) ? operations : [];
+          const eventList = Array.isArray(events) ? events : [];
+          const runIds = new Set(runList.map((r) => r.id));
+          const scopedOps = opList.filter((op) => op && op.origin && runIds.has(op.origin.run)).sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 30);
+          const eventIds = new Set([...runList.filter((r) => r.status === 'running' || r.status === 'waiting').map((r) => r.origin && r.origin.event), ...scopedOps.map((op) => op.origin && op.origin.event)].filter(Boolean));
+          const relatedEvents = eventList.filter((e) => eventIds.has(e.id));
+          const workControls = id === 'term.robotics.prog' ? ['comms.receiver_b.repair_button', 'comms.receiver_b.repair_backup_button'] : [];
+          const controlIds = [...new Set([...workControls, ...relatedEvents.map((e) => e.origin && e.origin.control).filter(Boolean)])].slice(0, 20);
+          const controlRows = await Promise.all(controlIds.map((controlId) => read('controls.record', [controlId])));
+          const controlRecords = Object.fromEntries(controlIds.map((controlId, i) => [controlId, controlRows[i]]).filter(([, row]) => !!row));
+          const bindingIds = id === 'term.robotics.prog' ? ['bind.receiver_b_repair_button', 'bind.receiver_b2_repair_button'] : [];
+          const bindingRows = await Promise.all(bindingIds.map((bindingId) => read('prog.get', [bindingId])));
+          const bindingPrograms = Object.fromEntries(bindingIds.map((bindingId, i) => [bindingId, bindingRows[i]]).filter(([, program]) => !!program));
+          overviewCache.set(id, {
+            active: Array.isArray(active) ? active : null,
+            history: Array.isArray(history) ? history : null,
+            runs: runList,
+            operations: opList,
+            robotJobs: Array.isArray(robotJobs) ? robotJobs : null,
+            robots: Array.isArray(robots) ? robots : null,
+            events: eventList,
+            controlRecords,
+            bindingPrograms,
+            serviceProcedure,
+            sampledAt: robotSnapshot && robotSnapshot.sampledAt,
+            sampleSource: 'robots.list · simulation worker',
+            loop: { flow: flow && flow.reachable ? flow.sample : null, outlet_temperature: outlet && outlet.reachable ? outlet.sample : null },
+            loopReachable: !!(flow && flow.reachable && outlet && outlet.reachable),
+            controllerPath: controllerPath && controllerPath.reachable ? controllerPath.sample : null,
+            controllerPathReachable: !!(controllerPath && controllerPath.reachable),
+            at: performance.now(),
+          });
+        }).finally(() => {
+          overviewPending.delete(id);
+          if (ui.open === id && ['overview', 'work', 'runs'].includes(ui.view) && ui.main && ui.main.isConnected) renderView(true);
+        });
+      }
+      return cached;
+    }
+    const loopDev = OPS.equip.get('thermal.loop_b');
+    const events = OPS.events && OPS.events.history ? safe(() => OPS.events.history({ limit: 200 }), []) || [] : [];
+    const runs = OPS.runs && OPS.runs.list ? safe(() => OPS.runs.list({ limit: 60 }), []) || [] : [];
+    const operations = OPS.op && OPS.op.list ? safe(() => OPS.op.list(), []) || [] : [];
+    const eventIds = new Set(runs.filter((r) => r.status === 'running' || r.status === 'waiting').map((r) => r.origin && r.origin.event).filter(Boolean));
+    const eventMap = new Map(events.map((e) => [e.id, e]));
+    const controlRecords = {};
+    for (const eventId of eventIds) {
+      const event = eventMap.get(eventId), controlId = event && event.origin && event.origin.control;
+      if (controlId && OPS.controls && OPS.controls.record) controlRecords[controlId] = safe(() => OPS.controls.record(controlId), null);
+    }
+    const bindingIds = id === 'term.robotics.prog' ? ['bind.receiver_b_repair_button', 'bind.receiver_b2_repair_button'] : [];
+    const bindingPrograms = Object.fromEntries(bindingIds.map((bindingId) => [bindingId, OPS.prog && OPS.prog.get ? safe(() => OPS.prog.get(bindingId), null) : null]).filter(([, program]) => !!program));
+    return {
+      active: OPS.cw && OPS.cw.active ? safe(() => OPS.cw.active(), []) || [] : [],
+      history: OPS.cw && OPS.cw.history ? safe(() => OPS.cw.history(30), []) || [] : [],
+      runs, operations,
+      robotJobs: OPS.robots && OPS.robots.jobs ? safe(() => OPS.robots.jobs(), []) || [] : [],
+      robots: OPS.robots && OPS.robots.list ? safe(() => OPS.robots.list(), []) || [] : [],
+      events, controlRecords, bindingPrograms, serviceProcedure: id === 'term.robotics.prog' && OPS.prog && OPS.prog.get ? safe(() => OPS.prog.get('replace_service_link'), null) : null, sampledAt: OPS.clock.t, sampleSource: 'robots.list · main simulation',
+      loop: loopDev ? {
+        flow: readField(id, loopDev, 'flow').s,
+        outlet_temperature: readField(id, loopDev, 'outlet_temperature').s,
+      } : {},
+      loopReachable: !!loopDev && reachable(t.node, loopDev.id),
+      controllerPath: OPS.equip.get('thermal.controller_b') ? readField(id, OPS.equip.get('thermal.controller_b'), 'link_status').s : null,
+      controllerPathReachable: !!OPS.equip.get('thermal.controller_b') && reachable(t.node, 'thermal.controller_b'),
+      at: performance.now(),
+    };
   }
   // Note: live views refresh in place unless the viewer is typing in them.
   function busy() { const a = document.activeElement; return !!(a && ui.root.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT')); }
@@ -44021,14 +44142,83 @@ window.__halcyonFile = "87-ops-ui.js";
     sel.open = sel.open || {};
     const keep = main.scrollTop;
     main.innerHTML = '';
-    const fault = recordsAt(t.id, (r) => r.id === 'records.ops.active_debris_report').find((x) => x.ok);
-    if (fault) {
-      const cue = el('div', { class: 'card', style: 'border-left: 4px solid #c28a00; margin-bottom: 12px' },
-        el('div', { class: 'mono', style: 'font-weight:700; color:#8b6100' }, 'ACTIVE FAULT · FIRST DIAGNOSTIC STOP'),
-        el('div', { style: 'margin-top:6px' }, 'THERMAL DOC · POWER / SECTOR 4 · Ring Deck · Machine Hall 1 · Control Room 1'),
-        el('div', { class: 'dim', style: 'margin-top:4px' }, 'Fabrication Hall is a later robot repair stage. Do not go there for this report.'),
-        el('button', { type: 'button', style: 'margin-top:8px', onclick: () => { S(t.id).rec = fault.r.id; switchView('records'); } }, 'Open active fault report'));
-      main.appendChild(cue);
+    const data = overviewData(t);
+    const faults = data && Array.isArray(data.active) ? data.active.slice() : [];
+    const severity = { emergency: 3, warning: 2, caution: 1 };
+    faults.sort((a, b) => (severity[b.cls] || 0) - (severity[a.cls] || 0) || b.t - a.t);
+    main.appendChild(sectionTitle('Active faults'));
+    if (!data) main.appendChild(el('div', { class: 'card dim' }, 'Reading current C&W and work state from the simulation.'));
+    else if (!Array.isArray(data.active)) main.appendChild(el('div', { class: 'card dim' }, 'Current C&W state is unavailable from the simulation.'));
+    else if (!faults.length) main.appendChild(el('div', { class: 'card dim' }, 'No unresolved C&W conditions are reported.'));
+    else {
+      const selected = faults.find((a) => a.id === sel.fault) || faults[0];
+      sel.fault = selected.id;
+      const list = el('div', { class: 'lst', style: 'max-height: 32vh; overflow: auto; margin-bottom: 8px', 'data-list': '', 'data-region': '' });
+      for (const a of faults) {
+        const active = a.id === selected.id;
+        list.appendChild(el('div', { class: 'it' + (active ? ' on' : ''), role: 'button', tabindex: '0', 'aria-pressed': active ? 'true' : 'false', 'data-item': '', 'data-k': 'fault:' + a.id,
+          onclick: () => { S(t.id).fault = a.id; RENDER.overview(main, t, true); },
+          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); S(t.id).fault = a.id; RENDER.overview(main, t, true); } } },
+          el('div', { class: 'mono' }, `${(CW_CLS[a.cls] || String(a.cls || 'FAULT').toUpperCase())} · ${a.title || a.code || a.id}`, el('span', { class: 'tag' }, a.acked ? 'ACKNOWLEDGED · ANNUNCIATED' : 'UNACKNOWLEDGED · ANNUNCIATED')),
+          el('div', { class: 'dim mono', style: 'font-size:10.5px' }, `${a.where || 'Location not reported'} · ${fmtT(a.t)}`)));
+      }
+      main.appendChild(list);
+      main.appendChild(el('div', { class: 'card', style: 'border-left: 4px solid #c28a00; margin-bottom: 12px' },
+        el('div', { class: 'mono', style: 'font-weight:700; color:#8b6100' }, `${CW_CLS[selected.cls] || String(selected.cls || 'FAULT').toUpperCase()} · ${selected.acked ? 'ACKNOWLEDGED' : 'UNACKNOWLEDGED'} · ANNUNCIATION ACTIVE`),
+        el('div', { style: 'margin-top:6px' }, selected.title || selected.code || selected.id),
+        selected.cond ? el('div', { class: 'dim', style: 'margin-top:4px' }, String(selected.cond)) : null,
+        el('div', { class: 'dim mono', style: 'margin-top:4px' }, selected.cond ? 'CURRENT CONDITION PRESENT' : 'NO CONTINUOUS CONDITION REPORTED'),
+        el('div', { class: 'dim mono', style: 'margin-top:4px' }, `${selected.where || 'Location not reported'} · SOURCE ${selected.src || 'Unknown'} · OBSERVED ${fmtT(selected.t)}`)));
+    }
+    main.appendChild(sectionTitle('Loop B · independent measurements'));
+    if (!data) main.appendChild(el('div', { class: 'card dim' }, 'Reading loop sensors from the simulation.'));
+    else if (!data.loopReachable) main.appendChild(el('div', { class: 'card dim' }, 'No current path from this console to the loop sensors.'));
+    else {
+      const tbl = el('table');
+      tbl.appendChild(el('tr', null, el('th', null, 'Equipment · field'), el('th', null, 'Value'), el('th', null, 'Source'), el('th', null, 'Observed'), el('th', null, 'Age'), el('th', null, 'Quality')));
+      for (const field of ['flow', 'outlet_temperature']) {
+        const sample = data.loop && data.loop[field];
+        tbl.appendChild(el('tr', null,
+          el('td', { class: 'v' }, 'thermal.loop_b.' + field),
+          el('td', { class: 'v' }, sample ? fmtVal(sample.v) : '—'),
+          el('td', { class: 'v dim' }, sample ? sample.src || '—' : '—'),
+          el('td', { class: 'v' }, sample ? fmtT(sample.t) : '—'),
+          el('td', { class: 'v' }, sample ? fmtAge(OPS.age(sample)) : '—'),
+          el('td', { class: 'v ' + qualClass(sample ? sample.quality : 'none') }, sample ? sample.quality : 'none')));
+      }
+      main.appendChild(el('div', { class: 'card' }, tbl));
+    }
+    main.appendChild(sectionTitle('Recent C&W history'));
+    if (!data || !Array.isArray(data.history)) main.appendChild(el('div', { class: 'card dim' }, 'C&W history is unavailable from the simulation.'));
+    else if (!data.history.length) main.appendChild(el('div', { class: 'card dim' }, 'No recent C&W history is recorded.'));
+    else {
+      const activeById = new Map((Array.isArray(data.active) ? data.active : []).map((a) => [a.id, a]));
+      const latestById = new Map();
+      for (const h of data.history) if (h.id) latestById.set(h.id, h);
+      const tbl = el('table', { 'data-list': '', 'data-region': '' });
+      tbl.appendChild(el('tr', null, el('th', null, 'Event'), el('th', null, 'Time · source'), el('th', null, 'Current status')));
+      for (const h of data.history.slice(-12).reverse()) {
+        const current = activeById.get(h.id);
+        const latest = latestById.get(h.id);
+        const status = current
+          ? `ACTIVE ANNUNCIATION · ${current.acked ? 'ACKNOWLEDGED' : 'UNACKNOWLEDGED'} · ${current.cond ? 'CONDITION PRESENT' : 'NO CONTINUOUS CONDITION'}`
+          : latest && latest.what === 'clear' ? 'CLEARED' : 'NOT ACTIVE';
+        tbl.appendChild(el('tr', { 'data-event-id': h.id || '' },
+          el('td', { class: 'v' }, `${String(h.what || 'event').toUpperCase()} · ${h.title || h.code || h.id || 'C&W event'}`),
+          el('td', { class: 'v dim' }, `${fmtT(h.t)} · SOURCE ${h.src || (current && current.src) || h.terminal || 'Not recorded'}`),
+          el('td', { class: 'v' }, status)));
+      }
+      main.appendChild(el('div', { class: 'card' }, tbl));
+    }
+    const allWork = data ? workRowsFor(t, data) : null;
+    const currentWork = Array.isArray(allWork) ? allWork.filter((r) => !['completed', 'failed'].includes(r.state)) : [];
+    main.appendChild(sectionTitle('Current work'));
+    if (!data || !Array.isArray(data.runs)) main.appendChild(el('div', { class: 'card dim' }, 'Reading current procedure and work-order state from the simulation.'));
+    else if (!currentWork.length) main.appendChild(el('div', { class: 'card dim' }, 'No procedures are running or waiting.'));
+    else {
+      main.appendChild(workRowsTable(currentWork, t, () => RENDER.overview(main, t, true)));
+      const selected = workDetailFor(t, data, S(t.id).work || workKey(currentWork[0]));
+      if (selected) main.appendChild(workDetailCard(selected, t));
     }
     const pw = OPS.power && OPS.power.summary ? safe(() => OPS.power.summary(), null) : null;
     if (pw) {
@@ -44065,6 +44255,300 @@ window.__halcyonFile = "87-ops-ui.js";
     main.scrollTop = keep;
   };
 
+  // -- shared read-only Work rows: event → installed binding → caller run → entry operation → robot observation.
+  function workRowsFor(t, data) {
+    if (!data || !Array.isArray(data.runs)) return null;
+    const runs = data.runs, operations = Array.isArray(data.operations) ? data.operations : [];
+    const jobs = Array.isArray(data.robotJobs) ? data.robotJobs : [], robots = Array.isArray(data.robots) ? data.robots : [];
+    const events = Array.isArray(data.events) ? data.events : [];
+    const runById = new Map(runs.map((r) => [r.id, r])), eventById = new Map(events.map((e) => [e.id, e]));
+    const jobById = new Map(jobs.map((j) => [j.id, j])), robotById = new Map(robots.map((r) => [r.id, r]));
+    const sampledAt = Number.isFinite(data.sampledAt) ? data.sampledAt : null;
+    const targetNames = { 'comms.service_connection_b': 'Loop B main-link', 'comms.service_connection_b2': 'Loop B backup-link' };
+    const workName = (op, run) => {
+      const target = op && op.args && op.args.target || run && run.args && run.args.slot && run.args.slot.ref;
+      if (op && op.member === 'replace_module' && target) return `Replace ${targetNames[target] || target} module`;
+      if (op && op.kind === 'FABRICATE') return 'Fabrication work';
+      if (op && op.kind === 'RECEIVE') return 'Contact reception';
+      if (op && op.kind === 'COPY_RECORD') return 'Record copy';
+      return (run && run.name) || (op && (op.member || op.kind)) || 'Work request';
+    };
+    const rows = [], representedRuns = new Set();
+    const makeRow = (op, caller, event, job) => {
+      const origin = (op && op.origin) || (caller && caller.origin) || {};
+      const robot = job && robotById.get(job.robot) || null;
+      const controlId = event && event.origin && event.origin.control || origin.control || null;
+      const bindingId = origin.binding || caller && caller.origin && caller.origin.binding || null;
+      const record = controlId && data.controlRecords ? data.controlRecords[controlId] : null;
+      const binding = record && Array.isArray(record.bindings) ? record.bindings.find((b) => b.id === bindingId) : null;
+      const opStatus = op && op.status || null;
+      const failed = !!(op && (op.status === 'failed' || op.status === 'rejected'));
+      const completed = !!(op && op.status === 'done');
+      const blocked = !!(job && job.blocked || robot && robot.move && robot.move.blocked);
+      let state = 'unknown';
+      if (failed) state = 'failed';
+      else if (completed) state = 'completed';
+      else if (blocked) state = 'blocked';
+      else if (!op && event && event.status === 'delivered' && caller) state = 'requesting';
+      else if (job && (job.phase === 'queued' || opStatus === 'accepted')) state = 'queued';
+      else if (job && (opStatus === 'running' || opStatus === 'accepted')) state = 'working';
+      else if (op && opStatus === 'running') state = 'unknown';
+      const createdAt = op && Number.isFinite(op.created) ? op.created : event && Number.isFinite(event.t) ? event.t : caller && caller.started;
+      const updatedAt = op && Number.isFinite(op.updated) ? op.updated : event && Number.isFinite(event.t) ? event.t : createdAt;
+      const elapsedEnd = completed || failed ? updatedAt : sampledAt;
+      const eventBinding = event && Array.isArray(event.delivered) ? event.delivered.find((d) => d.sub === bindingId || d.program === bindingId) : null;
+      const locationQuality = 'none';
+      const targetId = op && op.args && op.args.target || caller && caller.args && caller.args.slot && caller.args.slot.ref || null;
+      const stockId = op && op.args && op.args.replacement || caller && caller.args && caller.args.spare && caller.args.spare.ref || null;
+      const phaseLabel = job ? (blocked ? 'blocked' : job.phase || 'unknown') : state === 'requesting' ? 'awaiting work order' : caller && caller.status || 'unknown';
+      const error = op && op.error || null;
+      const resultRefs = op ? [op.id].concat(error && error.diag ? [error.diag] : []) : event ? [event.id] : [];
+      return {
+        operationId: op && op.id || null,
+        eventId: event && event.id || origin.event || null,
+        runId: caller && caller.id || origin.run || null,
+        programId: caller && caller.program || origin.program || null,
+        revision: caller && caller.rev !== undefined ? caller.rev : origin.rev || null,
+        controlId,
+        bindingId,
+        bindingRevision: binding && binding.rev !== undefined ? binding.rev : eventBinding && eventBinding.rev !== undefined ? eventBinding.rev : caller && caller.origin && caller.origin.rev || null,
+        operationProgramRevision: op && op.origin && op.origin.rev || null,
+        robotRunId: job && job.run || null,
+        label: workName(op, caller),
+        targetId,
+        stockId,
+        robotId: job && job.robot || null,
+        robotLabel: robot && robot.label || job && job.robot || null,
+        robotState: robot && robot.state || null,
+        locationLabel: robot && robot.location || null,
+        phaseLabel,
+        state,
+        statusLabel: state === 'requesting' ? 'Request accepted' : state.toUpperCase(),
+        operationStatus: opStatus || null,
+        eventStatus: event && event.status || null,
+        callerStatus: caller && caller.status || null,
+        callerStep: caller && caller.step !== undefined ? caller.step : null,
+        callerTimeoutSeconds: caller && caller.wait && Number.isFinite(caller.wait.timeout) ? caller.wait.timeout : null,
+        createdAt: Number.isFinite(createdAt) ? createdAt : null,
+        updatedAt: Number.isFinite(updatedAt) ? updatedAt : null,
+        elapsedSeconds: Number.isFinite(elapsedEnd) && Number.isFinite(createdAt) ? Math.max(0, elapsedEnd - createdAt) : null,
+        sampledAt: job && robot ? sampledAt : null,
+        sampleQuality: locationQuality,
+        sampleSource: data.sampleSource || 'robots.list · snapshot source unknown',
+        estimatedRemainingSeconds: null,
+        result: op && op.result || null,
+        errorCode: error && error.code || null,
+        errorDetail: error && error.detail || null,
+        resultRefs,
+        controlLabel: record && record.label || controlId,
+        controlRecord: record,
+        controlLocation: controlId && OPS.consoles && OPS.consoles.controlRecord ? (safe(() => OPS.consoles.controlRecord(controlId), null) || {}).where || null : null,
+        eventName: event && event.event || null,
+        eventBindingStatus: eventBinding ? eventBinding.error || 'delivered' : null,
+      };
+    };
+    const entryOps = operations.filter((op) => {
+      if (!op || !op.origin || !runById.has(op.origin.run)) return false;
+      const job = jobById.get(op.id);
+      return !!(job || op.keep);
+    });
+    for (const op of entryOps) {
+      const caller = runById.get(op.origin.run);
+      const event = eventById.get(op.origin.event || caller && caller.origin && caller.origin.event) || null;
+      const job = jobById.get(op.id) || null;
+      const row = makeRow(op, caller, event, job);
+      rows.push(row);
+      if (caller) representedRuns.add(caller.id);
+      if (job && job.run) representedRuns.add(job.run);
+    }
+    for (const run of runs) {
+      if (representedRuns.has(run.id) || !(run.status === 'running' || run.status === 'waiting')) continue;
+      const event = run.origin && run.origin.event ? eventById.get(run.origin.event) : null;
+      if (event && event.origin && event.origin.control) {
+        const delivered = (event.delivered || []).some((d) => !d.error && (d.result === run.id || d.program === run.program || d.sub === run.origin.binding));
+        if (event.status === 'delivered' && delivered) {
+          rows.push(makeRow(null, run, event, null));
+          representedRuns.add(run.id);
+          continue;
+        }
+      }
+      rows.push(makeRow(null, run, event, null));
+      representedRuns.add(run.id);
+    }
+    if (t.role === 'prog') {
+      const P = prog();
+      const held = P ? new Set((safe(() => P.list(t.id), []) || []).map((p) => p.id)) : null;
+      if (held) return rows.filter((r) => held.has(r.programId) || r.controlRecord && (r.controlRecord.programmingTerminals || []).includes(t.id));
+    }
+    const rank = (r) => r.state === 'failed' || r.state === 'blocked' ? 0 : ['requesting', 'queued', 'working', 'unknown'].includes(r.state) ? 1 : 2;
+    return rows.sort((a, b) => rank(a) - rank(b) || (b.createdAt || 0) - (a.createdAt || 0)).filter((r, i, all) => rank(r) < 2 || i < all.findIndex((x) => rank(x) === 2) + 10);
+  }
+  function workKey(row) { return row && (row.operationId || row.eventId || row.runId) || null; }
+  function workDetailFor(t, data, id) {
+    const rows = workRowsFor(t, data) || [];
+    return rows.find((row) => row.operationId === id || row.eventId === id || workKey(row) === id) || null;
+  }
+  function workRows(terminalId) {
+    const t = OPS.term.get(terminalId);
+    return t ? workRowsFor(t, overviewData(t)) : null;
+  }
+  function workDetail(terminalId, operationId) {
+    const t = OPS.term.get(terminalId);
+    return t ? workDetailFor(t, overviewData(t), operationId) : null;
+  }
+  OPS.ui.workRows = workRows;
+  OPS.ui.workDetail = workDetail;
+  function workRowsTable(rows, t, rerender) {
+    const tbl = el('table', { 'data-list': '', 'data-region': '' });
+    tbl.appendChild(el('tr', null, el('th', null, 'Work'), el('th', null, 'Status'), el('th', null, 'Target / spare'), el('th', null, 'Robot / location'), el('th', null, 'Started')));
+    for (const row of rows) {
+      const key = workKey(row), selected = S(t.id).work === key;
+      tbl.appendChild(el('tr', { class: selected ? 'on' : '', 'data-item': '', 'data-k': 'work:' + key, tabindex: '-1', style: 'cursor:pointer', 'aria-selected': selected ? 'true' : 'false', onclick: () => { S(t.id).work = key; rerender(); } },
+        el('td', { class: 'v' }, row.label),
+        el('td', { class: 'v' }, `${row.statusLabel}${row.operationStatus ? ' · operation ' + row.operationStatus : ''}${row.phaseLabel ? ' · ' + row.phaseLabel : ''}`),
+        el('td', { class: 'v dim' }, [row.targetId, row.stockId].filter(Boolean).join(' / ') || '—'),
+        el('td', { class: 'v dim' }, [row.robotLabel, row.locationLabel].filter(Boolean).join(' · ') || 'Unknown'),
+        el('td', { class: 'v' }, fmtT(row.createdAt))));
+    }
+    return el('div', { class: 'card' }, tbl);
+  }
+  function workDetailCard(row, t) {
+    const card = el('div', { class: 'card', 'data-work-detail': row.operationId || row.eventId || row.runId });
+    const addField = (name, value) => card.appendChild(el('div', { style: 'margin:3px 0' }, el('b', { style: 'display:inline-block; width:128px' }, name), value || 'Unknown'));
+    card.appendChild(el('h4', { style: 'margin:0 0 6px' }, row.label));
+    if (row.operationId) addField('Work order', row.operationId);
+    addField('Status', `${row.statusLabel}${row.operationStatus ? ' · operation ' + row.operationStatus : ''}${row.phaseLabel ? ' · phase ' + row.phaseLabel : ''}`);
+    addField('Target / spare', [row.targetId, row.stockId].filter(Boolean).join(' / ') || 'Unknown');
+    addField('Robot / location', row.robotId ? `${row.robotLabel} (${row.robotId}) · ${row.locationLabel || 'Unknown'} · state ${row.robotState || 'Unknown'}` : 'Unknown · no robot allocation reported');
+    if (row.robotId) addField('Observation', `source ${row.sampleSource || 'snapshot source unknown'} · subject ${row.robotId} · ${row.sampledAt === null ? 'time unknown' : fmtT(row.sampledAt)} · quality ${row.sampleQuality}`);
+    addField('Started / elapsed', `${fmtT(row.createdAt)} · ${row.elapsedSeconds === null ? 'elapsed unavailable' : fmtDur(row.elapsedSeconds)}`);
+    addField('Estimate', Number.isFinite(row.estimatedRemainingSeconds) ? fmtDur(row.estimatedRemainingSeconds) : 'Completion time unavailable');
+    addField('Caller', row.runId ? `${row.programId || 'program unknown'} r${row.revision === null ? '?' : row.revision} · ${row.runId} · ${String(row.callerStatus || 'unknown').toUpperCase()}${row.callerStep !== null ? ' · step ' + String(row.callerStep).padStart(3, '0') : ''}${row.callerTimeoutSeconds === null ? '' : ' · timeout ' + fmtDur(row.callerTimeoutSeconds)}` : 'No caller run reported');
+    const resultText = row.errorCode ? `${row.errorCode} · ${row.errorDetail || 'failure detail unavailable'}` : row.result ? (typeof row.result === 'string' ? row.result : safe(() => JSON.stringify(row.result), 'Recorded result')) : row.state === 'completed' ? 'Completed · no result detail recorded' : 'No result reported yet';
+    addField('Result / cause', resultText);
+    const bindingText = row.bindingId ? `${row.bindingId}${row.bindingRevision === null ? '' : ' r' + row.bindingRevision}` : 'No installed binding reported';
+    const procedureText = row.programId ? `${row.programId}${row.revision === null ? '' : ' r' + row.revision}` : 'No procedure reported';
+    addField('Origin', `${row.eventName || 'event unknown'} · ${row.eventId || 'event ID unknown'} · ${row.controlId || 'control unknown'} · ${bindingText} · ${procedureText}`);
+    if (row.controlId) {
+      const panelControl = OPS.panelControls && typeof OPS.panelControls.record === 'function' ? safe(() => OPS.panelControls.record(row.controlId), null) : null;
+      const anchor = panelControl && panelControl.anchor && OPS.term ? safe(() => OPS.term.get(panelControl.anchor), null) : null;
+      const startCue = panelControl && panelControl.legend || row.controlLabel || row.controlId;
+      const panelLocation = [panelControl && panelControl.stationLabel, anchor && anchor.label ? `beside ${anchor.label}` : null].filter(Boolean).join(' · ');
+      const startLabel = `${startCue}${panelLocation ? ' — ' + panelLocation : ''} · ${row.controlId} · ${row.eventName || 'event'} · ${row.eventId || 'event ID unknown'}`;
+      card.appendChild(el('div', { style: 'margin-top:8px' }, el('b', null, 'Start control: '), startLabel));
+      const localRec = OPS.consoles && OPS.consoles.controlRecord ? safe(() => OPS.consoles.controlRecord(row.controlId), null) : null;
+      const where = row.controlLocation || localRec && localRec.where || (localRec && localRec.progTerms || []).map(termWhere).join(' · ') || 'Location unavailable';
+      const controlLink = el('button', { class: 'b', style: 'margin:5px 5px 0 0', onclick: () => { S(t.id).ctl = row.controlId; switchView('controls'); } }, `Control record · location: ${where}`);
+      card.appendChild(controlLink);
+      const list = prog() ? safe(() => prog().list(t.id), []) || [] : [];
+      if (t.role === 'prog' && row.bindingId && list.some((p) => p.id === row.bindingId)) {
+        card.appendChild(el('button', { class: 'b', style: 'margin:5px 5px 0 0', onclick: () => { stashEditor(); S(t.id).prog = row.bindingId; switchView('editor'); } }, 'Edit control binding'));
+      }
+      if (t.role === 'prog' && row.programId && list.some((p) => p.id === row.programId)) {
+        card.appendChild(el('button', { class: 'b', style: 'margin:5px 5px 0 0', onclick: () => { stashEditor(); S(t.id).prog = row.programId; switchView('editor'); } }, 'Inspect procedure'));
+      }
+    }
+    return card;
+  }
+  function loopBServicePathsCard(data, t) {
+    const targets = [
+      { label: 'Loop B main link', id: 'comms.service_connection_b', controlId: 'comms.receiver_b.repair_button', bindingId: 'bind.receiver_b_repair_button' },
+      { label: 'Loop B backup link', id: 'comms.service_connection_b2', controlId: 'comms.receiver_b.repair_backup_button', bindingId: 'bind.receiver_b2_repair_button' },
+    ];
+    const serviceProcedure = data && data.serviceProcedure;
+    const defaultSpareLine = serviceProcedure && serviceProcedure.active && typeof serviceProcedure.active.text === 'string'
+      ? serviceProcedure.active.text.split(/\r?\n/).find((line) => /^\s*spare\s*:/.test(line))
+      : null;
+    const procedureDefault = defaultSpareLine ? defaultSpareLine.trim() : 'spare default unavailable';
+    const card = el('div', { class: 'card' }, el('div', { style: 'margin-bottom:8px' }, 'Either link provides controller access; both provide redundancy.'));
+    const table = el('table');
+    table.appendChild(el('tr', null, el('th', null, 'Target'), el('th', null, 'Condition'), el('th', null, 'Physical repair control'), el('th', null, 'Current binding')));
+    for (const target of targets) {
+      const record = data && data.controlRecords && data.controlRecords[target.controlId];
+      const binding = record && Array.isArray(record.bindings) ? record.bindings.find((entry) => entry.id === target.bindingId) : null;
+      const program = data && data.bindingPrograms && data.bindingPrograms[target.bindingId];
+      const currentBinding = program && Array.isArray(program.bindings) ? program.bindings.find((entry) => entry.id === target.bindingId) : null;
+      const effectiveOperands = currentBinding && Array.isArray(currentBinding.operands) ? currentBinding.operands.map((operand) => `${operand.name} = ${operand.value}`).join(' · ') : 'operands unknown';
+      const local = OPS.consoles && OPS.consoles.controlRecord ? safe(() => OPS.consoles.controlRecord(target.controlId), null) : null;
+      const panelControl = OPS.panelControls && typeof OPS.panelControls.record === 'function' ? safe(() => OPS.panelControls.record(target.controlId), null) : null;
+      const panelLegend = panelControl && panelControl.legend || '';
+      const controlLabel = record && record.label || local && local.label || target.controlId;
+      const where = local && local.where || 'location unavailable';
+      const bindingText = currentBinding ? `${currentBinding.id} r${currentBinding.rev === undefined ? '?' : currentBinding.rev} · ${currentBinding.targetName || currentBinding.target || binding && binding.entry || 'entry unknown'} · ${effectiveOperands}` : binding ? `${binding.id} r${binding.rev === undefined ? '?' : binding.rev} · ${binding.entry || 'entry unknown'} · operands unknown` : 'Unknown · no installed binding record';
+      const controlText = [panelLegend, controlLabel, target.controlId, where].filter(Boolean).join(' · ');
+      table.appendChild(el('tr', null,
+        el('td', { class: 'v' }, target.label, el('div', { class: 'dim mono' }, target.id)),
+        el('td', { class: 'v dim' }, 'Condition · UNKNOWN · no independent per-link observation reported'),
+        el('td', { class: 'v dim' }, controlText),
+        el('td', { class: 'v dim' }, bindingText, el('div', { class: 'dim', style: 'margin-top:4px' }, 'Procedure default · ' + procedureDefault))));
+    }
+    card.appendChild(table);
+    return card;
+  }
+  RENDER.work = (main, t, full) => {
+    if (!full && busy()) return;
+    const keep = main.scrollTop;
+    main.innerHTML = '';
+    const data = overviewData(t);
+    main.appendChild(sectionTitle('Work · operations and their actual origin'));
+    if (!data) main.appendChild(el('div', { class: 'card dim' }, 'Reading run, fault and equipment state from the simulation.'));
+    const rows = workRowsFor(t, data);
+    if (!rows) main.appendChild(el('div', { class: 'card dim' }, 'Run and work records are unavailable from the simulation.'));
+    else {
+      const live = rows.filter((r) => !['completed', 'failed'].includes(r.state));
+      const recent = rows.filter((r) => r.state === 'completed' || r.state === 'failed').slice(0, 10);
+      main.appendChild(sectionTitle('Current work'));
+      if (!live.length) main.appendChild(el('div', { class: 'card dim' }, 'No current work is reported at this terminal.'));
+      else main.appendChild(workRowsTable(live, t, () => RENDER.work(main, t, true)));
+      main.appendChild(sectionTitle('Recent work'));
+      if (recent.length) main.appendChild(workRowsTable(recent, t, () => RENDER.work(main, t, true)));
+      const selected = workDetailFor(t, data, S(t.id).work || workKey(live[0] || recent[0]));
+      if (selected) main.appendChild(workDetailCard(selected, t));
+    }
+    if (t.id === 'term.robotics.prog') {
+      main.appendChild(sectionTitle('Loop B service links'));
+      main.appendChild(loopBServicePathsCard(data, t));
+    }
+    if (['term.ops.main', 'term.ops.alt', 'term.thermal.prog'].includes(t.id)) {
+      main.appendChild(sectionTitle('Loop B · controller path and independent measurements'));
+      if (!data) main.appendChild(el('div', { class: 'card dim' }, 'Controller-path and loop state are being read from the simulation.'));
+      else {
+        const path = data.controllerPath;
+        const pathQuality = path ? path.quality || 'none' : 'none';
+        const pathStatus = data.controllerPathReachable
+          ? (path ? fmtVal(path.v) : 'NO CURRENT SAMPLE')
+          : 'NO CURRENT PATH · no controller reply available';
+        main.appendChild(el('div', { class: 'card' }, el('h4', { style: 'margin-top:0' }, 'Controller path'),
+          el('div', { class: 'mono' }, 'thermal.controller_b.link_status · ' + pathStatus),
+          el('div', { class: 'dim mono', style: 'margin-top:4px' }, `SOURCE ${path ? path.src || 'thermal.controller_b' : 'thermal.controller_b'} · OBSERVED ${path ? fmtT(path.t) : '—'} · AGE ${path ? fmtAge(OPS.age(path)) : '—'} · QUALITY ${pathQuality}`)));
+        main.appendChild(sectionTitle('Independent Loop B samples'));
+        if (!data.loopReachable) main.appendChild(el('div', { class: 'card dim' }, 'No current path from this terminal to both loop sensors.'));
+        else {
+          const tbl = el('table');
+          tbl.appendChild(el('tr', null, el('th', null, 'Equipment · field'), el('th', null, 'Value'), el('th', null, 'Source'), el('th', null, 'Observed'), el('th', null, 'Age'), el('th', null, 'Quality')));
+          for (const field of ['flow', 'outlet_temperature']) {
+            const sample = data.loop && data.loop[field];
+            tbl.appendChild(el('tr', null, el('td', { class: 'v' }, 'thermal.loop_b.' + field), el('td', { class: 'v' }, sample ? fmtVal(sample.v) : '—'),
+              el('td', { class: 'v dim' }, sample ? sample.src || '—' : '—'), el('td', { class: 'v' }, sample ? fmtT(sample.t) : '—'),
+              el('td', { class: 'v' }, sample ? fmtAge(OPS.age(sample)) : '—'), el('td', { class: 'v ' + qualClass(sample ? sample.quality : 'none') }, sample ? sample.quality : 'none')));
+          }
+          main.appendChild(el('div', { class: 'card' }, tbl));
+        }
+        const active = Array.isArray(data.active) ? data.active : [];
+        const hullTrip = active.find((a) => a.src === 'power.cb.s4.hull' || a.code === 'TRIP' && a.where === 'power.cb.s4.hull');
+        if (hullTrip) {
+          main.appendChild(sectionTitle('Observed hull-service supply · physical locations'));
+          main.appendChild(el('div', { class: 'card' },
+            el('div', { class: 'mono' }, `${hullTrip.id} · ${hullTrip.title || hullTrip.code} · ${hullTrip.acked ? 'ACKNOWLEDGED' : 'UNACKNOWLEDGED'} · ANNUNCIATION ACTIVE · ${fmtT(hullTrip.t)}`),
+            el('div', { style: 'margin-top:6px' }, 'power.cb.s4.hull supplies power.cable.s4.hull and the sector 4 hull-service circuit for bnd.hull_door_4, the robot airlock. This door does not admit people.'),
+            el('div', { class: 'dim', style: 'margin-top:4px' }, 'Inspect power.cable.s4.hull.fault and breaker supply before reclose. The physical CLOSE handle is at panel.power.cb.s4.hull in Switchgear & Storage; follow POWER-SERVICE §3 at doc.power. Loop B troubleshooting is in THERM-SERVICE §6 at doc.thermal, Machine Hall 1.')));
+        }
+        main.appendChild(sectionTitle('Separate service effects'));
+        main.appendChild(el('div', { class: 'card dim' }, 'If the existing CLOSE succeeds, it restores robot-airlock power only; it does not repair either Loop B data link.'));
+      }
+    }
+    main.scrollTop = keep;
+  };
   // -- runs and traces (Ops: all runs; programming terminals: runs of listed programs)
   function traceBlock(r, tid) {
     const box = el('div', { class: 'card' });
@@ -44093,6 +44577,9 @@ window.__halcyonFile = "87-ops-ui.js";
     // Note: the navigable causal chain (event → binding → runs → commands → controllers) from LANG, when it holds this run.
     const chain = OPS.runs && OPS.runs.chainLines ? safe(() => OPS.runs.chainLines(r.id), []) || [] : [];
     if (chain.length > 1) { box.appendChild(el('h4', null, 'Causal chain')); box.appendChild(el('pre', { class: 'rec' }, chain.join('\n'))); }
+    const terminal = OPS.term.get(tid), workData = terminal ? overviewData(terminal) : null;
+    const relatedWork = terminal && workData ? (workRowsFor(terminal, workData) || []).find((w) => w.runId === r.id || w.robotRunId === r.id) : null;
+    if (relatedWork) { box.appendChild(el('h4', null, 'Work detail')); box.appendChild(workDetailCard(relatedWork, terminal)); }
     // Note: no terminal stop: work is cancelled through its physical control or automatic condition and the installed logic (spec §12.5).
     if (code) {
       const refs = (dg && dg.refs && dg.refs.length ? dg.refs : def ? def.refs : []) || [];
@@ -44119,11 +44606,19 @@ window.__halcyonFile = "87-ops-ui.js";
   }
   RENDER.runs = (main, t, full) => {
     if (!full && busy()) return;
+    const data = overviewData(t);
     const R = runs();
-    if (!R) return unavailable(main, 'Controller execution records unavailable');
+    const workerReady = H.simThread && H.simThread.mode === 'worker' && H.simThread.ready;
+    if (workerReady && !data) {
+      main.innerHTML = '';
+      main.appendChild(sectionTitle(t.role === 'prog' ? 'Runs of procedures held here' : 'Execution status · all controllers'));
+      main.appendChild(el('div', { class: 'card dim' }, 'Reading current controller runs from the simulation worker.'));
+      return;
+    }
+    if (!data && !R) return unavailable(main, 'Controller execution records unavailable');
     const sel = S(t.id);
     const keep = main.scrollTop;
-    let list = safe(() => R.list({ limit: 60 }), []) || [];
+    let list = data && Array.isArray(data.runs) ? data.runs.slice() : safe(() => R.list({ limit: 60 }), []) || [];
     if (t.role === 'prog') {
       const P = prog();
       const mine = P ? new Set((safe(() => P.list(t.id), []) || []).map((p) => p.id)) : null;
@@ -44135,14 +44630,14 @@ window.__halcyonFile = "87-ops-ui.js";
     if (!list.length) { main.appendChild(el('div', { class: 'card dim' }, 'No runs recorded.')); return; }
     const row = el('div', { class: 'row split' });
     const lst = el('div', { class: 'lst', style: 'width: 290px; flex: none; max-height: 60vh; overflow: auto', 'data-list': '', 'data-region': '', 'data-keep': 'runs-list' });
-    if (!sel.run || !list.some((r) => r.id === sel.run)) sel.run = (list.find((r) => r.status === 'failed') || list[0]).id;
+    if (!sel.run || !list.some((r) => r.id === sel.run)) sel.run = ((list.find((r) => r.status === 'running' || r.status === 'waiting')) || list.find((r) => r.status === 'failed') || list[0]).id;
     for (const r of list) {
       lst.appendChild(el('div', { class: 'it' + (r.id === sel.run ? ' on' : ''), 'data-item': '', 'data-opens': '', 'data-k': 'run:' + r.id, tabindex: '-1', onclick: () => { sel.run = r.id; RENDER.runs(main, t, true); } },
         el('div', { class: 'mono' }, r.id, el('span', { class: 'tag' + (r.status === 'failed' ? ' bad' : '') }, r.status)),
         el('div', { class: 'dim mono', style: 'font-size:10.5px' }, `${r.program} r${r.rev} · ${fmtT(r.started)}${r.diag ? ' · ' + (r.diag.code || r.diag) : ''}`)));
     }
     row.appendChild(lst);
-    const cur = safe(() => R.get(sel.run), null) || list.find((r) => r.id === sel.run);
+    const cur = list.find((r) => r.id === sel.run) || safe(() => R && R.get(sel.run), null);
     row.appendChild(el('div', { class: 'grow', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'run-detail', 'aria-label': 'Run trace' }, cur ? traceBlock(cur, t.id) : null));
     main.appendChild(row);
     main.scrollTop = keep;
@@ -44919,7 +45414,7 @@ window.__halcyonFile = "87-ops-ui.js";
   // -- documentation terminal
   function heldHere(tid) {
     const best = new Map();
-    for (const d of OPS.docs.atTerminal(tid)) if (!best.has(d.id) || best.get(d.id).rev < d.rev) best.set(d.id, d);
+    for (const d of OPS.docs.atTerminal(tid)) if (!d.aliasOf && (!best.has(d.id) || best.get(d.id).rev < d.rev)) best.set(d.id, d);
     return [...best.values()];
   }
   function ifaceHere(tid, code, version) {
@@ -44934,8 +45429,15 @@ window.__halcyonFile = "87-ops-ui.js";
     if (!Q) return res;
     const man = heldHere(tid);
     const rr = OPS.content && OPS.content.resolveRef ? safe(() => OPS.content.resolveRef(q.trim()), null) : null;
-    if (rr && rr.section) { const d = man.find((x) => x.id === rr.manual); if (d) res.push({ kind: 'manual', id: d.id + ' §' + rr.section, title: rr.heading || d.title, d, sec: rr.section }); }
-    for (const d of man) if ([d.id, d.ref, d.code, d.title, ...(d.aliases || [])].some((x) => x && String(x).toLowerCase().includes(Q))) res.push({ kind: 'manual', id: d.id, title: d.title, d });
+    if (rr && rr.section) {
+      const d = man.find((x) => x.id === rr.manual);
+      if (d) {
+        const target = d.id + ' §' + rr.section;
+        const matched = rr.matchedRef && rr.matchedRef !== target ? rr.matchedRef + ' → ' + target : null;
+        res.push({ kind: 'manual', id: target, title: rr.heading || d.title, d, sec: rr.section, matchLabel: matched });
+      }
+    }
+    for (const d of man) if (!(rr && rr.section && d.id === rr.manual) && [d.id, d.ref, d.code, d.title, ...(d.aliases || [])].some((x) => x && String(x).toLowerCase().includes(Q))) res.push({ kind: 'manual', id: d.id, title: d.title, d });
     for (const c of OPS.catalog.list()) {
       if (!ifaceHere(tid, c.code, c.version)) continue;
       if (c.code.toLowerCase().includes(Q) || String(c.title).toLowerCase().includes(Q)) res.push({ kind: 'interface', id: c.code + ' v' + c.version, title: c.title, c });
@@ -44974,7 +45476,40 @@ window.__halcyonFile = "87-ops-ui.js";
     });
     return pre;
   }
+  function renderDocTable(spec) {
+    const table = el('table', { class: 'doc-table' });
+    const head = el('thead'), header = el('tr');
+    for (const column of spec.columns || []) header.appendChild(el('th', { scope: 'col' }, column));
+    head.appendChild(header);
+    table.appendChild(head);
+    const body = el('tbody');
+    for (const row of spec.rows || []) {
+      const tr = el('tr');
+      for (const value of row) {
+        const cell = el('td', { class: 'body' });
+        cell.append(...refNodes(String(value == null ? '' : value)));
+        tr.appendChild(cell);
+      }
+      body.appendChild(tr);
+    }
+    table.appendChild(body);
+    return table;
+  }
+  function renderDocSteps(steps) {
+    const list = el('ol', { class: 'doc-steps' });
+    for (const step of steps || []) {
+      const item = el('li');
+      item.append(...refNodes(String(step)));
+      list.appendChild(item);
+    }
+    return list;
+  }
   function renderManual(d, focusSec) {
+    if (d && d.aliasOf && OPS.content && OPS.content.resolveRef) {
+      const alias = safe(() => OPS.content.resolveRef(d.id), null);
+      const canonical = alias && OPS.docs.get(alias.manual, alias.rev);
+      if (canonical && canonical.id !== d.id) return renderManual(canonical, alias.section);
+    }
     const box = el('div', { class: 'card man' });
     box.appendChild(el('h1', null, d.title || d.id));
     box.appendChild(el('div', { class: 'mono dim' }, `${d.ref || d.id} · revision ${d.rev}${d.kind ? ' · ' + d.kind : ''}`));
@@ -44988,8 +45523,12 @@ window.__halcyonFile = "87-ops-ui.js";
       const title = hd.startsWith('§') || !s.n ? hd : '§' + s.n + '  ' + hd;
       const bodyTxt = Array.isArray(s.body) ? s.body.join('\n') : String(s.body === undefined || s.body === null ? '' : s.body);
       const schematic = /^(?:[^\n]*\n)?(?:METHODS|ERROR CODES)(?:\n|$)/m.test(bodyTxt);
-      const body = schematic ? renderSchematicBody(bodyTxt) : s.mono ? el('pre', { class: 'mono draw' }, refNodes(bodyTxt)) : el('div', { class: 'body' }, refNodes(bodyTxt));
+      const body = s.table ? renderDocTable(s.table) : s.steps ? renderDocSteps(s.steps) : schematic ? renderSchematicBody(bodyTxt) : s.mono ? el('pre', { class: 'mono draw' }, refNodes(bodyTxt)) : el('div', { class: 'body' }, refNodes(bodyTxt));
       const sec = el('div', { class: 'sec', 'data-sec': s.n || '' }, title ? el('h2', null, title) : null, body);
+      if (d.id === 'ROBOT-SERVICE' && String(s.n) === '8') {
+        const robotService = OPS.catalog.get('ROB_SVC', 1);
+        if (robotService) sec.appendChild(renderIface(robotService));
+      }
       if (focusSec && String(s.n) === String(focusSec)) { sec.style.boxShadow = 'inset 3px 0 0 #ff7a1a'; sec.style.paddingLeft = '10px'; sec.id = 'ops-focus-sec'; }
       box.appendChild(sec);
     }
@@ -45010,22 +45549,43 @@ window.__halcyonFile = "87-ops-ui.js";
     return String(r);
   }
   const docLine = (value) => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
-  function diagnosticLines(code) {
-    const g = OPS.diag.get(code);
-    const description = docLine(g && (g.semantics || g.title)) || 'No diagnostic description is registered.';
-    const fix = g && g.causes && g.causes.length ? 'Inspect for ' + g.causes.join('; ') + '.' : 'Inspect the reported device and its service prerequisites.';
-    return [code, description, fix + (g && g.refs && g.refs.length ? ' See ' + g.refs.join(', ') + '.' : '')];
+  function diagnosticChecks(g) {
+    const direct = g && g.checks;
+    if (Array.isArray(direct) && direct.length) return direct.map(docLine).filter(Boolean);
+    if (typeof direct === 'string' && direct.trim()) return [direct.trim()];
+    const refs = g && Array.isArray(g.refs) ? g.refs : [];
+    const checks = [], seen = new Set();
+    const action = /\b(check|inspect|verify|confirm|read|measure|test|compare|look for)\b/i;
+    for (const ref of refs) {
+      const rr = OPS.content && OPS.content.resolveRef ? safe(() => OPS.content.resolveRef(ref), null) : null;
+      if (!rr || !rr.section) continue;
+      const d = OPS.docs.get(rr.manual, rr.rev);
+      const s = d && (d.sections || []).find((x) => String(x.n) === String(rr.section));
+      if (!s) continue;
+      const base = String(rr.section).split('.')[0];
+      const sections = [s, ...(d.sections || []).filter((x) => String(x.n) !== String(s.n) && String(x.n).startsWith(base + '.') && /read|check|inspect|verify|failed|error|troubleshoot/i.test(String(x.h || '')))];
+      for (const section of sections) {
+        const raw = Array.isArray(section.body) ? section.body.join('\n') : String(section.body == null ? '' : section.body);
+        const sentences = raw.split(/\n+/).flatMap((line) => line.split(/(?<=[.!?])\s+/));
+        for (const sentence of sentences) {
+          const text = docLine(sentence);
+          if (!text || !action.test(text)) continue;
+          const checkRef = d.id + ' §' + section.n;
+          const check = checkRef + ' · ' + text;
+          if (seen.has(check)) continue;
+          seen.add(check);
+          checks.push(check);
+          if (checks.length >= 5) return checks;
+        }
+      }
+    }
+    return checks;
   }
   function renderErrorCodes(codes) {
-    const unique = [...new Set(codes || [])].sort();
+    const unique = [...new Set((codes || []).map((x) => typeof x === 'string' ? x : x && x.code).filter(Boolean))].sort();
     if (!unique.length) return null;
-    const box = el('div', { class: 'sec' }, el('h4', null, 'ERROR CODES'));
-    for (const code of unique) {
-      const lines = diagnosticLines(code);
-      box.appendChild(el('div', { class: 'body' }, el('strong', { class: 'mono' }, lines[0])));
-      box.appendChild(el('div', { class: 'body' }, refNodes(lines[1])));
-      box.appendChild(el('div', { class: 'body' }, refNodes(lines[2])));
-    }
+    const box = el('div', { class: 'sec related-errors' }, el('h2', null, 'Related errors'));
+    for (const code of unique) box.appendChild(renderDiagDef(OPS.diag.get(code) || code, 'h3'));
     return box;
   }
   function renderMethodMember(c, m, showErrors) {
@@ -45070,7 +45630,9 @@ window.__halcyonFile = "87-ops-ui.js";
   function renderIface(c) {
     const box = el('div', { class: 'card man' });
     box.appendChild(el('h1', null, `${c.code} v${c.version} · ${c.title || ''}`));
-    box.appendChild(el('div', { class: 'mono dim' }, `Authoritative interface reference${c.manual ? ' · ' + c.manual + ' · revision ' + (c.manualRev || 1) : ''} · versions aboard: ${OPS.catalog.versions(c.code).map((v) => 'v' + v).join(', ')}`));
+    const alias = c.manual && OPS.content && OPS.content.resolveRef ? safe(() => OPS.content.resolveRef(c.manual), null) : null;
+    const canonical = alias && alias.aliased && alias.section ? ` · documented under ${alias.manual} §${alias.section}` : '';
+    box.appendChild(el('div', { class: 'mono dim' }, `Interface reference${c.manual ? ' · ' + c.manual + ' · revision ' + (c.manualRev || 1) + canonical : ''} · versions aboard: ${OPS.catalog.versions(c.code).map((v) => 'v' + v).join(', ')}`));
     if (c.doc) box.appendChild(el('div', { class: 'body', style: 'margin-top:6px' }, docLine(c.doc)));
     const methods = Object.values(c.members).filter((m) => m.kind === 'op');
     if (methods.length) {
@@ -45100,13 +45662,26 @@ window.__halcyonFile = "87-ops-ui.js";
     box.appendChild(el('div', { class: 'dim', style: 'margin-top:6px; font-size:10.5px' }, 'Installation register entry. Present condition and reachability are not established by this record.'));
     return box;
   }
-  function renderDiagDef(g) {
+  function renderDiagDef(value, headingTag) {
+    const code = typeof value === 'string' ? value : value && value.code;
+    if (!code) return el('div', { class: 'card man' }, el('h1', null, 'Definition unavailable'));
+    const g = typeof value === 'string' ? OPS.diag.get(code) : value;
+    const registered = !!g;
+    const title = registered && g.title && g.title !== code ? g.title : 'Definition unavailable';
     const box = el('div', { class: 'card man' });
-    box.appendChild(el('h1', null, 'ERROR CODES'));
-    const sec = el('div', { class: 'sec' }, el('strong', { class: 'mono' }, g.code));
-    sec.appendChild(el('div', { class: 'body' }, refNodes(docLine(g.semantics || g.title || 'No diagnostic description is registered.'))));
-    const action = g.causes && g.causes.length ? 'Inspect for ' + g.causes.join('; ') + '.' : 'Inspect the reported device and its service prerequisites.';
-    sec.appendChild(el('div', { class: 'body' }, refNodes(action + (g.refs && g.refs.length ? ' See ' + g.refs.join(', ') + '.' : ''))));
+    box.appendChild(el(headingTag || 'h1', null, `${code} · ${title}`));
+    const sec = el('div', { class: 'sec error-fields' });
+    const checks = registered ? diagnosticChecks(g) : [];
+    const fields = registered ? [
+      ['Meaning', docLine(g.semantics) || 'Meaning is not registered.'],
+      ['Possible causes', Array.isArray(g.causes) && g.causes.length ? g.causes.join('; ') : 'No possible causes are registered.'],
+      ['Checks', checks.length ? checks.join('\n') : 'No specific checks are registered.'],
+      ['References', Array.isArray(g.refs) && g.refs.length ? g.refs.join(' · ') : 'No references are registered.'],
+    ] : ['Meaning', 'Possible causes', 'Checks', 'References'].map((label) => [label, 'Definition unavailable.']);
+    for (const [label, text] of fields) {
+      const field = el('div', { class: 'body error-field' }, el('strong', null, label), el('div', null, refNodes(text)));
+      sec.appendChild(field);
+    }
     box.appendChild(sec);
     return box;
   }
@@ -45139,7 +45714,7 @@ window.__halcyonFile = "87-ops-ui.js";
       const rs = docSearch(t.id, q.value);
       if (!q.value.trim()) { lst.appendChild(el('div', { class: 'it dim' }, 'Enter a reference.')); body.innerHTML = ''; return; }
       if (!rs.length) { lst.appendChild(el('div', { class: 'it dim' }, 'Not held at this terminal. The shared index at Operations lists every manual and its terminal.')); body.innerHTML = ''; return; }
-      for (const r of rs) lst.appendChild(el('div', { class: 'it', 'data-k': r.kind + ':' + r.id, 'data-item': '', 'data-opens': '', tabindex: '-1', onclick: () => open(r) }, el('div', { class: 'mono' }, r.id), el('div', { class: 'dim', style: 'font-size:10px; text-transform: uppercase; letter-spacing:.12em' }, r.kind + (r.title ? ' · ' + r.title : ''))));
+      for (const r of rs) lst.appendChild(el('div', { class: 'it', 'data-k': r.kind + ':' + r.id, 'data-item': '', 'data-opens': '', tabindex: '-1', onclick: () => open(r) }, el('div', { class: 'mono' }, r.matchLabel || r.id), el('div', { class: 'dim', style: 'font-size:10px; text-transform: uppercase; letter-spacing:.12em' }, r.kind + (r.title ? ' · ' + r.title : ''))));
       open(rs.find((r) => r.kind + ':' + r.id === sel.open) || rs[0]);
     };
     q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(q._t); run(); } });
@@ -45169,10 +45744,12 @@ window.__halcyonFile = "87-ops-ui.js";
     main.innerHTML = '';
     main.appendChild(sectionTitle('Error catalogue · codes documented by manuals held here'));
     const man = heldHere(t.id);
-    const defs = OPS.diag.defs().filter((g) => (g.refs || []).some((r) => manualsFor(r).some((d) => d.terminal === t.id || (d.terminals || []).includes(t.id))) || man.some((d) => d.covers && (d.covers.errors || []).includes(g.code)));
-    if (!defs.length) { main.appendChild(el('div', { class: 'card dim' }, 'No error references held here.')); return; }
+    const codes = new Set();
+    for (const g of OPS.diag.defs()) if ((g.refs || []).some((r) => manualsFor(r).some((d) => d.terminal === t.id || (d.terminals || []).includes(t.id))) || man.some((d) => d.covers && (d.covers.errors || []).includes(g.code))) codes.add(g.code);
+    for (const d of man) for (const code of d.covers && d.covers.errors || []) codes.add(code);
+    if (!codes.size) { main.appendChild(el('div', { class: 'card dim' }, 'No error references held here.')); return; }
     const box = el('div', { 'data-list': '', 'data-region': '' });
-    for (const g of defs.sort((a, b) => a.code.localeCompare(b.code))) { const c = renderDiagDef(g); c.setAttribute('data-item', ''); c.setAttribute('data-k', 'err:' + g.code); c.setAttribute('tabindex', '-1'); box.appendChild(c); }
+    for (const code of [...codes].sort()) { const c = renderDiagDef(OPS.diag.get(code) || code, 'h2'); c.setAttribute('data-item', ''); c.setAttribute('data-k', 'err:' + code); c.setAttribute('tabindex', '-1'); box.appendChild(c); }
     main.appendChild(box);
   };
 
@@ -46031,30 +46608,54 @@ window.__halcyonFile = "88-ops-save.js";
     player: () => lastPlayer,
     load() { return restore(); },
     clear() { try { lsDel(KEY); return true; } catch (e) { return false; } },
+    // Note: resets page-local persistence metadata after a new worker has installed its fresh simulation snapshot.
+    resetAttempt(seed) {
+      if (Number.isFinite(seed)) runInfo.seed = seed >>> 0;
+      runInfo.created = Date.now();
+      pending = null; urgent = false; suspendedBySave = false;
+      lastView = null; lastPlayer = null; restoredRec = null; applied.clear();
+      save.compat = null; save.migrated = null; save.restored = null; save.fresh = true;
+      save.disabled = false; save.hold = false;
+      Object.assign(S, { ok: true, lastSaved: null, lastSavedT: null, error: null, writes: 0, bytes: 0, reason: null });
+      O.suspended = false;
+      return true;
+    },
   };
   O.save = save;
 
-  // Note: starts a new world: the current save is removed and the page reloads with a fresh seed (never revives the old run).
-  O.newAttempt = (opts) => {
+  // Note: starts a new world without reloading the already-built WebGL scene; reload remains the fallback if worker restart is unavailable.
+  O.newAttempt = async (opts) => {
+    if (H.app && H.app.newAttemptBusy) return { seed: save.seed, cleared: false, inPlace: true, pending: true };
     save.disabled = true;
     const next = opts && Number.isFinite(opts.seed) ? opts.seed >>> 0 : ((Math.random() * 4294967296) >>> 0) || 1;
-    let cleared = true;
-    try { lsDel(KEY); lsSet(SEED_KEY, String(next)); } catch (e) { cleared = false; }
-    emit('ops-new-attempt', { seed: next, cleared });
-    if (opts && opts.reload === false) return { seed: next, cleared };
+    const clearForFreshRun = () => {
+      try { lsDel(KEY); lsSet(SEED_KEY, String(next)); return true; }
+      catch (e) { return false; }
+    };
+    if (opts && opts.reload === false) {
+      const cleared = clearForFreshRun();
+      emit('ops-new-attempt', { seed: next, cleared });
+      return { seed: next, cleared };
+    }
+    if (H.simThread && H.simThread.mode === 'worker' && H.simThread.restart && H.app && H.app.newAttemptInPlace) {
+      try {
+        const result = await H.app.newAttemptInPlace({ seed: next, prepareStorage: clearForFreshRun });
+        const cleared = !!(result && result.cleared);
+        emit('ops-new-attempt', { seed: next, cleared, inPlace: true });
+        return { seed: next, cleared, inPlace: true };
+      } catch (e) { H.warn('newAttempt in-place restart: ' + e.message); }
+    }
+    const cleared = clearForFreshRun();
+    emit('ops-new-attempt', { seed: next, cleared, inPlace: false });
     try {
-      if (typeof location !== 'undefined' && location.reload) {
-        if (cleared && !H.url.has('newrun')) location.reload();
-        else {
-          // Note: storage refused the delete, so the reload ignores the old save explicitly.
-          const u = String(location.href).split('#')[0];
-          const q = u.includes('?') ? u.split('?')[1].split('&').filter((p) => p && !/^newrun=/.test(p)) : [];
-          q.push('newrun=1');
-          location.href = u.split('?')[0] + '?' + q.join('&');
-        }
+      if (typeof location !== 'undefined' && location.href) {
+        const target = new URL(location.href);
+        for (const key of ['newrun', 'pos', 'look', 'hour', 'phase', 'place']) target.searchParams.delete(key);
+        if (!cleared) target.searchParams.set('newrun', '1');
+        location.href = target.href;
       }
     } catch (e) { H.warn('newAttempt reload: ' + e.message); }
-    return { seed: next, cleared };
+    return { seed: next, cleared, inPlace: false };
   };
 
   // ------------------------------------------------------------ restore (lateInit: every subsystem has registered its persistence in init)
@@ -54834,7 +55435,7 @@ window.__halcyonFile = "94-ops-campaign.js";
   if (!O) return;
 
   // ------------------------------------------------------------ constants
-  // Note: record times are world seconds relative to the default run epoch (D214 10:00), as in 86-ops-content.js.
+  // Note: record times are world seconds relative to the default run epoch (D214 09:55), as in 86-ops-content.js.
   const EPOCH_DAY = 214, EPOCH_HOUR = 10;
   const at = (day, h, m = 0, s = 0) => (day - EPOCH_DAY) * 86400 + (h - EPOCH_HOUR) * 3600 + m * 60 + s;
   const PULSE_S = 2400;
@@ -54895,19 +55496,18 @@ window.__halcyonFile = "94-ops-campaign.js";
       provenance: { source: 'live Operations fault trace and the D214 seeded debris event', t: 301, note: 'Current incident report; physical state remains the station record.' },
       copies: OPSR(301),
       data: { text: P([
-        'ACTIVE FAULT REPORT · debris impact · D214 10:05',
+        'ACTIVE FAULT REPORT · debris impact · D214 10:00',
         'The established impact has tripped sector 4 hull power and interrupted the thermal controller B data path.',
         'The alarm is active. Damage, protective response and recovery state are reported by the live diagnostics and plant.',
         '',
-        'FIRST DIAGNOSTIC STOP · THERMAL DOC · RING DECK · SECTOR 4',
-        'Do not go to Fabrication Hall or Hull Access for this report. Fabrication is a later robot-repair stage in Sector 6.',
+        'RELATED DIAGNOSTIC LOCATION · THERMAL DOC · RING DECK · SECTOR 4',
         '',
         'EQUIPMENT ADDRESS',
         'POWER · SECTOR 4 : RING DECK / MACHINE HALL 1 / CONTROL ROOM 1 / THERMAL DOC',
         'DIAGNOSTIC REFERENCE: E-LINK-0217 · controller acknowledgement unavailable',
         'MANUAL REFERENCE: CTRL-LINK §4.2; THERM-SERVICE §3',
         '',
-        'Go to Thermal DOC first. Compare the controller link state with the independent loop B flow and temperature readings.',
+        'At Thermal DOC, compare the controller link state with the independent loop B flow and temperature readings.',
         'Find the sector/function on the corridor plate, MACHINE HALL 1 on the facade, CONTROL ROOM 1 at the door, then use the shared documentation index for THERMAL DOC.',
         '',
         'CONSULT AT: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
@@ -54926,63 +55526,85 @@ window.__halcyonFile = "94-ops-campaign.js";
         'Address format: FUNCTION · SECTOR : LEVEL / FACILITY / ROOM / TERMINAL.',
         'The first pair matches the corridor function/sector label. The slash-separated names narrow the place using level-entry, facade, door and console labels. Spoke letters and distance arrows are walking cues, not address fields.',
         'On the Ring Deck, ring sectors run clockwise: 1 A–B CREW & OPS; 2 B–C LABS; 3 C–D HYDROPONICS; 4 D–E POWER; 5 E–F LIFE SUPPORT; 6 F–A FABRICATION.',
-        'FIRST STORY STOP: OPERATIONS CENTRE · CREW & OPS · SECTOR 1 · SPOKE A. From Home Core, take the lift to Ring Deck, then follow the posted spoke signs to A and the Sector 1 signs to Operations.',
-        'After Operations, follow the active fault report to Thermal DOC in Sector 4. Fabrication Hall and Hull Access are later destinations; do not use them for the opening debris report.',
-        'Use the general directory at any spoke lobby; follow the named spoke and posted arrows. Home Core, Garden, Deck −2 and Exterior name levels, not facilities.',
+        'Use a directory at a spoke lobby, and follow the posted spoke, sector, room and portal labels. Home Core, Deck −2 and Exterior name levels. Garden is a shared level, not a Ring Deck sector.',
+        'This directory names existing destinations and route connections. It does not create access or override a closed door, lift or interlock.',
         '',
-        'OPERATIONS · first story terminal',
+        'OPERATIONS CENTRE · operations, communications, flight and sector computing',
         'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
-        'OPERATIONS DOCUMENTATION: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / BRIEFING / OPERATIONS DOCUMENTATION TERMINAL',
-        'FLIGHT DIRECTOR: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / FLIGHT DIRECTOR / FLIGHT DIRECTOR CONSOLE',
+        'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / BRIEFING / OPERATIONS DOCUMENTATION TERMINAL',
+        'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / COMMS / COMMS PROGRAMMING TERMINAL',
+        'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / FLIGHT DIRECTOR / FLIGHT DIRECTOR CONSOLE',
+        'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / SECTOR COMPUTERS / SECTOR COMPUTERS TERMINAL',
         '',
-        'THERMAL DOC · active debris report',
-        'POWER · SECTOR 4 : RING DECK / MACHINE HALL 1 / CONTROL ROOM 1 / THERMAL DOC',
+        'MACHINE HALL 1 · thermal plant, Thermal DOC and service station',
+        'POWER · SECTOR 4 : RING DECK / MACHINE HALL 1 / CONTROL ROOM 1 / THERMAL PLANT PROGRAMMING TERMINAL · THERMAL DOC · THERMAL STATION',
         '',
-        'SWITCHGEAR & STORAGE · optional repair support',
-        'POWER · SECTOR 4 : RING DECK / SWITCHGEAR & STORAGE / SWITCHGEAR / POWER PROGRAMMING TERMINAL',
+        'SWITCHGEAR & STORAGE · power controls and sector 4 hull breaker',
+        'POWER · SECTOR 4 : RING DECK / SWITCHGEAR & STORAGE / SWITCHGEAR / POWER PROGRAMMING TERMINAL · SECTOR 4 BOARD STATION',
+        'The physical CLOSE handle for power.cb.s4.hull is on panel.power.cb.s4.hull in SWITCHGEAR.',
+        'POWER · SECTOR 4 : RING DECK / POWER CONDITIONING / POWER CONTROL / POWER DOCUMENTATION TERMINAL',
         '',
-        'AQUAPONICS & STORES · stock search',
-        'HYDROPONICS · SECTOR 3 : RING DECK / AQUAPONICS & STORES / OFFICE / STORES TERMINAL',
+        'FABRICATION HALL · robotics service and fabrication',
+        'FABRICATION · SECTOR 6 : RING DECK / FABRICATION HALL / FABRICATION HALL / ROBOTICS PROGRAMMING TERMINAL',
+        'The Robotics documentation terminal, fabrication station and Receiver B service panel are in FABRICATION HALL. ROBOT BAY is not a room address.',
         '',
-        'SPARES VAULT · DECK −2',
-        'FABRICATION · SECTOR 6 : DECK −2 / SPARES VAULT / — / STORES',
+        'SPARES VAULT · Deck −2',
+        'FABRICATION · SECTOR 6 : DECK −2 / SPARES VAULT / RECEIVING · RFID / STORES TERMINAL',
         'ENTRY VIA: RING DECK / SECTOR 6 / SPARES VAULT · DECK −2 ↓',
         '',
-        'FABRICATION HALL · LATER ROBOT-REPAIR STAGE · not the opening fault destination',
-        'FABRICATION · SECTOR 6 : RING DECK / FABRICATION HALL / ROBOT BAY / ROBOTICS PROGRAMMING TERMINAL',
+        'AQUAPONICS & STORES · inventory office',
+        'HYDROPONICS · SECTOR 3 : RING DECK / AQUAPONICS & STORES / OFFICE / STORES TERMINAL',
         '',
-        'HULL ACCESS · optional radiator or port survey',
-        'FABRICATION · SECTOR 6 : RING DECK / HULL ACCESS / LOCK CONTROL / HULL ACCESS PROGRAMMING TERMINAL',
+        'HULL ACCESS · lock control and optional exterior survey',
+        'FABRICATION · SECTOR 6 : RING DECK / HULL ACCESS / LOCK CONTROL / HULL ACCESS PROGRAMMING TERMINAL · HULL ACCESS DOCUMENTATION TERMINAL',
         '',
-        'OBSERVATORY · science records and observations',
-        'LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / OBSERVATORY PROGRAMMING TERMINAL',
+        'HULL SERVICE DOOR 4 · robot airlock service approach',
+        'POWER · SECTOR 4 : RING DECK / SECTOR 4 HULL SERVICE DOOR / SERVICE-DOOR APPROACH / HULL SERVICE DOOR 4 LOCAL PANEL',
+        'SECTOR 4 RING DECK SERVICE-DOOR APPROACH · ROBOT AIRLOCK · NOT A HUMAN ROUTE TO THE LINK SLOTS',
+        '',
+        'OBSERVATORY · science controls and documentation',
+        'LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / OBSERVATORY PROGRAMMING TERMINAL · SCIENCE DOCUMENTATION TERMINAL',
         'SCIENCE DOC: LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / SCIENCE DOC',
         '',
-        'SCIENCE OFFICES · received records',
+        'SCIENCE OFFICES · received science records',
         'LABS · SECTOR 2 : RING DECK / SCIENCE WING / SCIENCE OFFICES / INFO LABS',
         '',
-        'GARDEN · optional visit via the existing spoke lift',
-        'HYDROPONICS · SECTOR 3 : GARDEN / SPOKE A / GARDEN KIOSK / —',
-        'Take the existing lift at Spoke A to the Garden stop; follow Garden level labels to the paths and Great Fountain.',
+        'GARDEN · shared level reached by the existing spoke lift',
+        'GARDEN · SHARED LEVEL / EXISTING SPOKE LIFT / GARDEN STOP / KIOSK EXIT / PATHS / GREAT FOUNTAIN',
         '',
-        'GROW HALL A · garden lighting',
-        'HYDROPONICS · SECTOR 3 : RING DECK / GROW HALL A / LED CONTROL / GROW HALL PROGRAMMING TERMINAL',
-        'WATER RECOVERY · fountain and misting schedules',
-        'LIFE SUPPORT · SECTOR 5 : RING DECK / WATER RECOVERY / PUMPS · FILTERS / WATER PROGRAMMING TERMINAL',
+        'GROW HALL A · lighting and garden controls',
+        'HYDROPONICS · SECTOR 3 : RING DECK / GROW HALL A / LED CONTROL · SEEDLINGS / GROW HALL PROGRAMMING TERMINAL · GROW HALL DOCUMENTATION TERMINAL',
         '',
-        'HOME CORE · Medical Centre (optional)',
+        'WATER RECOVERY · pumps, filters and water controls',
+        'LIFE SUPPORT · SECTOR 5 : RING DECK / WATER RECOVERY / PUMPS · FILTERS / WATER PROGRAMMING TERMINAL · WATER DOCUMENTATION TERMINAL',
+        '',
+        'ECLSS-A · atmosphere controls',
+        'LIFE SUPPORT · SECTOR 5 : RING DECK / ECLSS-A / ATMOSPHERE CONTROL CENTRE / LIFE SUPPORT PROGRAMMING TERMINAL · LIFE SUPPORT DOCUMENTATION TERMINAL',
+        '',
+        'MEDICAL CENTRE · Home Core level',
         'CREW & OPS · SECTOR 1 : HOME CORE / MEDICAL CENTRE / COUNSELING / MEDICAL RECORDS TERMINAL',
+        'ENTRY VIA: HOME CORE LEVEL · CONNECTED HOME CORE HALL / MEDICAL ENTRANCE',
+        '',
+        'HAVEN A · refuge and shelter commons',
+        'CREW & OPS · SECTOR 1 : HOME CORE / HAVEN A / SHELTER COMMONS / HAVEN A RECORDS TERMINAL',
+        'The existing Haven A SHELTER and RELEASE controls are in SHELTER COMMONS.',
         'ENTRY VIA: RING DECK / SECTOR 1 / HOME CORE PORTAL · HOME CORE · HAVEN A ↓',
         '',
-        'HAVEN A · shelter commons',
-        'CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / SHELTER COMMONS / HAVEN A INFO',
-        'ENTRY VIA: RING DECK / SECTOR 1 / HOME CORE PORTAL · HOME CORE · HAVEN A ↓',
-        '',
-        'HAVEN D · optional archive detour',
+        'HAVEN D · archive and alternate Operations branch',
         'POWER · SECTOR 4 : DECK −2 / HAVEN D / ALT OPS / ALTERNATE OPS CONSOLE',
         'ENTRY VIA: RING DECK / SECTOR 4 / HAVEN D · ALT OPS ↓',
         '',
-        'The destination directory supplies names; it does not create access. If a route is closed, use another existing addressed branch.',
+        'ROUTE CONNECTIONS · use the ordinary walkways, signs, doors and existing portals',
+        'C-09 → HOME CORE PORTAL → A1 → OPERATIONS',
+        'OPERATIONS → MACHINE HALL 1 → SWITCHGEAR & STORAGE → POWER CONDITIONING',
+        'POWER FACILITIES → SECTOR 6 FABRICATION HALL → SPARES VAULT → FABRICATION HALL',
+        'SECTOR 1 / SPOKE A APPROACH TO SECTOR 6',
+        'FABRICATION → HULL ACCESS OR BACK TO OPERATIONS / COMMS',
+        'OPERATIONS → SCIENCE OFFICES → OBSERVATORY',
+        'OPERATIONS / SPOKE A → GARDEN AND RETURN',
+        'RING PATHS → WATER RECOVERY AND GROW HALL',
+        'OPERATIONS → HAVEN D ARCHIVE BRANCH AND RETURN',
+        'OPERATIONS / OBSERVATORY → HAVEN A FOR THE WATCH',
       ]) },
     });
     // Note: beat 1 · the running handover still assigns the next watch to absent people (rotation R-7 day 5 on D214).
@@ -56989,6 +57611,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
     mode: requested === 'worker' && canWorker ? 'worker' : 'main',
     fallback: requested === 'worker' && !canWorker ? 'worker-unavailable' : null,
     ready: requested === 'main' || !canWorker,
+    restarting: false,
     generation: 0,
     worker: null,
     frameWork: [],
@@ -57005,6 +57628,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
   let nextId = 1;
   const pending = new Map();
   const queued = [];
+  const senseSent = new Map();
   const storagePending = new Map();
   const storageWaiters = [];
   let storageScheduled = false;
@@ -57026,7 +57650,6 @@ window.__halcyonFile = "96-ops-sim-host.js";
     const sense0 = liftApi.sense;
     const useFrameClock0 = liftApi.useFrameClock;
     restore.push(() => { liftApi.sense = sense0; liftApi.useFrameClock = useFrameClock0; });
-    const senseSent = new Map();
     liftApi.sense = (key, value) => {
       sense0(key, value);
       const now = performance.now();
@@ -57046,7 +57669,8 @@ window.__halcyonFile = "96-ops-sim-host.js";
     if (!S.worker || !S.ready) { queued.push(message); return; }
     S.worker.postMessage(message);
   }
-  function request(type, data) {
+  function request(type, data, internal) {
+    if (S.restarting && !internal) return Promise.resolve({ value: undefined });
     const requestId = nextId++;
     return new Promise((resolve, reject) => {
       pending.set(requestId, { resolve, reject });
@@ -57054,12 +57678,12 @@ window.__halcyonFile = "96-ops-sim-host.js";
     });
   }
   function flush() {
-    if (!S.ready || !S.worker) return;
+    if (S.restarting || !S.ready || !S.worker) return;
     while (queued.length) S.worker.postMessage(queued.shift());
     sendFrame();
   }
   function sendFrame() {
-    if (!S.ready || !S.worker || frameOutstanding || !(frameDt > 0)) return;
+    if (S.restarting || !S.ready || !S.worker || frameOutstanding || !(frameDt > 0)) return;
     const dt = frameDt;
     const maxTicks = frameMaxTicks;
     frameDt = 0;
@@ -57245,8 +57869,9 @@ window.__halcyonFile = "96-ops-sim-host.js";
     }
     if (H.opsBind && H.opsBind.sampleRobots) H.opsBind.sampleRobots();
   }
-  S.start = () => {
+  S.start = (seedOverride, options) => {
     if (bootPromise) return bootPromise;
+    options = options || {};
     bootPromise = new Promise((resolve, reject) => { resolveBoot = resolve; rejectBoot = reject; });
     installMirror();
     try {
@@ -57263,7 +57888,14 @@ window.__halcyonFile = "96-ops-sim-host.js";
       for (const key of ['endurance.run.v1', 'endurance.run.nextSeed']) {
         try { const value = localStorage.getItem(key); if (value !== null) storage[key] = value; } catch (error) { H.warn('simulation storage unavailable: ' + error.message); }
       }
-      const prefix = 'self.__HALCYON_BOOT = ' + JSON.stringify({ seed: O.save && O.save.seed, storage, search: location.search }) + ';\n';
+      const params = new URLSearchParams(location.search);
+      if (options.forceFresh) {
+        for (const key of ['newrun', 'pos', 'look', 'hour', 'phase', 'place']) params.delete(key);
+        params.set('newrun', '1');
+      }
+      const seed = Number.isFinite(seedOverride) ? (seedOverride >>> 0) || 1 : O.save && O.save.seed;
+      const search = params.toString();
+      const prefix = 'self.__HALCYON_BOOT = ' + JSON.stringify({ seed, storage, search: search ? '?' + search : '' }) + ';\n';
       const url = URL.createObjectURL(new Blob([prefix, source], { type: 'text/javascript' }));
       S.worker = new Worker(url);
       URL.revokeObjectURL(url);
@@ -57273,13 +57905,55 @@ window.__halcyonFile = "96-ops-sim-host.js";
     } catch (error) { fail(error); }
     return bootPromise;
   };
+  S.restart = async (options) => {
+    options = options || {};
+    if (S.mode !== 'worker' || !canWorker) throw new Error('simulation worker restart is unavailable');
+    if (S.restarting) throw new Error('simulation worker restart is already in progress');
+    S.restarting = true;
+    try {
+      if (S.ready && S.worker) await request('pause', { paused: true }, true);
+      await S.storageIdle();
+      const cleared = options.prepareStorage ? !!(await options.prepareStorage()) : true;
+
+      const previous = S.worker;
+      S.ready = false;
+      S.worker = null;
+      if (previous) previous.terminate();
+      for (const p of pending.values()) p.reject(new Error('simulation request superseded by a new attempt'));
+      pending.clear();
+      queued.length = 0;
+      viewCache.clear();
+      viewPending.clear();
+      frameDt = 0; frameMaxTicks = 16; frameQueued = false; frameOutstanding = false;
+      liftSampleAt = 0; liftValues.length = 0; senseSent.clear();
+      S.generation = 0;
+      bootPromise = null; resolveBoot = null; rejectBoot = null;
+
+      await S.start(options.seed, { forceFresh: true });
+      const snapshot = await request('serialize', null, true);
+      O.persist.restore(snapshot.value);
+      if (O.save && O.save.resetAttempt) O.save.resetAttempt(options.seed);
+      S.restarting = false;
+      flush();
+      return { cleared, snapshot: snapshot.value };
+    } catch (error) {
+      if (S.worker) S.worker.terminate();
+      S.worker = null;
+      S.ready = false;
+      S.restarting = false;
+      throw error;
+    }
+  };
+  S.pause = (paused) => request('pause', { paused: !!paused });
   S.advance = (dt, maxTicks) => request('advance', { dt, maxTicks });
   S.jump = (seconds) => request('jump', { seconds });
   S.read = (path, args) => request('read', { path, args }).then((r) => r.value);
+  S.readSnapshot = (path, args) => request('read', { path, args }).then((r) => ({ value: r.value, sampledAt: Number.isFinite(r.sampledAt) ? r.sampledAt : null }));
   S.command = (path, args) => { if (path === 'save.now') S.syncPlayer(true); return request('command', { path, args }).then((r) => r.value); };
   S.serialize = () => request('serialize').then((r) => r.value);
-  S.input = (type, data) => post(Object.assign({ type, at: O.clock.t }, data || {}));
+  S.input = (type, data) => { if (!S.restarting) post(Object.assign({ type, at: O.clock.t }, data || {})); };
   S.syncPlayer = (saveState = false) => {
+    if (S.restarting) return;
     const p = H.player;
     if (!p || !p.pos) return;
     const value = { pos: p.pos.slice(), vel: p.vel && p.vel.slice(), zone: p.zone, grounded: !!p.grounded, eyeHeight: p.eyeHeight };
@@ -57298,7 +57972,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
     else setTimeout(send, 0);
   }
   O.advance = (dt, maxTicks) => {
-    if (!(dt > 0)) return 0;
+    if (S.restarting || !(dt > 0)) return 0;
     frameDt += dt;
     frameMaxTicks = Math.max(frameMaxTicks, maxTicks || 16);
     if (!frameQueued) {
@@ -57467,9 +58141,10 @@ window.__halcyonFile = "99-main.js";
     return base + '?' + keep.join('&');
   };
 
-  function placeStart() {
+  async function placeStart(options) {
+    const forceFresh = !!(options && options.fresh);
     // Note: a restored run resumes at its saved view (the player is part of the current-run state).
-    const rest = H.ops && H.ops.save && H.ops.save.restored ? H.ops.save.restored : null;
+    const rest = !forceFresh && H.ops && H.ops.save && H.ops.save.restored ? H.ops.save.restored : null;
     const saved = rest ? rest.view : null;
     // Note: a view link (?pos=) overrides the saved position only with ?dev=1; otherwise it would be a teleport.
     if (saved && !(H.app.dev && H.url.has('pos'))) {
@@ -57485,30 +58160,67 @@ window.__halcyonFile = "99-main.js";
       } finally { H.phys.resuming = false; }
       H.warn('run resume: saved position has no ground');
     }
-    const view = H.app.viewFromUrl();
+    const view = forceFresh ? null : H.app.viewFromUrl();
     if (view) {
       if (H.app.applyView(view)) { H.app.startView = view; return; }
       H.warn('view link: no ground at ' + view.pos.join(','));
     }
-    const want = H.url.get('place') || 'home-cabin';
+    const want = forceFresh ? 'home-cabin' : H.url.get('place') || 'home-cabin';
     let p = H.places.get(want) || H.places.get('home-cabin');
     if (!p) {
       const d = H.geo.deckPoint(0.01, 0, 0);
       p = { pos: d.pos, look: d.t };
     }
     H.player.teleport(p.pos, p.look);
-    // Note: fresh story starts after the existing D214 10:05 debris event; advance the authoritative simulation, including its physical effects and annunciation.
-    if (!rest && !view && (!H.url.get('place') || H.url.get('place') === 'home-cabin') && H.ops && H.ops.clock.t < 301) {
+    // Note: fresh story starts after the existing D214 10:00 debris event; advance the authoritative simulation, including its physical effects and annunciation.
+    if (H.ops && H.ops.clock.t < 301 && (forceFresh || (!rest && !view && (!H.url.get('place') || H.url.get('place') === 'home-cabin')))) {
       const remaining = 301 - H.ops.clock.t;
-      const hold = H.ops.save && H.ops.save.hold;
-      if (H.ops.save) H.ops.save.hold = true;
-      try { H.ops.advance(remaining, Math.ceil(remaining / H.ops.clock.DT) + 2); }
-      finally { if (H.ops.save) H.ops.save.hold = hold; }
+      if (H.simThread && H.simThread.mode === 'worker') {
+        await H.simThread.jump(remaining);
+      } else {
+        const hold = H.ops.save && H.ops.save.hold;
+        if (H.ops.save) H.ops.save.hold = true;
+        try { H.ops.advance(remaining, Math.ceil(remaining / H.ops.clock.DT) + 2); }
+        finally { if (H.ops.save) H.ops.save.hold = hold; }
+      }
       H.time.sync();
       H.env.jumpNext = true; H.env.snapNext = true;
       H.env.update(0);
     }
   }
+
+  H.app.newAttemptInPlace = async ({ seed, prepareStorage } = {}) => {
+    if (!H.app.ready || !H.simThread || H.simThread.mode !== 'worker' || !H.simThread.restart) throw new Error('in-place new attempt requires a ready simulation worker');
+    H.app.newAttemptBusy = true;
+    if (H.input) { H.input.clear(); H.input.exitLock(); }
+    try {
+      const result = await H.simThread.restart({ seed, prepareStorage });
+      H.app.started = false;
+      H.app.resumedRun = false;
+      H.app.startView = null;
+      H.app.console = null;
+      if (H.ops && H.ops.ui && H.ops.ui.close) H.ops.ui.close();
+      if (H.app.paused) H.app.setPaused(false);
+      document.body.classList.remove('started', 'run-blocked', 'console', 'ops-console', 'paused');
+      const runScreen = $('run-screen'), confirm = $('title-confirm'), title = $('title');
+      if (runScreen) runScreen.classList.add('hidden');
+      if (confirm) confirm.classList.add('hidden');
+      if (title) title.classList.remove('fade', 'hidden');
+      if (H.ui && H.ui.syncRunScreen) H.ui.syncRunScreen();
+      if (H.ui && H.ui.syncBoard) H.ui.syncBoard();
+      H.camera.setMode('intro');
+      await placeStart({ fresh: true });
+      H.camera.update(1);
+      H.env.update(0);
+      H.app.introStart = H.time.real;
+      H.app.newAttemptBusy = false;
+      if (H.url.flag('autostart')) H.app.start(false, { skipIntro: true });
+      return result;
+    } catch (error) {
+      H.app.newAttemptBusy = false;
+      throw error;
+    }
+  };
 
   async function boot() {
     const t0 = performance.now();
@@ -57567,7 +58279,12 @@ window.__halcyonFile = "99-main.js";
       await H.gl.finishPending((fr) => progress(0.9 + 0.08 * fr, 'Compiling late materials'));
       H.gl.batching = false;
     }
-    placeStart();
+    // Note: the worker owns the clock; wait until it is ready before the fresh-world advance or the request can be lost in frame buffering.
+    if (H.simThread && H.simThread.mode === 'worker' && H.simThread.start) {
+      try { await H.simThread.start(); }
+      catch (_) { /* The simulation host records the worker error and restores main-thread authority. */ }
+    }
+    await placeStart();
     // Note: SHADER-FIX (Q19): deferred console screens/plates near the start view are built now, before the first frame (the rest follow after Ready).
     for (const f of H.app.flushNear || []) { try { f(); } catch (e) { H.error('deferred near build', e); } }
     progress(0.98, 'Spinning up');
