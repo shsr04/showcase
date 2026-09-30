@@ -323,6 +323,8 @@ self.__HALCYON_FILES_IN_WORKER = ["00-namespace.js","01-math.js","81-ops-core.js
   let inbox = Promise.resolve();
   let bulk = false;
   const watches = new Map();
+  // Note: watches keyed by the player's exact position change every frame; they live in their own small table so they can never evict the stable views (gate leaves) the world still reads.
+  const volatileWatches = new Map();
   const liftFields = ['x', 'v', 'a', 'tq', 'brake', 'door', 'hatch', 'ring', 'hub', 'time', 'trips', 'supply', 'gear'];
   let lastLift = [];
 
@@ -346,12 +348,14 @@ self.__HALCYON_FILES_IN_WORKER = ["00-namespace.js","01-math.js","81-ops-core.js
   function state() {
     const c = O.clock, r = O.run;
     const views = [];
-    for (const [key, w] of watches) {
-      try {
-        const value = JSON.parse(JSON.stringify(read(w.path, w.args)));
-        const serial = JSON.stringify(value);
-        if (serial !== w.last) { views.push({ key, value }); w.last = serial; }
-      } catch (error) { watches.delete(key); }
+    for (const table of [watches, volatileWatches]) {
+      for (const [key, w] of table) {
+        try {
+          const value = JSON.parse(JSON.stringify(read(w.path, w.args)));
+          const serial = JSON.stringify(value);
+          if (serial !== w.last) { views.push({ key, value }); w.last = serial; }
+        } catch (error) { table.delete(key); }
+      }
     }
     return {
       clock: { t: c.t, acc: c.acc, tick: c.tick, DT: c.DT, epochHour: c.epochHour, epochDay: c.epochDay },
@@ -428,8 +432,9 @@ self.__HALCYON_FILES_IN_WORKER = ["00-namespace.js","01-math.js","81-ops-core.js
         send('advanced', { ticks, state: state() }, m.requestId);
       } else if (m.type === 'watch') {
         const value = JSON.parse(JSON.stringify(read(m.path, m.args)));
-        if (watches.size >= 2048 && !watches.has(m.key)) watches.delete(watches.keys().next().value);
-        watches.set(m.key, { path: m.path, args: m.args, last: JSON.stringify(value) });
+        const table = m.volatile ? volatileWatches : watches, cap = m.volatile ? 256 : 2048;
+        if (table.size >= cap && !table.has(m.key)) table.delete(table.keys().next().value);
+        table.set(m.key, { path: m.path, args: m.args, last: JSON.stringify(value) });
         send('response', { key: m.key, value }, m.requestId);
       } else if (m.type === 'read') send('response', { value: read(m.path, m.args), sampledAt: O.clock.t }, m.requestId);
       else if (m.type === 'command') send('response', { value: command(m.path, m.args) }, m.requestId);
@@ -5807,7 +5812,8 @@ H.render = (() => {
 
   // ------------------------------------------------------------ update / draw
   R.update = (dt) => {
-    H.input.enabled = H.app.started && !H.app.paused && !H.app.console && !H.input.captured && H.camera.mode === 'walk' && !(H.ops && H.ops.run && H.ops.run.status !== 'active');
+    // Note: control is never handed over while a fresh-run opening (restart and the one 301 s advance) is still being established.
+    H.input.enabled = H.app.started && !H.app.opening && !H.app.newAttemptBusy && !H.app.paused && !H.app.console && !H.input.captured && H.camera.mode === 'walk' && !(H.ops && H.ops.run && H.ops.run.status !== 'active');
     H.time.advance(dt);
     H.env.update(dt);
     f.dt = dt;
@@ -9265,7 +9271,36 @@ bool ring_inBuilding(float s, float y, float hgt) {
   }
   // Note: debug list of every sign and panel (tests/r3-ring-signs.js renders a gallery from it): {site, label, pos, n, up, w, h, mount}.
   const signList = [];
-  function regSign(site, label, M, w, hh, mount) { signList.push({ site, label, pos: [M[12], M[13], M[14]], n: [M[8], M[9], M[10]], up: [M[4], M[5], M[6]], w, h: hh, mount }); }
+  function regSign(site, label, M, w, hh, mount, route) { signList.push({ site, label, pos: [M[12], M[13], M[14]], n: [M[8], M[9], M[10]], up: [M[4], M[5], M[6]], w, h: hh, mount, route: route || null }); }
+  // Note: route anchors on the deck plane; Operations is the entry door of DECKB.ops (facade entry offset -20), Spoke B is the next spoke lobby.
+  const ROUTE_OPS = { name: 'OPERATIONS', s: DECKB.ops.s - 20, y: DECKB.ops.side * YF };
+  const ROUTE_SPOKE_B = { name: 'SPOKE B', s: SP, y: 0 };
+  const wrapArc = (d) => ((((d + CIRC / 2) % CIRC) + CIRC) % CIRC) - CIRC / 2;
+  // Note: arrow glyph for a plate read from its front: the plate basis (right = up x normal, forward = -normal) is compared with the direction from the viewer to the anchor along the ring.
+  function signArrow(face, s, y, h, base, anchor, viewer) {
+    const M = plateM(s, y, h, face, base), x = [M[0], M[1], M[2]], n = [M[8], M[9], M[10]], t = geo.tangent([M[12], M[13], M[14]]);
+    const v = viewer || { s, y }, ds = wrapArc(anchor.s - v.s), dy = anchor.y - v.y;
+    const d = [t[0] * ds, dy + t[1] * ds, t[2] * ds];
+    const fwd = -v3.dot(d, n), rgt = v3.dot(d, x), ang = (Math.atan2(rgt, fwd) * 180) / Math.PI;
+    return Math.abs(ang) <= 40 ? '↑' : Math.abs(ang) >= 140 ? '↓' : ang > 0 ? '→' : '←';
+  }
+  const withArrow = (glyph, label) => (glyph === '←' || glyph === '↑' ? glyph + ' ' + label : label + ' ' + glyph);
+  // Note: ceiling-hung blade on a below-deck level: plate centre 2.42 m, rods to the 3.0 m ceiling; y faces run along s, t faces run along y; the arrow is computed from the plate face and the anchor.
+  function hangBlade(mb, s, y, face, label, anchor, viewer, base, pxOverride) {
+    const hC = 2.42, px = pxOverride || 0.045, glyph = signArrow(face, s, y, hC, base, anchor, viewer);
+    const route = [{ to: label, anchor, viewer, glyph }];
+    const w = sign(mb, s, y, hC, face, withArrow(glyph, label), px, 0xf4f6f7, 0x1b2127, base, 0xc0282a, { depth: 0.05, site: 'core-exit', mount: 'hang', route });
+    mt(mb, 0x6a7178, 0.4, 0.7, 0, 2);
+    const alongS = face === 'y+' || face === 'y-';
+    for (const e of [-1, 1]) cy(mb, s + (alongS ? e * (w / 2 - 0.25) : 0), y + (alongS ? 0 : e * (w / 2 - 0.25)), 0.012, hC + px * 5.5, 3.0, 6, base);
+    return w;
+  }
+  // Note: stairs plate on the landing wall, 3 cm proud of the shaft wall face; face y+ for the side -1 portal, y- for side +1.
+  function landingPlate(mb, sP, side, base) {
+    const face = side < 0 ? 'y+' : 'y-', y = side * 23.12, s = sP + 10.8, anchor = { s: sP - 9, y: side * 20 }, viewer = { s: sP + 10.5, y: side * 17 };
+    const glyph = signArrow(face, s, y, 2.2, base, anchor, viewer);
+    sign(mb, s, y, 2.2, face, withArrow(glyph, 'RING DECK STAIRS'), 0.032, 0xf4f6f7, 0x1b2127, base, 0xc0282a, { depth: 0.05, site: 'core-exit', route: [{ to: 'RING DECK STAIRS', anchor, viewer, glyph }] });
+  }
   // Note: o.depth = board depth behind the face (0.13 bridges the usual 2-6 cm stand-off into the wall; free-standing plates pass 0.05), o.site labels the gallery.
   function sign(mb, s, y, h, face, str, px, board = 0xf4f6f7, ink = 0x1b2127, base, accent, o = {}) {
     const w = textW(str.toUpperCase(), px) + px * 6, hh = px * 11, dz = o.depth || 0.13;
@@ -9278,7 +9313,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     mt(mb, ink, 0.6);
     const M2 = m4.multiply(m4.create(), M, m4.fromTranslation(m4.create(), [accent ? px : 0, 0, 0.006]));
     text(mb, str, M2, px);
-    regSign(o.site || 'sign', str, M, w, hh, o.mount || (dz > 0.1 ? 'wall' : 'free'));
+    regSign(o.site || 'sign', str, M, w, hh, o.mount || (dz > 0.1 ? 'wall' : 'free'), o.route);
     return w;
   }
   // Note: in-world panel with a bezel and a backing board. o = {pos, normal (toward the viewer), up?, width, height?, mount, wallGap, depth, floor, ceil, zone, site, label}:
@@ -9391,16 +9426,36 @@ bool ring_inBuilding(float s, float y, float hgt) {
 
   // ------------------------------------------------------------------ signage and floor stencils
   const PROG_SHORT = ['CREW & OPS', 'LABS', 'HYDROPONICS', 'POWER', 'LIFE SUPPORT', 'FABRICATION'];
-  function signPost(s, side, str) {
-    const y = side * 4.7, face = side > 0 ? 'y-' : 'y+', px = 0.042;
+  function signPost(s, side, str, route, pxOverride) {
+    const y = side * 4.7, face = side > 0 ? 'y-' : 'y+', px = pxOverride || 0.042;
     const w = textW(str, px) + px * 6;
     lod(1, s, (mb) => {
       mt(mb, 0x3d4247, 0.45, 0.7, 0, 2);
       for (const d of [-w / 2 + 0.2, w / 2 - 0.2]) cy(mb, s + d, y + side * 0.06, 0.045, 0, 2.85, 6);
-      sign(mb, s, y, 2.55, face, str, px, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { depth: 0.05, site: 'signpost', mount: 'posts' });
+      sign(mb, s, y, 2.55, face, str, px, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { depth: 0.05, site: 'signpost', mount: 'posts', route });
     });
     lod(2, s, (mb) => { mt(mb, 0xf0f2f3, 0.5); bx(mb, s, y, w / 2, 0.03, 2.3, 2.8); });
     for (const d of [-w / 2 + 0.2, w / 2 - 0.2]) obc(s + d, y, 0.12, 2.9);
+  }
+  function endBoards(s, side) {
+    const yc = side * 5.6, hM = 2.6, hS = 2.04;
+    const faces = [
+      { face: 't+', dz: 0.06, main: 'OPERATIONS', sub: 'SECTOR 1 · SPOKE A', anchor: ROUTE_OPS, viewer: { s: s + 30, y: yc } },
+      { face: 't-', dz: -0.06, main: 'SPOKE B', sub: ((SP - s) / 1000).toFixed(1) + ' KM', anchor: ROUTE_SPOKE_B, viewer: { s: s - 30, y: yc } },
+    ];
+    lod(1, s, (mb) => {
+      let w = 0;
+      for (const f of faces) {
+        const glyph = signArrow(f.face, s + f.dz, yc, hM, R, f.anchor, f.viewer);
+        const route = [{ to: f.main, anchor: { s: f.anchor.s, y: f.anchor.y }, viewer: f.viewer, glyph }];
+        w = Math.max(w, sign(mb, s + f.dz, yc, hM, f.face, withArrow(glyph, f.main), 0.06, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { depth: 0.05, site: 'signpost-end', mount: 'posts', route }));
+        sign(mb, s + f.dz, yc, hS, f.face, f.sub, 0.045, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { depth: 0.05, site: 'signpost-end', mount: 'posts', route });
+      }
+      mt(mb, 0x3d4247, 0.45, 0.7, 0, 2);
+      for (const e of [-1, 1]) cy(mb, s, yc + e * (w / 2 - 0.2), 0.045, 0, 2.95, 6);
+    });
+    lod(2, s, (mb) => { mt(mb, 0xf0f2f3, 0.5); bx(mb, s, yc, 0.03, 2.6, 2.3, 2.9); });
+    for (const e of [-1, 1]) obc(s, yc + e * 2.2, 0.12, 2.9);
   }
   function buildSignage() {
     const step = 5;
@@ -9409,7 +9464,10 @@ bool ring_inBuilding(float s, float y, float hgt) {
       const slb = Math.abs(s - SP * Math.round(s / SP));
       if (slb < 50 || !isFree(s, 4.7, 5)) continue;
       const odd = (j / step | 0) % 2;
-      if (odd) {
+      if (odd && k === 0 && isFree(s, 5.6, 5) && isFree(s, -5.6, 5)) {
+        // Note: Sector 1 end-on boards face both directions of travel: Operations and Spoke A ahead for walkers toward -s, Spoke B ahead toward +s; arrows are computed from each plate face.
+        for (const side of [1, -1]) endBoards(s, side);
+      } else if (odd) {
         const dn = (k + 1) * SP - s, dp = s - k * SP;
         signPost(s, 1, `SPOKE ${C.SPOKE_LABELS[(k + 1) % 6]}  ${(dn / 1000).toFixed(1)} KM →`);
         signPost(s, -1, `SPOKE ${C.SPOKE_LABELS[k % 6]}  ${(dp / 1000).toFixed(1)} KM →`);
@@ -9424,10 +9482,12 @@ bool ring_inBuilding(float s, float y, float hgt) {
       if (!isFree(s, 0, 4)) continue;
       lod(1, s, (mb) => {
         mt(mb, 0xe8e6de, 0.7);
-        text(mb, 'SPOKE ' + C.SPOKE_LABELS[(k + 1) % 6], plateM(s, -1.5, 0.004, 'floor+'), 0.055, 0, 2.6);
-        text(mb, '↑', plateM(s + 3.2, -1.5, 0.004, 'floor+'), 0.2, 0, 2);
-        text(mb, 'SPOKE ' + C.SPOKE_LABELS[k % 6], plateM(s, 1.5, 0.004, 'floor-'), 0.055, 0, 2.6);
-        text(mb, '↑', plateM(s - 3.2, 1.5, 0.004, 'floor-'), 0.2, 0, 2);
+        // Note: the Spoke A lane of Sector 1 also names Operations, which lies that way; the arrow sits after the longer label.
+        const fwd = 'SPOKE ' + C.SPOKE_LABELS[(k + 1) % 6], back = (k % 6 === 0 ? 'OPERATIONS · ' : '') + 'SPOKE ' + C.SPOKE_LABELS[k % 6];
+        text(mb, fwd, plateM(s, -1.5, 0.004, 'floor+'), 0.055, 0, 2.6);
+        text(mb, '↑', plateM(s + textW(fwd, 0.055) / 2 + 2.07, -1.5, 0.004, 'floor+'), 0.2, 0, 2);
+        text(mb, back, plateM(s, 1.5, 0.004, 'floor-'), 0.055, 0, 2.6);
+        text(mb, '↑', plateM(s - textW(back, 0.055) / 2 - 2.07, 1.5, 0.004, 'floor-'), 0.2, 0, 2);
         mt(mb, 0x2a2e33, 0.7);
         const code = `S${k % 6 + 1}-${String(i % 16).padStart(2, '0')}`;
         text(mb, code, plateM(s, -8, 0.004, 'floor+'), 0.09, 0, 1.4);
@@ -10098,6 +10158,17 @@ bool ring_inBuilding(float s, float y, float hgt) {
     for (const y of [sy(23.6), sy(16.4)]) { obc(U(-9.6), y, 0.25, 3.6); obc(U(-3.2), y, 0.15, 3.4); }
     reserve(U(-11), U(17), Math.min(sy(15), sy(25)), Math.max(sy(15), sy(25)));
     far(U(-9.6), yc, 3.8, [3.5, 1.8, 0.6], 0.6); far(U(-6.3), yc, 3.3, [3.2, 3.0, 2.6], 0.8);
+    // Note: Ring Deck exit board beyond the stair head, facing the climber: Operations is the named destination and its arrow is computed from the plate face and the route anchor.
+    if (key === 'core' || key === 'medical') {
+      lod(1, sP, (d) => {
+        const bs = U(-27), by = sy(16), viewer = { s: U(-9), y: yc }, glyph = signArrow('t+', bs, by, 2.55, R, ROUTE_OPS, viewer);
+        const route = [{ to: ROUTE_OPS.name, anchor: { s: ROUTE_OPS.s, y: ROUTE_OPS.y }, viewer, glyph }];
+        const w = sign(d, bs, by, 2.55, 't+', withArrow(glyph, 'OPERATIONS'), 0.07, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { depth: 0.05, site: 'exit-board', mount: 'posts', route });
+        sign(d, bs, by, 1.95, 't+', 'SECTOR 1 · SPOKE A', 0.05, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { depth: 0.05, site: 'exit-board', mount: 'posts', route });
+        mt(d, 0x3d4247, 0.45, 0.7, 0, 2);
+        for (const e of [-1, 1]) { cy(d, bs + 0.06, by + e * (w / 2 - 0.2), 0.045, 0, 2.9, 6); obc(bs, by + e * (w / 2 - 0.2), 0.12, 2.9); }
+      });
+    }
     BASE = B0;
     lifts.push({ key, sP, side, deck: geo.cyl(wrapS(U(13.2)) / R, yc, R - 1.6), level: geo.cyl(wrapS(U(liftU - 0.02)) / R, sy(liftY), FR - 1.6),
       toLevel: geo.cyl(wrapS(U(10.5)) / R, sy(liftY - 2), FR), toDeck: geo.cyl(wrapS(U(17.5)) / R, yc, R) });
@@ -10435,7 +10506,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
       ctx.fillText('RING DECK · DIRECTORY', 28, 30);
       ctx.fillStyle = S.dim; ctx.font = `16px ${S.mono}`; ctx.fillText('ENDURANCE  ·  CREW 30  ·  10.5 KM', 28, 74);
       ctx.fillStyle = S.accent; ctx.font = `600 20px ${S.sans}`;
-      ctx.fillText('OPERATIONS CENTRE · SPOKE A · SECTOR 1', 28, 108);
+      ctx.fillText('OPERATIONS · SECTOR 1 · SPOKE A', 28, 108);
       ctx.fillStyle = S.ink; ctx.font = `15px ${S.sans}`;
       ctx.fillText(k === 0 ? 'Follow the Sector 1 signs to Operations.' : 'Follow the ring signs to SPOKE A, then Sector 1.', 28, 137);
       const cx = w / 2, cy0 = h / 2 + 40, r = 150;
@@ -10463,7 +10534,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
       ctx.textAlign = 'left'; ctx.fillStyle = S.accent; ctx.font = `600 16px ${S.sans}`;
       ctx.fillText('● YOU ARE HERE · SPOKE ' + C.SPOKE_LABELS[k], 28, h - 44);
       ctx.fillStyle = S.dim; ctx.font = `12px ${S.mono}`;
-      ctx.fillText('OPERATIONS CENTRE · SECTOR 1 · SPOKE A', 28, h - 22);
+      ctx.fillText('OPERATIONS · SECTOR 1 · SPOKE A', 28, h - 22);
     };
   }
   const hatches = [];
@@ -11031,6 +11102,12 @@ bool ring_inBuilding(float s, float y, float hgt) {
       const pp = geo.cyl(wrapS(Wm.S(8.84)) / R, 6.5, FR - 1.6);
       mountPanel(mb, cp, { pos: pp, normal: geo.tangent(pp), width: 1.5, mount: 'wall', wallGap: 0.04, site: 'clinic-panel', label: 'CLINIC' });
       mt(mb, 0xc0282a, 0.5); bx(mb, Wm.S(8.82), 6.5, 0.02, 1.0, 2.5, 2.58);
+      // Note: Ring Deck exit blades for the Medical hall: one just inside the Home Core door (ahead along the hall), a two-faced one at the portal corridor mouth, and a stairs plate at the landing.
+      hangBlade(mb, Wm.S(-58), 0, 't-', 'RING DECK', { s: Wm.S(10.5), y: 2 }, { s: Wm.S(-62), y: 0 }, FR);
+      hangBlade(mb, Wm.S(-25), 0, 't-', 'RING DECK', { s: Wm.S(10.5), y: 2 }, { s: Wm.S(-40), y: 0 }, FR);
+      hangBlade(mb, Wm.S(10.5) - 0.06, 0, 't-', 'RING DECK', { s: Wm.S(10.5), y: 20 }, { s: Wm.S(4), y: 0 }, FR);
+      hangBlade(mb, Wm.S(10.5) + 0.06, 0, 't+', 'RING DECK', { s: Wm.S(10.5), y: 20 }, { s: Wm.S(17), y: 0 }, FR);
+      landingPlate(mb, LEVELS.medical.sP, 1, FR);
     } });
     placeAt.clinic = { s: med.S(-60), y: 0, rho: FR, look: [1, 0, 0.02], sLook: med.S(0) };
     // Note: deck-side clinic status panel on the medical portal's lift house.
@@ -11626,6 +11703,13 @@ bool ring_inBuilding(float s, float y, float hgt) {
     cwall(mb, 53.7, 54.3, -15, -1.3, 0, 3, BLUE, 52); cwall(mb, 53.7, 54.3, 1.3, 15, 0, 3, BLUE, 52); cwall(mb, 53.7, 54.3, -1.3, 1.3, 2.35, 3, BLUE, 52, false);
     slideDoor(mb, 'y', U(54), 0, 2.4, { h: 2.3, frame: 0x3f454c, accent: 0xc0282a });
     sign(mb, U(53.6), 0, 2.66, 't-', 'MEDICAL CENTRE →', 0.028, 0xf4f6f7, 0x1b2127, FR, 0xc0282a, { site: 'core-medical' });
+    // Note: ceiling-hung blades name the Ring Deck exit (stairs and lift): one visible from the C-09 doorway, a two-faced one at the portal corridor mouth, plus a stairs plate at the landing; every arrow is computed.
+    hangBlade(mb, U(-28), -1.5, 'y+', 'RING DECK', { s: U(10.5), y: -4 }, { s: U(-28), y: 3.5 }, FR);
+    hangBlade(mb, U(-12), 0, 't-', 'RING DECK', { s: U(10.5), y: -4 }, { s: U(-24), y: 0 }, FR);
+    hangBlade(mb, U(10.5), -7.5, 'y+', 'LIFT · RING DECK', { s: U(12.5), y: -13 }, { s: U(10.5), y: -4.5 }, FR, 0.03);
+    hangBlade(mb, U(10.5) - 0.06, 0, 't-', 'RING DECK', { s: U(10.5), y: -20 }, { s: U(4), y: -0.5 }, FR);
+    hangBlade(mb, U(10.5) + 0.06, 0, 't+', 'RING DECK', { s: U(10.5), y: -20 }, { s: U(17), y: 0.5 }, FR);
+    landingPlate(mb, SPORT, -1, FR);
     // Note: north side: cabin doors along the hall, one open single cabin (c = 8) and the open family cabin.
     cwall(mb, -66, -28.5, 3.85, 4.15, 0, 3, BLUE, 52); cwall(mb, -27.5, 35.5, 3.85, 4.15, 0, 3, BLUE, 52); cwall(mb, 37, 54, 3.85, 4.15, 0, 3, BLUE, 52);
     cwall(mb, -30.1, -29.9, 4, 9); cwall(mb, -26.1, -25.9, 4, 9); cwall(mb, -30, -26, 8.85, 9.15, 0, 3, BLUE, 52);
@@ -23121,8 +23205,8 @@ H.ops = (() => {
     DT: 0.25,
     acc: 0,
     tick: 0,
-    // Note: the opening debris event lands at world t=300; a 09:55 epoch puts its existing 300 s impact at 10:00.
-    epochHour: 9 + 55 / 60,
+    // Note: the run epoch is D214 10:00; the opening debris event at world t=300 therefore reads 10:05 and control starts at 10:05:01.
+    epochHour: 10,
     epochDay: 214,
     shipHour() { return (((this.epochHour + this.t / 3600) % 24) + 24) % 24; },
     dayIndex() { return this.epochDay + Math.floor((this.epochHour * 3600 + this.t) / 86400); },
@@ -35228,7 +35312,7 @@ window.__halcyonFile = "84-ops-services.js";
     V: { store: 'Spares Vault · Deck −2', where: 'cages', node: 'stores.vault' }, R: { store: 'Spares Vault · Deck −2', where: 'returns bin', node: 'stores.returns' },
     Q: { store: 'Aquaponics & Stores', where: 'consumables shelving', node: 'stores.aqua' }, F: { store: 'Fabrication Hall', where: 'output rack', node: 'fab.output' },
   };
-  // Note: ship-calendar time (day D, hh:mm) as world seconds; the fresh run starts D214 09:55 so the opening event can occur at 10:00.
+  // Note: ship-calendar time (day D, hh:mm) as world seconds; the run starts D214 10:00.
   const atD = (day, h = 12, m = 0) => (day - O.clock.epochDay) * DAY + (h - O.clock.epochHour) * 3600 + m * 60;
   const AUDIT = [atD(172, 15, 0), 'counted', 'vault audit D172 (O. Walsh)', ''];
   // Note: [id, name, model, category, type, loc, qty, unit, spec, condition [[t, result, source, note]], hidden?]
@@ -39847,7 +39931,7 @@ window.__halcyonFile = "86-ops-content.js";
   const content = (O.content = O.content || {});
 
   // ------------------------------------------------------------ time stamps
-  // Note: record times are world seconds relative to the default run epoch (D214 09:55); negative means before the run began.
+  // Note: record times are world seconds relative to the default run epoch (D214 10:00); negative means before the run began.
   const EPOCH_DAY = 214, EPOCH_HOUR = 10;
   const at = (day, h, m = 0, s = 0) => (day - EPOCH_DAY) * 86400 + (h - EPOCH_HOUR) * 3600 + m * 60 + s;
   const stamp = (day, h, m = 0) => 'D' + day + ' ' + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
@@ -55435,7 +55519,7 @@ window.__halcyonFile = "94-ops-campaign.js";
   if (!O) return;
 
   // ------------------------------------------------------------ constants
-  // Note: record times are world seconds relative to the default run epoch (D214 09:55), as in 86-ops-content.js.
+  // Note: record times are world seconds relative to the default run epoch (D214 10:00), as in 86-ops-content.js.
   const EPOCH_DAY = 214, EPOCH_HOUR = 10;
   const at = (day, h, m = 0, s = 0) => (day - EPOCH_DAY) * 86400 + (h - EPOCH_HOUR) * 3600 + m * 60 + s;
   const PULSE_S = 2400;
@@ -55496,7 +55580,7 @@ window.__halcyonFile = "94-ops-campaign.js";
       provenance: { source: 'live Operations fault trace and the D214 seeded debris event', t: 301, note: 'Current incident report; physical state remains the station record.' },
       copies: OPSR(301),
       data: { text: P([
-        'ACTIVE FAULT REPORT · debris impact · D214 10:00',
+        'ACTIVE FAULT REPORT · debris impact · D214 10:05',
         'The established impact has tripped sector 4 hull power and interrupted the thermal controller B data path.',
         'The alarm is active. Damage, protective response and recovery state are reported by the live diagnostics and plant.',
         '',
@@ -57634,6 +57718,8 @@ window.__halcyonFile = "96-ops-sim-host.js";
   let storageScheduled = false;
   const viewCache = new Map();
   const viewPending = new Set();
+  // Note: a view key that carries a coordinate with four or more decimals follows the player's position and is volatile (see the worker's volatileWatches).
+  const VOLATILE_KEY = /\d\.\d{4,}/;
   const physiology = {};
   const restore = [];
   let mirrorInstalled = false;
@@ -57834,7 +57920,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
           const initial = original.apply(this, args);
           if (!viewPending.has(key)) {
             viewPending.add(key);
-            request('watch', { key, path, args }).catch((error) => H.warn('simulation view ' + path + ': ' + error.message)).finally(() => viewPending.delete(key));
+            request('watch', { key, path, args, volatile: VOLATILE_KEY.test(key) }).catch((error) => H.warn('simulation view ' + path + ': ' + error.message)).finally(() => viewPending.delete(key));
           }
           return initial;
         };
@@ -58026,7 +58112,8 @@ window.__halcyonFile = "99-main.js";
   // Note: development time scale 0 freezes the world (debug API only); every other stop condition lives in H.ops.worldRunning.
   if (H.ops && H.ops.worldRunning) {
     const running0 = H.ops.worldRunning;
-    H.ops.worldRunning = () => running0() && !(H.time.baseTimeScale === 0);
+    // Note: the world also stands still while a run is being opened and during the intro flight, so the first controllable frame reads the clock of the opening (D214 10:05:01 for a fresh run).
+    H.ops.worldRunning = () => running0() && !(H.time.baseTimeScale === 0) && !H.app.opening && !H.app.newAttemptBusy && H.camera.mode !== 'intro';
   }
 
   let stepT = performance.now(), stepLabel = 'start';
@@ -58045,8 +58132,10 @@ window.__halcyonFile = "99-main.js";
     H.events.emit('progress', { fraction: frac, label });
   }
 
+  // Note: the one place that hands control to the player; a request that arrives while a run is being opened waits for the opening and then runs once.
   H.app.start = (fromGesture, opts) => {
     if (H.app.started || !H.app.ready) return;
+    if (H.app.opening || H.app.newAttemptBusy) { H.app.pendingStart = { fromGesture, opts }; return; }
     // Note: an unreadable save or an ended run blocks play; only "Start new attempt" leaves those screens.
     if (H.ops && H.ops.save && (H.ops.save.compat || H.ops.run.status === 'ended')) { if (H.ui && H.ui.syncRunScreen) H.ui.syncRunScreen(); return; }
     H.app.started = true;
@@ -58172,7 +58261,7 @@ window.__halcyonFile = "99-main.js";
       p = { pos: d.pos, look: d.t };
     }
     H.player.teleport(p.pos, p.look);
-    // Note: fresh story starts after the existing D214 10:00 debris event; advance the authoritative simulation, including its physical effects and annunciation.
+    // Note: fresh story starts after the existing D214 10:05 debris event (world t=300); advance the authoritative simulation, including its physical effects and annunciation.
     if (H.ops && H.ops.clock.t < 301 && (forceFresh || (!rest && !view && (!H.url.get('place') || H.url.get('place') === 'home-cabin')))) {
       const remaining = 301 - H.ops.clock.t;
       if (H.simThread && H.simThread.mode === 'worker') {
@@ -58183,16 +58272,39 @@ window.__halcyonFile = "99-main.js";
         try { H.ops.advance(remaining, Math.ceil(remaining / H.ops.clock.DT) + 2); }
         finally { if (H.ops.save) H.ops.save.hold = hold; }
       }
+      // Note: the opening is complete only when the page mirror itself reads 301 s; a short remainder is advanced once more before control can be handed over.
+      for (let n = 0; n < 3 && H.ops.clock.t < 301 - 1e-6; n++) {
+        const left = 301 - H.ops.clock.t;
+        if (H.simThread && H.simThread.mode === 'worker') await H.simThread.jump(left);
+        else H.ops.advance(left, Math.ceil(left / H.ops.clock.DT) + 2);
+      }
       H.time.sync();
       H.env.jumpNext = true; H.env.snapNext = true;
       H.env.update(0);
     }
   }
+  // Note: every path that establishes a run's opening (first load, reload onto a fresh run, in-place Start new attempt) goes through here; H.app.opening gates control until it is done.
+  H.app.openRun = async (options) => {
+    H.app.opening = true;
+    try { await placeStart(options); }
+    finally {
+      H.app.opening = false;
+      const p = H.app.pendingStart;
+      H.app.pendingStart = null;
+      if (p && !H.app.newAttemptBusy && H.app.ready) H.app.start(p.fromGesture, p.opts);
+    }
+  };
 
   H.app.newAttemptInPlace = async ({ seed, prepareStorage } = {}) => {
     if (!H.app.ready || !H.simThread || H.simThread.mode !== 'worker' || !H.simThread.restart) throw new Error('in-place new attempt requires a ready simulation worker');
     H.app.newAttemptBusy = true;
+    H.app.pendingStart = null;
     if (H.input) { H.input.clear(); H.input.exitLock(); }
+    // Note: while the new world boots the title cannot be used to begin: Begin is disabled and shows why.
+    const boardEl = $('board'), newEl = $('title-new'), confirmEl = $('title-confirm');
+    if (boardEl) { boardEl.disabled = true; boardEl.textContent = 'Preparing the new run…'; boardEl.setAttribute('aria-label', 'Preparing the new run'); }
+    if (newEl) newEl.classList.add('hidden');
+    if (confirmEl) confirmEl.classList.add('hidden');
     try {
       const result = await H.simThread.restart({ seed, prepareStorage });
       H.app.started = false;
@@ -58209,15 +58321,23 @@ window.__halcyonFile = "99-main.js";
       if (H.ui && H.ui.syncRunScreen) H.ui.syncRunScreen();
       if (H.ui && H.ui.syncBoard) H.ui.syncBoard();
       H.camera.setMode('intro');
-      await placeStart({ fresh: true });
+      await H.app.openRun({ fresh: true });
       H.camera.update(1);
       H.env.update(0);
       H.app.introStart = H.time.real;
       H.app.newAttemptBusy = false;
-      if (H.url.flag('autostart')) H.app.start(false, { skipIntro: true });
+      if (boardEl) boardEl.disabled = false;
+      if (H.ui && H.ui.syncBoard) H.ui.syncBoard();
+      // Note: a Begin pressed while the run was being prepared starts it now, once, after the opening is complete.
+      const queued = H.app.pendingStart;
+      H.app.pendingStart = null;
+      if (queued) H.app.start(queued.fromGesture, queued.opts);
+      else if (H.url.flag('autostart')) H.app.start(false, { skipIntro: true });
       return result;
     } catch (error) {
       H.app.newAttemptBusy = false;
+      if (boardEl) boardEl.disabled = false;
+      if (H.ui && H.ui.syncBoard) H.ui.syncBoard();
       throw error;
     }
   };
@@ -58284,7 +58404,7 @@ window.__halcyonFile = "99-main.js";
       try { await H.simThread.start(); }
       catch (_) { /* The simulation host records the worker error and restores main-thread authority. */ }
     }
-    await placeStart();
+    await H.app.openRun();
     // Note: SHADER-FIX (Q19): deferred console screens/plates near the start view are built now, before the first frame (the rest follow after Ready).
     for (const f of H.app.flushNear || []) { try { f(); } catch (e) { H.error('deferred near build', e); } }
     progress(0.98, 'Spinning up');

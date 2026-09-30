@@ -37,17 +37,17 @@ for (const [name, value] of required) {
   assert.ok(html.includes(value), `${name} is missing`);
 }
 
-// The opening event happens at world t=300. A fresh attempt must display it at
-// D214 10:00, and restarting a run must keep the already-built WebGL scene.
+// The opening event happens at world t=300, which the D214 10:00 run epoch displays as 10:05.
+// A fresh attempt starts at t=301 (10:05:01), and restarting a run must keep the already-built WebGL scene.
 const clockStart = html.indexOf('    epochHour:');
-assert.ok(clockStart >= 0 && /epochHour:\s*9\s*\+\s*55\s*\/\s*60/.test(html.slice(clockStart, clockStart + 100)), 'fresh world clock must begin at 09:55 so the t=300 opening incident occurs at 10:00');
+assert.ok(clockStart >= 0 && /epochHour:\s*10\s*,/.test(html.slice(clockStart, clockStart + 100)), 'the world clock epoch stays D214 10:00 so the t=300 opening incident reads 10:05');
 const newAttemptStart = html.indexOf('O.newAttempt =');
 const newAttemptEnd = html.indexOf('// ------------------------------------------------------------ restore', newAttemptStart);
 assert.ok(newAttemptStart >= 0 && newAttemptEnd > newAttemptStart, 'new-attempt handler is missing');
 const newAttempt = html.slice(newAttemptStart, newAttemptEnd);
 assert.match(newAttempt, /H\.simThread\.restart/, 'new attempts must restart the simulation worker in place');
 assert.doesNotMatch(newAttempt, /location\.reload\s*\(/, 'new-attempt handling must not reload the scene and textures');
-assert.ok(html.includes('ACTIVE FAULT REPORT · debris impact · D214 10:00'), 'the existing debris report must match the opening event clock');
+assert.ok(html.includes('ACTIVE FAULT REPORT · debris impact · D214 10:05'), 'the existing debris report must match the opening event clock');
 
 assert.match(html, /H\.url\.get\('place'\)\s*\|\|\s*'home-cabin'/);
 assert.match(html, /H\.ops\.advance\(remaining,\s*Math\.ceil\(remaining\s*\/\s*H\.ops\.clock\.DT\)\s*\+\s*2\)/);
