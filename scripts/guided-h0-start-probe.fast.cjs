@@ -1,6 +1,7 @@
 // Note: fast probe (the slow original was removed, see git 7f1257b): the same five cold-start scenarios and assertions, run as parallel pages of one browser instead of five browsers in a row.
 // Note: these scenarios test the title, Begin and reload flows, so pages keep the free-running render loop (no manual mode) and the old wall-clock waits.
 const { probe } = require('./lib/harness.cjs');
+const { INCIDENT_T, START_T, START_CLOCK, IMPACT_CLOCK, VIEW_LINK_T } = require('./lib/opening.cjs');
 
 probe({ file: __filename, log: 'guided-h0-start-run' }, async (h) => {
   const check = h.check;
@@ -38,15 +39,15 @@ probe({ file: __filename, log: 'guided-h0-start-run' }, async (h) => {
       const { page, errors } = await open(query);
       const s = await snap(page);
       S.log(label, JSON.stringify(s));
-      S.check(label + ': exactly one 301 s advance', s.probe.jumps.length === 1 && s.probe.jumps[0] === 301 && s.probe.advances.length === 0, s.probe);
-      S.check(label + ': world time is 301 s in mirror and worker', s.t === 301 && s.workerT === 301, { t: s.t, workerT: s.workerT, clockText: s.clock });
-      S.check(label + ': ship clock reads D214 10:05:01 (impact at 10:05, control one second later)', s.clock === 'D214 10:05:01', s.clock);
+      S.check(label + ': exactly one ' + START_T + ' s advance', s.probe.jumps.length === 1 && s.probe.jumps[0] === START_T && s.probe.advances.length === 0, s.probe);
+      S.check(label + ': world time is ' + START_T + ' s in mirror and worker', s.t === START_T && s.workerT === START_T, { t: s.t, workerT: s.workerT, clockText: s.clock });
+      S.check(label + ': ship clock reads ' + START_CLOCK + ' (impact at ' + IMPACT_CLOCK + ', control one second later)', s.clock === START_CLOCK, s.clock);
       S.check(label + ': player in C-09 (u=-28, y=6.5) aimed through the doorway toward y=4', inCabin(s), s);
       S.check(label + ': one simulation worker', s.probe.workers === 1, s.probe.workers);
       const sig = await incidentSignature(page);
       sigReady[label](sig);
       S.log(label + ' incident signature', JSON.stringify(sig));
-      S.check(label + ': the seeded incident is present (IMPACT and TRIP cautions, hull feeder tripped once at 300 s, radiator B punctured)', sig.history.some((x) => x.startsWith('IMPACT:caution:300')) && sig.history.some((x) => x.startsWith('TRIP:caution:300')) && sig.breaker.state === 'tripped' && sig.breaker.trips === 1 && sig.breaker.lastTrip === 300 && sig.radiator.state === 'punctured', sig);
+      S.check(label + ': the seeded incident is present (IMPACT and TRIP cautions, hull feeder tripped once at ' + INCIDENT_T + ' s, radiator B punctured)', sig.history.some((x) => x.startsWith('IMPACT:caution:' + INCIDENT_T)) && sig.history.some((x) => x.startsWith('TRIP:caution:' + INCIDENT_T)) && sig.breaker.state === 'tripped' && sig.breaker.trips === 1 && sig.breaker.lastTrip === INCIDENT_T && sig.radiator.state === 'punctured', sig);
       for (const e of errors) S.log('browser exception:', e);
     } catch (error) { sigReady[label](null); S.check(label + ': scenario completed', false, error.message); }
   }
@@ -76,13 +77,13 @@ probe({ file: __filename, log: 'guided-h0-start-run' }, async (h) => {
       await page.click('#title-new');
       await page.waitForTimeout(300);
       await page.click('#title-confirm-yes');
-      await page.waitForFunction(() => document.body.classList.contains('ready') && window.__probe.jumps.length === 1 && !H.app.newAttemptBusy && H.ops.clock.t >= 301, null, { timeout: 60000 }).catch(() => {});
+      await page.waitForFunction((startT) => document.body.classList.contains('ready') && window.__probe.jumps.length === 1 && !H.app.newAttemptBusy && H.ops.clock.t >= startT, START_T, { timeout: 60000 }).catch(() => {});
       await page.waitForTimeout(1500);
       const fresh = await snap(page).catch((error) => ({ probe: { marker: 'unreadable: ' + error.message, jumps: [], workers: 0, textures: 0, programs: 0 }, t: -1, workerT: -1, clock: '', fresh: false, restored: false, u: 0, y: 0, rho: 0, floorRho: 1, fwdY: 0 }));
       S.log('after in-place new attempt', JSON.stringify(fresh));
       S.check('new attempt: same page (no reload, no second texture/program load)', fresh.probe.marker === 'survives-in-place' && fresh.probe.textures === pre.textures && fresh.probe.programs === pre.programs, { pre, now: { textures: fresh.probe.textures, programs: fresh.probe.programs } });
-      S.check('new attempt: one new worker and exactly one 301 s advance', fresh.probe.workers === pre.workers + 1 && fresh.probe.jumps.length === 1 && fresh.probe.jumps[0] === 301, fresh.probe);
-      S.check('new attempt: world time is 301 s (mirror and worker), fresh run, ship clock D214 10:05:01', fresh.t === 301 && fresh.workerT === 301 && fresh.clock === 'D214 10:05:01' && fresh.fresh && !fresh.restored, { t: fresh.t, workerT: fresh.workerT, clockText: fresh.clock });
+      S.check('new attempt: one new worker and exactly one ' + START_T + ' s advance', fresh.probe.workers === pre.workers + 1 && fresh.probe.jumps.length === 1 && fresh.probe.jumps[0] === START_T, fresh.probe);
+      S.check('new attempt: world time is ' + START_T + ' s (mirror and worker), fresh run, ship clock ' + START_CLOCK, fresh.t === START_T && fresh.workerT === START_T && fresh.clock === START_CLOCK && fresh.fresh && !fresh.restored, { t: fresh.t, workerT: fresh.workerT, clockText: fresh.clock });
       S.check('new attempt: player in C-09 aimed through the doorway', inCabin(fresh), fresh);
       const sigRestart = await incidentSignature(page).catch((error) => ({ error: error.message }));
       const cold = await signatures['cold normal'];
@@ -90,12 +91,12 @@ probe({ file: __filename, log: 'guided-h0-start-run' }, async (h) => {
       await page.click('#board');
       await page.waitForTimeout(2500);
       const begun = await snap(page).catch(() => ({ probe: { jumps: [] }, t: -1, u: 0, y: 0 }));
-      S.check('new attempt then Begin: no second advance, still in cabin', begun.probe.jumps.length === 1 && begun.t >= 301 && begun.t < 304 && Math.abs(begun.u - -28) < 1.2, { jumps: begun.probe.jumps, t: begun.t, u: begun.u, y: begun.y });
+      S.check('new attempt then Begin: no second advance, still in cabin', begun.probe.jumps.length === 1 && begun.t >= START_T && begun.t < START_T + 3 && Math.abs(begun.u - -28) < 1.2, { jumps: begun.probe.jumps, t: begun.t, u: begun.u, y: begun.y });
       await page.evaluate(() => { window.__probe.jumps.length = 0; return window.__halcyon.ops.newAttempt(); }).catch(() => {});
-      await page.waitForFunction(() => document.body.classList.contains('ready') && window.__probe.jumps.length === 1 && !H.app.newAttemptBusy && H.ops.clock.t >= 301, null, { timeout: 60000 }).catch(() => {});
+      await page.waitForFunction((startT) => document.body.classList.contains('ready') && window.__probe.jumps.length === 1 && !H.app.newAttemptBusy && H.ops.clock.t >= startT, START_T, { timeout: 60000 }).catch(() => {});
       await page.waitForTimeout(1000);
       const again = await snap(page).catch(() => ({ probe: { jumps: [], marker: 'unreadable' }, t: -1, u: 0, y: 0, rho: 0, floorRho: 1, fwdY: 0 }));
-      S.check('second new attempt: same opening, single advance, same page', again.t === 301 && again.probe.jumps.length === 1 && again.probe.jumps[0] === 301 && again.probe.marker === 'survives-in-place' && inCabin(again), { t: again.t, jumps: again.probe.jumps, u: again.u, y: again.y });
+      S.check('second new attempt: same opening, single advance, same page', again.t === START_T && again.probe.jumps.length === 1 && again.probe.jumps[0] === START_T && again.probe.marker === 'survives-in-place' && inCabin(again), { t: again.t, jumps: again.probe.jumps, u: again.u, y: again.y });
       for (const e of errors) S.log('browser exception:', e);
     } catch (error) { S.check('restart and resume: scenario completed', false, error.message); }
   }
@@ -106,7 +107,7 @@ probe({ file: __filename, log: 'guided-h0-start-run' }, async (h) => {
       const { page } = await open('pos=1674.7,4,32&look=0,0&skipIntro=1');
       const s = await snap(page);
       S.log('view link', JSON.stringify(s));
-      S.check('view link: no fresh-start advance and no cabin placement', s.probe.jumps.length === 0 && !inCabin(s) && s.t < 301, { jumps: s.probe.jumps, t: s.t, u: s.u, y: s.y });
+      S.check('view link: no fresh-start advance, no cabin placement, world still at t=' + VIEW_LINK_T, s.probe.jumps.length === 0 && !inCabin(s) && s.t === VIEW_LINK_T, { jumps: s.probe.jumps, t: s.t, u: s.u, y: s.y });
     } catch (error) { S.check('view link: scenario completed', false, error.message); }
   }
 
@@ -116,7 +117,7 @@ probe({ file: __filename, log: 'guided-h0-start-run' }, async (h) => {
       const { page } = await open('simThread=main');
       const s = await page.evaluate(() => ({ t: H.ops.clock.t, clock: H.ops.clock.fmt(), mode: H.simThread.mode, workers: window.__probe.workers, pos: H.player.pos.map((x) => +x.toFixed(2)), cabin: H.places.get('home-cabin').pos.map((x) => +x.toFixed(2)) }));
       S.log('main-thread mode', JSON.stringify(s));
-      S.check('main-thread mode: t=301, in cabin, no worker', s.mode === 'main' && s.t >= 301 && s.t < 301.3 && s.workers === 0 && s.pos.every((v, i) => Math.abs(v - s.cabin[i]) < 0.05), s);
+      S.check('main-thread mode: t=' + START_T + ', in cabin, no worker', s.mode === 'main' && s.t >= START_T && s.t < START_T + 0.3 && s.workers === 0 && s.pos.every((v, i) => Math.abs(v - s.cabin[i]) < 0.05), s);
     } catch (error) { S.check('main thread: scenario completed', false, error.message); }
   }
 

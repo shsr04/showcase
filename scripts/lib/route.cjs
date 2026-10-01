@@ -26,7 +26,7 @@ exports.tables = (SPORT, A1) => ({
   medToSpokeChoice: [{ s: SPORT + 120 - 30, y: 14, tol: 1.5, label: 'Ring Deck beyond the Medical exit board' }, { s: 835, y: -2, tol: 2.0, label: 'Spoke A/B board ahead' }],
 });
 
-// Note: fixture points on the normal route, in order; 'fresh' is the cold start itself (t=301 in C-09 after the settle).
+// Note: fixture points on the normal route, in order; 'fresh' is the cold start itself (t=2 in C-09 after the opening advance).
 exports.FIXTURES = ['fresh', 'cabin-door', 'hall-west', 'deck-exit', 'spoke-board', 'a1-entrance', 'ops-threshold'];
 
 const seg = (name, key) => ({ seg: name, key });

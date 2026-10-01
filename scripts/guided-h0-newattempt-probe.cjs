@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { chromium } = require('/home/simon/.config/yarn/global/node_modules/playwright-core');
 const evidence = require('./guided-evidence-lib.cjs');
+const { START_T, START_CLOCK } = require('./lib/opening.cjs');
 
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const scenario = process.argv[2] || 'restart-fast';
@@ -16,7 +17,7 @@ const results = [];
 const check = (n, ok, detail) => { results.push({ n, ok: !!ok }); console.log((ok ? 'PASS ' : 'FAIL ') + n + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail))); };
 
 // Note: installed before the page scripts: worker accounting with an optional delay of every worker's init message, plus the first-input frame watcher.
-const INSTRUMENT = (delayMs) => {
+const INSTRUMENT = ({ delayMs, startT }) => {
   const probe = (window.__probe = { workers: 0, jumps: [], inits: 0, first: null, violations: [], armed: false, armAt: 0 });
   const W = window.Worker;
   window.Worker = class extends W {
@@ -42,7 +43,7 @@ const INSTRUMENT = (delayMs) => {
     if (H.input.enabled && H.camera.mode === 'walk') {
       const s = snap();
       if (!probe.first) probe.first = s;
-      if (s.t < 301 - 1e-6 || s.busy || s.restarting || s.simReady === false) probe.violations.push(s);
+      if (s.t < startT - 1e-6 || s.busy || s.restarting || s.simReady === false) probe.violations.push(s);
     }
   };
   requestAnimationFrame(tick);
@@ -53,7 +54,7 @@ const INSTRUMENT = (delayMs) => {
   const done = () => { const failed = results.filter((r) => !r.ok); console.log(`\n${results.length - failed.length}/${results.length} checks passed`); if (failed.length) { console.error('FAILED: ' + failed.map((r) => r.n).join('; ')); process.exitCode = 1; } };
   try {
     const context = await browser.newContext({ viewport: { width: 960, height: 540 } });
-    await context.addInitScript(INSTRUMENT, delay);
+    await context.addInitScript(INSTRUMENT, { delayMs: delay, startT: START_T });
     const page = await context.newPage();
     page.on('pageerror', (e) => console.log('page error:', e.message));
     const cdp = await context.newCDPSession(page);
@@ -69,13 +70,13 @@ const INSTRUMENT = (delayMs) => {
       const first = got ? await page.evaluate(() => window.__probe.first) : null;
       const viol = await page.evaluate(() => window.__probe.violations.length);
       const worker = await page.evaluate(async () => { try { return (await H.simThread.serialize()).clock.t; } catch (e) { return null; } });
-      console.log(label, 'first input frame:', JSON.stringify(first), 'worker t now:', worker, 'frames with input and t<301:', viol);
+      console.log(label, 'first input frame:', JSON.stringify(first), 'worker t now:', worker, 'frames with input and t<' + START_T + ':', viol);
       check(`${label}: input was accepted at all`, got, null);
       if (got) {
-        check(`${label}: at the first controllable frame the world time is 301 s (mirror)`, Math.abs(first.t - 301) < 0.6 && first.t >= 301, { t: first.t, clock: first.clock });
-        check(`${label}: at the first controllable frame the ship clock reads D214 10:05:01 or later by under a second`, /^D214 10:05:0[1]/.test(first.clock), first.clock);
-        check(`${label}: exactly one 301 s advance had been sent and answered before input`, first.jumps >= 1, { jumps: first.jumps });
-        check(`${label}: no frame accepted input while the world was before 301 s or a restart was still running`, viol === 0, { violationFrames: viol });
+        check(`${label}: at the first controllable frame the world time is ${START_T} s (mirror)`, Math.abs(first.t - START_T) < 0.6 && first.t >= START_T, { t: first.t, clock: first.clock });
+        check(`${label}: at the first controllable frame the ship clock reads ${START_CLOCK} or later by under a second`, first.clock.startsWith(START_CLOCK), first.clock);
+        check(`${label}: exactly one ${START_T} s advance had been sent and answered before input`, first.jumps >= 1, { jumps: first.jumps });
+        check(`${label}: no frame accepted input while the world was before ${START_T} s or a restart was still running`, viol === 0, { violationFrames: viol });
       }
       return first;
     };
@@ -103,13 +104,13 @@ const INSTRUMENT = (delayMs) => {
       await shot('confirm dialog');
       await arm();
       await page.click('#title-confirm-yes');
-      if (scenario === 'restart-wait') await page.waitForFunction(() => !H.app.newAttemptBusy && H.ops.clock.t >= 301 && /^Begin/.test(document.getElementById('board').textContent), null, { timeout: 300000 });
+      if (scenario === 'restart-wait') await page.waitForFunction((startT) => !H.app.newAttemptBusy && H.ops.clock.t >= startT && /^Begin/.test(document.getElementById('board').textContent), START_T, { timeout: 300000 });
       await page.click('#board');
       const first = await report(scenario);
       if (first) await shot('first controllable frame');
     } else if (scenario === 'reload-fresh') {
       await savedRunAtTitle();
-      // Note: the reload fallback of Start new attempt clears the saved run and reloads; reload:false does the clearing only, so the reload lands on a really fresh run (the in-place restart had saved a run at 301 s, which a reload resumes).
+      // Note: the reload fallback of Start new attempt clears the saved run and reloads; reload:false does the clearing only, so the reload lands on a really fresh run (the in-place restart had saved a run at the start time, which a reload resumes).
       await page.click('#title-new');
       await page.evaluate(() => window.__halcyon.ops.newAttempt({ reload: false }));
       await page.waitForFunction(() => !localStorage.getItem('endurance.run.v1'), null, { timeout: 30000 });

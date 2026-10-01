@@ -218,8 +218,8 @@
         </div>
         <div id="dev-env" class="hidden">
           <h3>Development · world clock</h3>
-          <label class="slider">Ship time <input type="range" id="rng-shiptime" min="0" max="24" step="0.25" value="10"><output id="out-shiptime">10:00</output></label>
-          <label class="slider">Orbit phase <input type="range" id="rng-orbit" min="0" max="360" step="1" value="150"><output id="out-orbit">150°</output></label>
+          <label class="slider">Ship time <input type="range" id="rng-shiptime" min="0" max="24" step="0.25" value="10"><output id="out-shiptime">10:04</output></label>
+          <label class="slider">Orbit phase <input type="range" id="rng-orbit" min="0" max="360" step="1" value="154"><output id="out-orbit">154°</output></label>
         </div>
         <h3>Settings</h3>
         <select id="sel-quality" aria-label="Quality">
@@ -522,6 +522,8 @@ H.C = (() => {
     MOON_INCL: 6 * DEG,
     SHIP_DAY_S: 1440,
     SHIP_HOUR0: 10,
+    // Note: E-004: the run epoch D214 10:04:59 lies 299 s after the former 10:00 epoch; world-t keyed motion (orbit, relay, gateway, moons) is rebased by this much.
+    RUN_EPOCH_SHIFT_S: 299,
     GATE_CHUNKS: [4, 12, 20, 28, 36, 44, 52, 60, 68, 76, 84, 92],
     HOME_CORE: { chunks: [6, 10], floorRho: R_FLOOR + 10.5, height: 3.0, yHalf: 15, portal: { chunk: 8, y: -20 } },
     POLAR_DISH_D: 430,
@@ -3251,12 +3253,14 @@ H.time = {
   spin: 0,
   orbitPhase: 150 * H.C.DEG,
   orbitTime: 0,
-  shipHour: 10,
+  // Note: E-004: the ship clock reads D214 10:04:59 at world t=0.
+  shipHour: 10 + H.C.RUN_EPOCH_SHIFT_S / 3600,
   // Note: fallback Kepler orbit (r = PLANET_DIST, GM 3.0e14 m3/s2 → ≈ 7.4 h) used until FLIGHT provides H.ops.flight.orbitPhase().
   GM_FALLBACK: 3.0e14,
   orbitPeriod: 2 * Math.PI * Math.sqrt(Math.pow(H.C.PLANET_DIST, 3) / 3.0e14),
   SHIP_DAY_S: 86400,
-  phase0: H.url.num('phase', 150) * H.C.DEG,
+  // Note: E-004: fallback phase at world t=0 is 150 deg plus the epoch shift of fallback-orbit motion.
+  phase0: H.url.num('phase', 150 + (360 * H.C.RUN_EPOCH_SHIFT_S) / (2 * Math.PI * Math.sqrt(Math.pow(H.C.PLANET_DIST, 3) / 3.0e14))) * H.C.DEG,
   baseTimeScale: 1,
   timeScale: 1,
   warp: false,
@@ -3266,7 +3270,7 @@ H.time = {
     const C = H.C, O = H.ops;
     const t = this.worldT();
     this.orbitTime = t;
-    this.shipHour = O && O.clock ? O.clock.shipHour() : (((10 + t / 3600) % 24) + 24) % 24;
+    this.shipHour = O && O.clock ? O.clock.shipHour() : (((10 + (H.C.RUN_EPOCH_SHIFT_S + t) / 3600) % 24) + 24) % 24;
     const F = O && O.flight;
     let ph = null;
     if (F && typeof F.orbitPhase === 'function') { try { ph = F.orbitPhase(); } catch (e) { ph = null; } }
@@ -3526,7 +3530,8 @@ H.env = (() => {
     // Note: Thalia orbits the planet in a plane inclined to the station orbit; offsets are inertial, relative to the station.
     // Note: Thalia's period follows Kepler's third law from the station period (same planet GM).
     const tMoon = t.orbitPeriod * Math.pow(C.MOON_DIST / C.PLANET_DIST, 1.5);
-    const ph = 0.9 + (C.TAU * t.orbitTime) / tMoon;
+    // Note: E-004: the visual moon phase keeps its ship-clock position across the epoch shift.
+    const ph = 0.9 + (C.TAU * (t.orbitTime + C.RUN_EPOCH_SHIFT_S)) / tMoon;
     pp[0] = Math.cos(th) * C.PLANET_DIST + Math.cos(ph) * C.MOON_DIST;
     pp[1] = Math.sin(th) * C.PLANET_DIST + Math.sin(ph) * Math.cos(C.MOON_INCL) * C.MOON_DIST;
     pp[2] = Math.sin(ph) * Math.sin(C.MOON_INCL) * C.MOON_DIST;
@@ -5812,7 +5817,7 @@ H.render = (() => {
 
   // ------------------------------------------------------------ update / draw
   R.update = (dt) => {
-    // Note: control is never handed over while a fresh-run opening (restart and the one 301 s advance) is still being established.
+    // Note: control is never handed over while a fresh-run opening (restart and the one 2 s advance) is still being established.
     H.input.enabled = H.app.started && !H.app.opening && !H.app.newAttemptBusy && !H.app.paused && !H.app.console && !H.input.captured && H.camera.mode === 'walk' && !(H.ops && H.ops.run && H.ops.run.status !== 'active');
     H.time.advance(dt);
     H.env.update(dt);
@@ -13341,7 +13346,8 @@ window.__halcyonFile = "36-screens.js";
     const a = H.time.orbitPhase + Math.PI;
     const sx = cx + Math.cos(a) * orx, sy = cy - Math.sin(a) * ory;
     dot(sx, sy, 4, inEclipse() ? P.dim : P.acc); ring(sx, sy, 7, P.acc, 1);
-    const ma = (H.time.orbitTime / (H.time.orbitPeriod ? H.time.orbitPeriod * Math.pow(C.MOON_DIST / C.PLANET_DIST, 1.5) : C.T_MOON)) * TAU + 1.1, mx = cx + Math.cos(ma) * 84, my = cy - Math.sin(ma) * 20 + 60;
+    // Note: E-004: the screen's moon marker keeps its ship-clock position across the epoch shift.
+    const ma = ((H.time.orbitTime + C.RUN_EPOCH_SHIFT_S) / (H.time.orbitPeriod ? H.time.orbitPeriod * Math.pow(C.MOON_DIST / C.PLANET_DIST, 1.5) : C.T_MOON)) * TAU + 1.1, mx = cx + Math.cos(ma) * 84, my = cy - Math.sin(ma) * 20 + 60;
     dot(Math.min(170, Math.max(20, mx)), Math.min(190, my), 3, '#9aa3ab');
     arrow(172, 40, 150, 40, P.warn); text('SUN', 176, 43, 7, P.warn, 700);
     const X = 196;
@@ -23205,8 +23211,8 @@ H.ops = (() => {
     DT: 0.25,
     acc: 0,
     tick: 0,
-    // Note: the run epoch is D214 10:00; the opening debris event at world t=300 therefore reads 10:05 and control starts at 10:05:01.
-    epochHour: 10,
+    // Note: the run epoch is D214 10:04:59 (10:00 + H.C.RUN_EPOCH_SHIFT_S); the opening debris event at world t=1 reads 10:05:00 and control starts at t=2, 10:05:01.
+    epochHour: 10 + 299 / 3600,
     epochDay: 214,
     shipHour() { return (((this.epochHour + this.t / 3600) % 24) + 24) % 24; },
     dayIndex() { return this.epochDay + Math.floor((this.epochHour * 3600 + this.t) / 86400); },
@@ -35312,7 +35318,7 @@ window.__halcyonFile = "84-ops-services.js";
     V: { store: 'Spares Vault · Deck −2', where: 'cages', node: 'stores.vault' }, R: { store: 'Spares Vault · Deck −2', where: 'returns bin', node: 'stores.returns' },
     Q: { store: 'Aquaponics & Stores', where: 'consumables shelving', node: 'stores.aqua' }, F: { store: 'Fabrication Hall', where: 'output rack', node: 'fab.output' },
   };
-  // Note: ship-calendar time (day D, hh:mm) as world seconds; the run starts D214 10:00.
+  // Note: ship-calendar time (day D, hh:mm) as world seconds against the live epoch; the run starts D214 10:04:59.
   const atD = (day, h = 12, m = 0) => (day - O.clock.epochDay) * DAY + (h - O.clock.epochHour) * 3600 + m * 60;
   const AUDIT = [atD(172, 15, 0), 'counted', 'vault audit D172 (O. Walsh)', ''];
   // Note: [id, name, model, category, type, loc, qty, unit, spec, condition [[t, result, source, note]], hidden?]
@@ -37795,6 +37801,7 @@ window.__halcyonFile = "85-ops-flight.js";
     R_ORBIT: C.PLANET_DIST,
     SUN_BETA: C.SUN_BETA,
     SUN_ANG: 0.00465,
+    // Note: PHASE0_DEG, RELAY_A0_DEG and GATEWAY_LON0_DEG are the former D214 10:00 values; they are rebased to world t=0 below (E-004).
     PHASE0_DEG: 150,
     PLANET_ROT_S: 16 * 3600,
     // Note: relay A: low circular equatorial relay (1,600 km altitude); the equator is the planet XZ plane (spin axis +Y).
@@ -37922,15 +37929,22 @@ window.__halcyonFile = "85-ops-flight.js";
     if (perp >= pen) return 1;
     return (perp - umbra) / (pen - umbra);
   }
+  // Note: E-004 epoch shift in seconds (see H.C.RUN_EPOCH_SHIFT_S).
+  const EPOCH_SHIFT_S = C.RUN_EPOCH_SHIFT_S;
   const nMoon = Math.sqrt(P.MU / Math.pow(P.MOON_DIST, 3));
   // Note: PLOT: Thalia's initial orbital phase is a scenario parameter (content.scenario.thaliaPhase0, rad); runs without it keep 0.9.
   function moonPh0() { const s = O.content && O.content.scenario; return s && typeof s === 'object' && Number.isFinite(s.thaliaPhase0) ? s.thaliaPhase0 : 0.9; }
   function moonPos(t) {
-    const ph = moonPh0() + nMoon * t;
+    // Note: thaliaPhase0 is Thalia's phase at the former D214 10:00 epoch, so world t is offset by the epoch shift.
+    const ph = moonPh0() + nMoon * (t + EPOCH_SHIFT_S);
     return [Math.cos(ph) * P.MOON_DIST, Math.sin(ph) * Math.cos(P.MOON_INCL) * P.MOON_DIST, Math.sin(ph) * Math.sin(P.MOON_INCL) * P.MOON_DIST];
   }
   const nRelay = Math.sqrt(P.MU / Math.pow(P.RELAY_R, 3));
   const wPlanet = TAU / P.PLANET_ROT_S;
+  // Note: E-004: world t=0 now is D214 10:04:59, so the t=0 phases carry H.C.RUN_EPOCH_SHIFT_S of motion and orbit, eclipses, passes and windows keep their ship-clock times.
+  P.PHASE0_DEG += (V_ORBIT / P.R_ORBIT) * EPOCH_SHIFT_S * R2D;
+  P.RELAY_A0_DEG += nRelay * EPOCH_SHIFT_S * R2D;
+  P.GATEWAY_LON0_DEG += wPlanet * EPOCH_SHIFT_S * R2D;
   const relay = { alive: true, damage: 0 };
   function relayPos(t) { const a = P.RELAY_A0_DEG * D2R + nRelay * t; return [P.RELAY_R * Math.cos(a), 0, -P.RELAY_R * Math.sin(a)]; }
   function gatewayPos(t) {
@@ -38550,7 +38564,8 @@ window.__halcyonFile = "85-ops-flight.js";
     tracks: [],
     detections: [],
     log: [],
-    nextRandom: 600,
+    // Note: E-004: first draw at D214 10:10:00, the same clock grid as before the epoch moved.
+    nextRandom: 600 - H.C.RUN_EPOCH_SHIFT_S,
     fired: {},
     detected: {},
     thermal: [],
@@ -39007,7 +39022,7 @@ window.__halcyonFile = "85-ops-flight.js";
   // Note: built-in copy of the contract §7 opening incident: a 30 mm fragment (≈40 g, 10 km/s, 2.2 MJ, below the ≈10 cm tracking threshold) breaks up on the s4 service conduit bumper; its spray covers both control-link slots, the feeder cable and radiator B.
   const OPENING = {
     id: 'scn.opening_debris', seed: 1847,
-    events: [{ id: 'evt.opening_debris', t: 300, kind: 'debris', zone: 'ext.ring.s4', footprint: { pos: [212.0, -47], d: 28.566, radiusM: 6 }, fragments: 520, sizeMm: [0.5, 30], largestMm: 30, breakup: true, velocityKms: 10, energyJ: 2.16e6, detectable: false, expect: ['mod.link_b', 'mod.link_b2', 'thermal.radiator_b', 'power.cb.s4.hull', 'thermal.controller_b'] }],
+    events: [{ id: 'evt.opening_debris', t: 1, kind: 'debris', zone: 'ext.ring.s4', footprint: { pos: [212.0, -47], d: 28.566, radiusM: 6 }, fragments: 520, sizeMm: [0.5, 30], largestMm: 30, breakup: true, velocityKms: 10, energyJ: 2.16e6, detectable: false, expect: ['mod.link_b', 'mod.link_b2', 'thermal.radiator_b', 'power.cb.s4.hull', 'thermal.controller_b'] }],
   };
   // Note: C12-FLIGHT perf: the merged scenario is rebuilt only when CONTENT's scenario object, its event list or the list length changes.
   const scnMemo = { s: null, evs: null, n: -1, out: null };
@@ -39023,7 +39038,8 @@ window.__halcyonFile = "85-ops-flight.js";
     // Note: CONTENT's data wins field by field; missing geometry falls back to the built-in encounter.
     // Attention: for the canonical opening encounter FLIGHT's tuned impact geometry (footprint, fragments, energy) overrides CONTENT's values (logged in notes/ops-flight.md).
     const events = s.events.map((ev) => {
-      const canon = ev.kind === 'debris' && ev.zone === 'ext.ring.s4' && Math.abs((ev.t || 0) - 300) < 1;
+      // Note: E-004: the canonical opening impact is at world t=1 (D214 10:05:00).
+      const canon = ev.kind === 'debris' && ev.zone === 'ext.ring.s4' && Math.abs((ev.t || 0) - 1) < 1;
       const base = OPENING.events.find((b) => b.id === ev.id) || (canon ? OPENING.events[0] : {});
       const geo = canon ? { footprint: base.footprint, fragments: base.fragments, energyJ: base.energyJ, sizeMm: base.sizeMm, largestMm: base.largestMm, breakup: base.breakup, velocityKms: base.velocityKms } : { footprint: ev.footprint || base.footprint };
       return Object.assign({}, base, ev, geo, { contentGeometry: canon ? { footprint: ev.footprint, fragments: ev.fragments, energyJ: ev.energyJ } : undefined });
@@ -39931,9 +39947,8 @@ window.__halcyonFile = "86-ops-content.js";
   const content = (O.content = O.content || {});
 
   // ------------------------------------------------------------ time stamps
-  // Note: record times are world seconds relative to the default run epoch (D214 10:00); negative means before the run began.
-  const EPOCH_DAY = 214, EPOCH_HOUR = 10;
-  const at = (day, h, m = 0, s = 0) => (day - EPOCH_DAY) * 86400 + (h - EPOCH_HOUR) * 3600 + m * 60 + s;
+  // Note: record times are world seconds relative to the live run epoch (default D214 10:04:59), rounded to whole seconds; negative means before the run began.
+  const at = (day, h, m = 0, s = 0) => (day - O.clock.epochDay) * 86400 + h * 3600 + m * 60 + s - Math.round(O.clock.epochHour * 3600);
   const stamp = (day, h, m = 0) => 'D' + day + ' ' + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
   content.at = at;
 
@@ -42001,7 +42016,8 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
     seed: 30031,
     events: [
       {
-        id: 'evt.debris_s4', t: 300, kind: 'debris', zone: 'ext.ring.s4',
+        // Note: E-004: world t=1 is D214 10:05:00 on the 10:04:59 run epoch.
+        id: 'evt.debris_s4', t: 1, kind: 'debris', zone: 'ext.ring.s4',
         footprint: { pos: [212.0, -47], radiusM: 6 },
         // Note: FLIGHT-tuned geometry (requests 20:30): a 30 mm, ~40 g primary, below the ~10 cm radar threshold, so undetectable in advance.
         fragments: 520, sizeMm: [0.5, 30], largestMm: 30, velocityKms: 10, energyJ: 2.16e6, detectable: false, durationS: 0.4,
@@ -46749,8 +46765,8 @@ window.__halcyonFile = "88-ops-save.js";
   function freshRun() {
     save.fresh = true;
     // Note: development links (?hour=, ?phase=) set the calendar and trajectory of a fresh run only.
-    if (H.url.has('hour')) O.clock.epochHour = ((H.url.num('hour', 10) % 24) + 24) % 24;
-    if (H.url.has('phase') && O.flight && typeof O.flight.debugSetPhase === 'function') { try { O.flight.debugSetPhase(H.url.num('phase', 150)); } catch (e) { H.warn('phase link: ' + e.message); } }
+    if (H.url.has('hour')) O.clock.epochHour = ((H.url.num('hour', 10 + H.C.RUN_EPOCH_SHIFT_S / 3600) % 24) + 24) % 24;
+    if (H.url.has('phase') && O.flight && typeof O.flight.debugSetPhase === 'function') { try { O.flight.debugSetPhase(H.url.num('phase', O.flight.P.PHASE0_DEG)); } catch (e) { H.warn('phase link: ' + e.message); } }
     emit('ops-save-fresh', { seed: runInfo.seed });
   }
   function restore() {
@@ -55522,9 +55538,8 @@ window.__halcyonFile = "94-ops-campaign.js";
   if (!O) return;
 
   // ------------------------------------------------------------ constants
-  // Note: record times are world seconds relative to the default run epoch (D214 10:00), as in 86-ops-content.js.
-  const EPOCH_DAY = 214, EPOCH_HOUR = 10;
-  const at = (day, h, m = 0, s = 0) => (day - EPOCH_DAY) * 86400 + (h - EPOCH_HOUR) * 3600 + m * 60 + s;
+  // Note: record times are world seconds relative to the live run epoch (default D214 10:04:59), rounded to whole seconds, as in 86-ops-content.js.
+  const at = (day, h, m = 0, s = 0) => (day - O.clock.epochDay) * 86400 + h * 3600 + m * 60 + s - Math.round(O.clock.epochHour * 3600);
   const PULSE_S = 2400;
   const SOURCE_WINDOW_S = 360;
   const QMIN = 0.55;
@@ -55533,7 +55548,7 @@ window.__halcyonFile = "94-ops-campaign.js";
   const PROTECTED_S = 6 * 3600;
   const SPE_ID = 'evt.campaign_spe';
   // Note: authored, reproducible radiation event: X3 flare 20:05 ship time, protons from about 20:35 over the third contact (CW-4 20:37–20:54), no random draw.
-  const SPE_EVENT = { id: SPE_ID, t: 36300, kind: 'radiation', peakPfu: 12000, xrayWm2: 3e-4, delayS: 1800, riseS: 1800, decayS: 900, storm: 0.4, detectable: true, note: 'PLOT campaign: severe solar particle event over the third contact; timing fixed, independent of player progress.' };
+  const SPE_EVENT = { id: SPE_ID, t: at(214, 20, 5), kind: 'radiation', peakPfu: 12000, xrayWm2: 3e-4, delayS: 1800, riseS: 1800, decayS: 900, storm: 0.4, detectable: true, note: 'PLOT campaign: severe solar particle event over the third contact; timing fixed, independent of player progress.' };
   // Note: validated scenario change (requested from FLIGHT): Thalia observable 1.6–4.2 h, 5.9–7.7 h and 9.0–16.5 h, so CW-4 and CW-6 can carry the experiment.
   const THALIA_PHASE0 = 2.3;
   const now = () => O.clock.t;
@@ -55551,7 +55566,8 @@ window.__halcyonFile = "94-ops-campaign.js";
   // ------------------------------------------------------------ ship time and the shelf pulse
   // Note: pulse epochs are ship times that are multiples of 40 min (00:00, 00:40, … as on the clinic board); 24 h holds 36 of them.
   const daySec = (t) => O.clock.epochHour * 3600 + t;
-  const prevPulse = (t) => Math.floor(daySec(t) / PULSE_S) * PULSE_S - O.clock.epochHour * 3600;
+  // Note: the 1e-9 guard keeps an exact pulse instant on its own pulse despite the fractional epoch hour.
+  const prevPulse = (t) => Math.floor(daySec(t) / PULSE_S + 1e-9) * PULSE_S - O.clock.epochHour * 3600;
   const nextPulse = (t) => Math.ceil(daySec(t) / PULSE_S - 1e-9) * PULSE_S - O.clock.epochHour * 3600;
 
   // ------------------------------------------------------------ state (persisted under 'campaign')
@@ -55580,8 +55596,8 @@ window.__halcyonFile = "94-ops-campaign.js";
       id: 'records.ops.active_debris_report', type: 'LOG', title: 'Active fault report · sector 4 debris impact', category: 'log', evidence: false,
       location: 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
       readAt: ['term.ops.main', 'term.ops.alt'],
-      provenance: { source: 'live Operations fault trace and the D214 seeded debris event', t: 301, note: 'Current incident report; physical state remains the station record.' },
-      copies: OPSR(301),
+      provenance: { source: 'live Operations fault trace and the D214 seeded debris event', t: at(214, 10, 5, 1), note: 'Current incident report; physical state remains the station record.' },
+      copies: OPSR(at(214, 10, 5, 1)),
       data: { text: P([
         'ACTIVE FAULT REPORT · debris impact · D214 10:05',
         'The established impact has tripped sector 4 hull power and interrupted the thermal controller B data path.',
@@ -58115,7 +58131,7 @@ window.__halcyonFile = "99-main.js";
   // Note: development time scale 0 freezes the world (debug API only); every other stop condition lives in H.ops.worldRunning.
   if (H.ops && H.ops.worldRunning) {
     const running0 = H.ops.worldRunning;
-    // Note: the world also stands still while a run is being opened and during the intro flight, so the first controllable frame reads the clock of the opening (D214 10:05:01 for a fresh run).
+    // Note: the world also stands still while a run is being opened and during the intro flight, so the first controllable frame reads the clock of the opening (D214 10:05:01, t=2, for a fresh run).
     H.ops.worldRunning = () => running0() && !(H.time.baseTimeScale === 0) && !H.app.opening && !H.app.newAttemptBusy && H.camera.mode !== 'intro';
   }
 
@@ -58264,9 +58280,9 @@ window.__halcyonFile = "99-main.js";
       p = { pos: d.pos, look: d.t };
     }
     H.player.teleport(p.pos, p.look);
-    // Note: fresh story starts after the existing D214 10:05 debris event (world t=300); advance the authoritative simulation, including its physical effects and annunciation.
-    if (H.ops && H.ops.clock.t < 301 && (forceFresh || (!rest && !view && (!H.url.get('place') || H.url.get('place') === 'home-cabin')))) {
-      const remaining = 301 - H.ops.clock.t;
+    // Note: fresh story starts after the existing D214 10:05:00 debris event (world t=1); advance the authoritative simulation to t=2 (10:05:01), including its physical effects and annunciation.
+    if (H.ops && H.ops.clock.t < 2 && (forceFresh || (!rest && !view && (!H.url.get('place') || H.url.get('place') === 'home-cabin')))) {
+      const remaining = 2 - H.ops.clock.t;
       if (H.simThread && H.simThread.mode === 'worker') {
         await H.simThread.jump(remaining);
       } else {
@@ -58275,9 +58291,9 @@ window.__halcyonFile = "99-main.js";
         try { H.ops.advance(remaining, Math.ceil(remaining / H.ops.clock.DT) + 2); }
         finally { if (H.ops.save) H.ops.save.hold = hold; }
       }
-      // Note: the opening is complete only when the page mirror itself reads 301 s; a short remainder is advanced once more before control can be handed over.
-      for (let n = 0; n < 3 && H.ops.clock.t < 301 - 1e-6; n++) {
-        const left = 301 - H.ops.clock.t;
+      // Note: the opening is complete only when the page mirror itself reads 2 s; a short remainder is advanced once more before control can be handed over.
+      for (let n = 0; n < 3 && H.ops.clock.t < 2 - 1e-6; n++) {
+        const left = 2 - H.ops.clock.t;
         if (H.simThread && H.simThread.mode === 'worker') await H.simThread.jump(left);
         else H.ops.advance(left, Math.ceil(left / H.ops.clock.DT) + 2);
       }

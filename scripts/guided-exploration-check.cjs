@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const { INCIDENT_T, EPOCH_HOUR, IMPACT_CLOCK } = require('./lib/opening.cjs');
 
 const html = fs.readFileSync('public/endurance/index.html', 'utf8');
 
@@ -37,10 +38,21 @@ for (const [name, value] of required) {
   assert.ok(html.includes(value), `${name} is missing`);
 }
 
-// The opening event happens at world t=300, which the D214 10:00 run epoch displays as 10:05.
-// A fresh attempt starts at t=301 (10:05:01), and restarting a run must keep the already-built WebGL scene.
+// Note: the run epoch is D214 10:04:59 at t=0, so the t=1 opening incident reads 10:05:00 and control at t=2 reads 10:05:01.
+// Note: the epoch is checked by numeric value, so a literal, a constant expression or a named constant of the bundle all pass.
 const clockStart = html.indexOf('    epochHour:');
-assert.ok(clockStart >= 0 && /epochHour:\s*10\s*,/.test(html.slice(clockStart, clockStart + 100)), 'the world clock epoch stays D214 10:00 so the t=300 opening incident reads 10:05');
+const epochMatch = clockStart >= 0 ? /^\s*epochHour:\s*([^,\n]+),/.exec(html.slice(clockStart, clockStart + 200)) : null;
+const evalEpoch = (expr, depth = 0) => {
+  const text = expr.replace(/\/\/.*$/, '').trim();
+  const named = /^[A-Za-z_$][\w$]*$/.exec(text);
+  if (named && depth < 3) {
+    const def = new RegExp('(?:const|let|var)\\s+' + named[0].replace(/\$/g, '\\$') + '\\s*=\\s*([^;\\n]+);').exec(html);
+    return def ? evalEpoch(def[1], depth + 1) : NaN;
+  }
+  return /^[\d\s.+\-*/()]+$/.test(text) ? vm.runInNewContext(text) : NaN;
+};
+const epochHour = epochMatch ? evalEpoch(epochMatch[1]) : NaN;
+assert.ok(Math.abs(epochHour - EPOCH_HOUR) < 1e-9, `the world clock epoch must be D214 10:04:59 (epochHour ${EPOCH_HOUR}) so the t=${INCIDENT_T} opening incident reads ${IMPACT_CLOCK.slice(5)}; found ${epochMatch ? epochMatch[1].trim() : 'no epochHour entry'} = ${epochHour}`);
 const newAttemptStart = html.indexOf('O.newAttempt =');
 const newAttemptEnd = html.indexOf('// ------------------------------------------------------------ restore', newAttemptStart);
 assert.ok(newAttemptStart >= 0 && newAttemptEnd > newAttemptStart, 'new-attempt handler is missing');

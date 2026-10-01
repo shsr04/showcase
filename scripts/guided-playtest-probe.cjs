@@ -1,4 +1,5 @@
 const { chromium } = require('/home/simon/.config/yarn/global/node_modules/playwright-core');
+const { INCIDENT_T, START_T, START_CLOCK, IMPACT_CLOCK } = require('./lib/opening.cjs');
 
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: '/opt/google/chrome/chrome', args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
@@ -67,24 +68,24 @@ const { chromium } = require('/home/simon/.config/yarn/global/node_modules/playw
   const tripHistoryRow = await page.locator('#ops-ws tr[data-event-id="TRIP:power.cb.s4.hull"]').innerText().catch(() => '');
   if (process.env.GUIDED_EXPLORATION_SCREENSHOT) await page.screenshot({ path: process.env.GUIDED_EXPLORATION_SCREENSHOT });
   console.log(JSON.stringify(state, null, 2));
-  console.log('seeded incident at fresh-start t=301:', JSON.stringify(incident, null, 2));
-  console.log('Loop B observations at fresh-start t=301:', JSON.stringify(loopObservations, null, 2));
-  console.log('Operations renderer inspection at t=301:\n' + operationsOverview);
+  console.log('seeded incident at fresh-start t=' + START_T + ':', JSON.stringify(incident, null, 2));
+  console.log('Loop B observations at fresh-start t=' + START_T + ':', JSON.stringify(loopObservations, null, 2));
+  console.log('Operations renderer inspection at t=' + START_T + ':\n' + operationsOverview);
   console.log('joined history rows:', JSON.stringify({ impactHistoryRow, tripHistoryRow }, null, 2));
   console.log('worker C&W active at console render:', JSON.stringify(workerActiveAtConsole, null, 2));
-  const impactHistoryAtIncident = Array.isArray(incident.history) && incident.history.some((entry) => entry.code === 'IMPACT' && entry.cls === 'caution' && entry.t >= 300 && entry.t <= 301);
-  const tripHistoryAtIncident = Array.isArray(incident.history) && incident.history.some((entry) => entry.code === 'TRIP' && entry.cls === 'caution' && entry.t >= 300 && entry.t <= 301);
-  const feederTrippedAtIncident = incident.available && incident.feederBreaker?.state === 'tripped' && incident.feederBreaker.trips === 1 && incident.feederBreaker.lastTrip === 300;
-  const radiatorPuncturedAtIncident = incident.available && incident.radiatorB?.state === 'punctured' && incident.radiatorB.marksAt.includes(300);
-  const historyShown = operationsOverview.includes('RECENT C&W HISTORY') && impactHistoryRow.includes('D214 10:05:00') && impactHistoryRow.includes('ACTIVE ANNUNCIATION') && impactHistoryRow.includes('NO CONTINUOUS CONDITION') && tripHistoryRow.includes('D214 10:05:00') && tripHistoryRow.includes('ACTIVE ANNUNCIATION') && tripHistoryRow.includes('CONDITION PRESENT');
+  const impactHistoryAtIncident = Array.isArray(incident.history) && incident.history.some((entry) => entry.code === 'IMPACT' && entry.cls === 'caution' && entry.t >= INCIDENT_T && entry.t <= START_T);
+  const tripHistoryAtIncident = Array.isArray(incident.history) && incident.history.some((entry) => entry.code === 'TRIP' && entry.cls === 'caution' && entry.t >= INCIDENT_T && entry.t <= START_T);
+  const feederTrippedAtIncident = incident.available && incident.feederBreaker?.state === 'tripped' && incident.feederBreaker.trips === 1 && incident.feederBreaker.lastTrip === INCIDENT_T;
+  const radiatorPuncturedAtIncident = incident.available && incident.radiatorB?.state === 'punctured' && incident.radiatorB.marksAt.includes(INCIDENT_T);
+  const historyShown = operationsOverview.includes('RECENT C&W HISTORY') && impactHistoryRow.includes(IMPACT_CLOCK) && impactHistoryRow.includes('ACTIVE ANNUNCIATION') && impactHistoryRow.includes('NO CONTINUOUS CONDITION') && tripHistoryRow.includes(IMPACT_CLOCK) && tripHistoryRow.includes('ACTIVE ANNUNCIATION') && tripHistoryRow.includes('CONDITION PRESENT');
   const independentSamplesShown = operationsOverview.includes('thermal.loop_b.flow') && operationsOverview.includes('thermal.loop_b.outlet_temperature') && loopObservations.workerDisplayValues.every((value) => value && operationsOverview.includes(value)) && operationsOverview.includes('SOURCE') && operationsOverview.includes('QUALITY');
   const missing = [];
-  if (!Array.isArray(state.alarms) || !Array.isArray(state.currentWork) || !state.ready || !state.started || !state.fallbackHidden || !state.glReady || !state.homeCabin || state.running !== 'active' || !state.workerReady || state.restored || !state.fresh || state.worldTime !== 301 || state.clock !== 'D214 10:05:01') missing.push('fresh-start contract (impact at 10:05; control at 10:05:01)');
+  if (!Array.isArray(state.alarms) || !Array.isArray(state.currentWork) || !state.ready || !state.started || !state.fallbackHidden || !state.glReady || !state.homeCabin || state.running !== 'active' || !state.workerReady || state.restored || !state.fresh || state.worldTime !== START_T || state.clock !== START_CLOCK) missing.push('fresh-start contract (impact at ' + IMPACT_CLOCK + '; control at ' + START_CLOCK + ')');
   if (!impactHistoryAtIncident) missing.push('timestamped IMPACT caution history');
   if (!tripHistoryAtIncident) missing.push('timestamped TRIP caution history');
   if (!feederTrippedAtIncident) missing.push('feeder trip physical state');
   if (!radiatorPuncturedAtIncident) missing.push('radiator puncture physical state');
-  if (!loopObservations.reachable || loopObservations.worker.some((x) => !x.sample?.reachable || !x.sample.sample?.v || !Number.isFinite(x.sample.sample.v.v) || x.sample.sample.src !== 'thermal.loop_b' || x.sample.sample.quality !== 'good' || x.sample.sample.t !== 301) || loopObservations.workerDisplayValues.some((value) => !value)) missing.push('authoritative worker Loop B observations with time, source, and quality');
+  if (!loopObservations.reachable || loopObservations.worker.some((x) => !x.sample?.reachable || !x.sample.sample?.v || !Number.isFinite(x.sample.sample.v.v) || x.sample.sample.src !== 'thermal.loop_b' || x.sample.sample.quality !== 'good' || x.sample.sample.t !== START_T) || loopObservations.workerDisplayValues.some((value) => !value)) missing.push('authoritative worker Loop B observations with time, source, and quality');
   if (!historyShown) missing.push('Operations C&W history with current/cleared status');
   if (!independentSamplesShown) missing.push('independent loop readings with source and quality');
   if (missing.length) { console.error('Missing candidate contracts:', missing.join('; ')); process.exitCode = 1; }

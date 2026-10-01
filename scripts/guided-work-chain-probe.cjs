@@ -1,4 +1,5 @@
 const { chromium } = require('/home/simon/.config/yarn/global/node_modules/playwright-core');
+const { START_CLOCK } = require('./lib/opening.cjs');
 
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: '/opt/google/chrome/chrome', args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
@@ -93,7 +94,7 @@ const { chromium } = require('/home/simon/.config/yarn/global/node_modules/playw
     sharedReadOnlyWorkHelpers: Array.isArray(evidence.workRows) && typeof evidence.workDetail === 'object' && evidence.workRows.some((row) => row.operationId === evidence.relatedOps?.[0]?.id),
     operationOriginFields: evidence.workDetail?.operationId === evidence.relatedOps?.[0]?.id && evidence.workDetail?.eventId === evidence.event?.id && evidence.workDetail?.runId === evidence.eventRuns?.[0]?.id && evidence.workDetail?.programId === 'replace_service_link' && evidence.workDetail?.revision === 3 && evidence.workDetail?.controlId === 'comms.receiver_b.repair_button',
     acceptedArgumentsAndRobotObservation: evidence.workDetail?.targetId === 'comms.service_connection_b' && evidence.workDetail?.stockId === 'stores.locker_a.link_03' && evidence.workDetail?.robotId === evidence.relatedJobs?.[0]?.robot && evidence.workDetail?.locationLabel === evidence.robots?.find((robot) => robot.id === evidence.relatedJobs?.[0]?.robot)?.location && evidence.workDetail?.phaseLabel === evidence.relatedJobs?.[0]?.phase && evidence.workDetail?.sampleQuality === 'none' && Number.isFinite(evidence.workDetail?.sampledAt) && evidence.workDetail?.sampleSource === 'robots.list · simulation worker',
-    workerSampleProvenanceVisible: rendered.includes('robots.list · simulation worker') && rendered.includes('quality none') && rendered.includes('D214 10:05:01'),
+    workerSampleProvenanceVisible: rendered.includes('robots.list · simulation worker') && rendered.includes('quality none') && rendered.includes(START_CLOCK),
     independentCallerAndEstimate: evidence.workDetail?.callerStatus === evidence.eventRuns?.[0]?.status && evidence.workDetail?.callerTimeoutSeconds === evidence.eventRuns?.[0]?.wait?.timeout && evidence.workDetail?.estimatedRemainingSeconds === null,
     workViewSelected: evidence.selectedView === 'work',
     distinctLoopBServicePaths: rendered.toLowerCase().includes('loop b service links') && rendered.includes('Either link provides controller access; both provide redundancy') && rendered.includes('comms.service_connection_b') && rendered.includes('comms.service_connection_b2'),

@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { START_T } = require('./lib/opening.cjs');
 
 const nameArg = process.argv.indexOf('--name');
 const tag = nameArg > 0 ? process.argv[nameArg + 1] : 'probe';
@@ -47,7 +48,7 @@ try {
   check('trace has the five steps', t.length >= 5, t.length);
   const [r1, r2, r3, r4, r5] = t;
   if (t.length >= 5) {
-    check('fresh opening at world time 301', Math.abs(r1.gameT - 301) < 5, r1.gameT);
+    check('fresh opening at world time ' + START_T, Math.abs(r1.gameT - START_T) < 5, r1.gameT);
     const moved = dist(r2, r4);
     check('walk forward 6 s moved the player at least 3 m', moved >= 3, { moved: Math.round(moved * 100) / 100 });
     check('walk advanced game time by at least 5 s', r4.gameT - r2.gameT >= 5, { dt: Math.round((r4.gameT - r2.gameT) * 100) / 100 });
