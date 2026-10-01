@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // Note: targeted probe for the blind driver; start, look, walk, wait, then reads the hidden trace to prove walk and wait move the player and advance game time after Begin.
-// Note: usage: node scripts/guided-blind-driver-probe.cjs [--name LOG]; evidence goes to GUIDED_LEDGER (default thread-004).
+// Note: usage: node scripts/guided-blind-driver-probe.cjs [--name LOG]; evidence goes to GUIDED_LEDGER (default: temp directory, see lib/evidence.cjs).
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { START_T } = require('./lib/opening.cjs');
+const evidence = require('./lib/evidence.cjs');
 
 const nameArg = process.argv.indexOf('--name');
 const tag = nameArg > 0 ? process.argv[nameArg + 1] : 'probe';
-const LEDGER = process.env.GUIDED_LEDGER || '/home/simon/PersonalProjects/showcase/tmp/main-dev-loop/guided-exploration/ledger/thread-004';
+const LEDGER = evidence.LEDGER;
 process.env.GUIDED_LEDGER = LEDGER;
 const driver = path.join(__dirname, 'guided-blind-driver.fast.cjs');
 const run = 'smoke-intro-' + tag;

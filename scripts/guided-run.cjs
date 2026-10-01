@@ -23,6 +23,10 @@ const PROBES = [
   { id: 'watch', group: 'watch', file: 'scripts/guided-watch-eviction-probe.fast.cjs', args: [] },
   { id: 'geometry', group: 'geometry', file: 'scripts/guided-h1-geometry-walk.fast.cjs', args: [] },
   { id: 'sign', group: 'sign', file: 'scripts/guided-sign-arrow-check.fast.cjs', args: [] },
+  { id: 'newattempt', group: 'h0', file: 'scripts/guided-h0-newattempt-probe.fast.cjs', args: [] },
+  { id: 'console-open', group: 'h0', file: 'scripts/guided-ops-console-open-probe.fast.cjs', args: [] },
+  { id: 'timeline', group: 'h0', file: 'scripts/guided-shift-timeline.fast.cjs', args: [] },
+  { id: 'blind-probe', group: 'blind', file: 'scripts/guided-blind-driver-probe.cjs', args: [] },
   { id: 'blind', group: 'blind', file: 'scripts/guided-blind-driver.fast.cjs', args: null },
 ];
 

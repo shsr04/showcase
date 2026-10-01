@@ -42962,6 +42962,8 @@ window.__halcyonFile = "87-ops-ui.js";
     ['term.transport.prog', 'prog', 'Transport programming terminal · Spoke A', 'lobbyA', 'SPOKE A LOBBY', ['transport'], 0, 'transport'],
     ['info.medical', 'info', 'Medical Centre records terminal', 'medical', 'COUNSELING', [], 0, null],
     ['info.haven', 'info', 'Haven A records terminal', 'core', 'SHELTER COMMONS', [], 0, null],
+    // Note: PLOT: Haven A routine/status console for shelter watches (same routine authority as Ops, no editor).
+    ['term.ops.haven', 'altops', 'Haven A routine console', 'core', 'SHELTER COMMONS', ['routine'], 0, null],
     ['info.labs', 'info', 'Science offices records terminal', 'science', 'SCIENCE OFFICES', [], 1, null],
   ];
   // Note: equipment panels (spec §4): hardwired to one device, local readings and only the controls the hardware has; wing 'deck' = open ring deck at arc s.
@@ -44787,7 +44789,7 @@ window.__halcyonFile = "87-ops-ui.js";
   const CW_LAMP = { emergency: '#d93a2b', warning: '#f08c00', caution: '#e0bd12' };
   const cwApi = () => (OPS.cw && OPS.cw.active ? OPS.cw : null);
   // Note: the C&W acknowledge push-button fitted on each routine console desk (95-ops-controls places them, 90-ops-cw binds them).
-  const CW_ACK = { 'term.ops.main': 'cw.ack.ops_main', 'term.ops.alt': 'cw.ack.ops_alt' };
+  const CW_ACK = { 'term.ops.main': 'cw.ack.ops_main', 'term.ops.alt': 'cw.ack.ops_alt', 'term.ops.haven': 'cw.ack.haven_a' };
   function cwReach(t) { return !!(t && OPS.equip.get('cw.system') && reachable(t.node, 'cw.system')); }
   function updateCwStrip() {
     const b = ui.cws;
@@ -55603,32 +55605,6 @@ window.__halcyonFile = "94-ops-campaign.js";
   const section = (k) => CREW30().filter((c) => c.section === k).map((c) => c.short).join(', ');
   function buildRecords() {
     rec({
-      id: 'records.ops.active_debris_report', type: 'LOG', title: 'Active fault report · sector 4 debris impact', category: 'log', evidence: false,
-      location: 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
-      readAt: ['term.ops.main', 'term.ops.alt'],
-      provenance: { source: 'live Operations fault trace and the D214 seeded debris event', t: at(214, 10, 5, 1), note: 'Current incident report; physical state remains the station record.' },
-      copies: OPSR(at(214, 10, 5, 1)),
-      data: { text: P([
-        'ACTIVE FAULT REPORT · debris impact · D214 10:05',
-        'The established impact has tripped sector 4 hull power and interrupted the thermal controller B data path.',
-        'The alarm is active. Damage, protective response and recovery state are reported by the live diagnostics and plant.',
-        '',
-        'RELATED DIAGNOSTIC LOCATION · THERMAL DOC · RING DECK · SECTOR 4',
-        '',
-        'EQUIPMENT ADDRESS',
-        'POWER · SECTOR 4 : RING DECK / MACHINE HALL 1 / CONTROL ROOM 1 / THERMAL DOC',
-        'DIAGNOSTIC REFERENCE: E-LINK-0217 · controller acknowledgement unavailable',
-        'MANUAL REFERENCE: CTRL-LINK §4.2; THERM-SERVICE §3',
-        '',
-        'At Thermal DOC, compare the controller link state with the independent loop B flow and temperature readings.',
-        'Find the sector/function on the corridor plate, MACHINE HALL 1 on the facade, CONTROL ROOM 1 at the door, then use the shared documentation index for THERMAL DOC.',
-        '',
-        'CONSULT AT: CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE',
-        'SOURCE: live sector 4 fault and plant diagnostics',
-        'COPY HELD: Operations record store',
-      ]) },
-    });
-    rec({
       id: 'records.ops.wayfinding', type: 'NOTICE', title: 'Ring directory and destination index', category: 'directory', evidence: false,
       location: 'Spoke lobby directories; index copy at Operations Centre',
       readAt: ['term.ops.main', 'term.ops.alt'],
@@ -55723,7 +55699,7 @@ window.__halcyonFile = "94-ops-campaign.js";
     // Note: beat 1 · the running handover still assigns the next watch to absent people (rotation R-7 day 5 on D214).
     rec({
       id: 'records.watch.handover_d214', type: 'SCHEDULE', title: 'Watch handover sheet · D214 · rotation R-7 day 5', category: 'schedule', evidence: false,
-      location: 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE', readAt: ['term.ops.main', 'term.ops.alt'],
+      location: 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE', readAt: ['term.ops.main', 'term.ops.alt', 'term.ops.haven'],
       provenance: { source: 'ctl.ops watch planner (handover sheet)', t: at(214, 6, 0), note: 'Printed by the planner at each handover; the sign-off field is manual.' },
       copies: OPSR(at(214, 6, 0)),
       data: { text: P([
@@ -55820,7 +55796,7 @@ window.__halcyonFile = "94-ops-campaign.js";
     // Note: beat 5 · Kimura's gathering in the garden and the children's route.
     rec({
       id: 'records.notice.garden_evening_kimura', type: 'NOTICE', title: 'Notice · evening in the garden (U. Kimura)', category: 'notice', evidence: false,
-      location: 'CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / LEARNING ROOM / HAVEN A INFO', readAt: ['info.haven', 'term.ops.main'],
+      location: 'CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / LEARNING ROOM / HAVEN A INFO', readAt: ['info.haven', 'term.ops.haven', 'term.ops.main'],
       provenance: { source: 'learning room notice panel', t: at(205, 16, 0), note: 'Posted by U. Kimura.' },
       copies: ONE('store.haven_a', at(205, 16, 0)),
       data: { text: P([
@@ -55886,7 +55862,7 @@ window.__halcyonFile = "94-ops-campaign.js";
     });
     rec({
       id: 'records.log.haven_a_stores_draw', type: 'LOG', title: 'Haven A stores · draw log D209', category: 'log', evidence: true,
-      location: 'CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / SHELTER COMMONS / HAVEN A INFO', readAt: ['info.haven'],
+      location: 'CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / SHELTER COMMONS / HAVEN A INFO', readAt: ['info.haven', 'term.ops.haven'],
       provenance: { source: 'Haven A stores panel', t: at(209, 23, 35), note: 'Stores panel log as last written.' },
       copies: ONE('store.haven_a', at(209, 23, 35)),
       data: { text: P([
@@ -55918,6 +55894,26 @@ window.__halcyonFile = "94-ops-campaign.js";
         '',
         'ADDRESS: CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / SHELTER COMMONS / HAVEN A INFO',
         'ENTRY VIA: RING DECK / SECTOR 1 / HOME CORE · HAVEN A ↓',
+        '',
+        '— E. Brandt',
+      ]) },
+    });
+    rec({
+      id: 'records.notice.haven_a_console', type: 'NOTICE', title: 'Notice · Haven A routine console', category: 'notice', evidence: false,
+      location: 'CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / SHELTER COMMONS / HAVEN A INFO', readAt: ['info.haven', 'term.ops.haven'],
+      provenance: { source: 'Haven A notice panel', t: at(190, 10, 0), note: 'E. Brandt.' },
+      copies: ONE('store.haven_a', at(190, 10, 0)),
+      data: { text: P([
+        'HAVEN A ROUTINE CONSOLE (term.ops.haven)',
+        '',
+        'For shelter events. It shows caution & warning, contact windows, records and traces like',
+        'the Ops main console. It has no editor: prepare anything special at the specialist',
+        'terminals before you come down.',
+        'Power from the ' + sectorName(0) + ' bus, data through the ' + sectorName(0) + ' switch. If either is dark, so is this.',
+        '',
+        'Shelter: the HAVEN A · SHELTER button beside this console (shelter_refuge).',
+        'Release: HAVEN A · RELEASE (release_refuge; it checks the ring dose rate first',
+        'and refuses while it is high).',
         '',
         '— E. Brandt',
       ]) },
@@ -57089,7 +57085,7 @@ window.__halcyonFile = "95-ops-controls.js";
       SW('lighting.crop_bays.manual_switch', 'CROP LIGHTS|AUTO / MANUAL', 'Crop bay lights · manual switch', 'ctl.lighting', 'garden', 'off', { values: ['AUTO', 'MAN'] }),
       B('garden.crop_bays.care_button', 'CARE|ROUNDS', 'Garden care rounds', 'ctl.garden', 'garden', 'white'),
     ] },
-    { id: 'station.haven', label: 'Haven A shelter controls', anchor: 'info.haven', rows: 1, controls: [
+    { id: 'station.haven', label: 'Haven A shelter controls', anchor: 'term.ops.haven', rows: 1, controls: [
       B('rad.refuge.home_core.shelter_button', 'HAVEN A|SHELTER', 'Haven A · shelter', 'ctl.lifesupport', 'radiation', 'yellow', { lamp: devLamp('rad.refuge.home_core', 'sealed', (v) => v === true) }),
       B('rad.refuge.home_core.release_button', 'HAVEN A|RELEASE', 'Haven A · release', 'ctl.lifesupport', 'radiation', 'green'),
       SEL('lighting.core.scene_selector', 'CORE LIGHTS|SCENE', 'Home Core lighting · scene selector', 'ctl.lighting', 'lighting', ['DAY', 'QUIET'], 'DAY'),

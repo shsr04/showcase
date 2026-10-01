@@ -34,7 +34,7 @@ probe({ file: __filename, log: (argv) => `guided-h1-route-${tagOf(argv)}-${stamp
   const out = Object.assign(ctx.out, { mode: scenario, hide, from, to, pace: h.mode.pace });
   if (hide) {
     out.hidden = await pg.page.evaluate(() => {
-      const ids = ['records.ops.active_debris_report', 'records.ops.wayfinding'], hidden = [];
+      const ids = ['records.ops.wayfinding'], hidden = [];
       for (const id of ids) { const r = H.ops.records.get(id); if (r) { r.copies = [{ store: 'store.hidden_for_probe', ok: false }]; hidden.push(id); } }
       return hidden;
     });

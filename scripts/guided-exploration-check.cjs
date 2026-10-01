@@ -11,7 +11,7 @@ const required = [
   ['Flight Director address', 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / FLIGHT DIRECTOR / FLIGHT DIRECTOR CONSOLE'],
   ['Comms address', 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / COMMS / COMMS PROGRAMMING TERMINAL'],
   ['Sector Computers address', 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / SECTOR COMPUTERS / SECTOR COMPUTERS TERMINAL'],
-  ['Thermal DOC address', 'POWER · SECTOR 4 : RING DECK / MACHINE HALL 1 / CONTROL ROOM 1 / THERMAL DOC'],
+  ['Thermal DOC address', 'POWER · SECTOR 4 : RING DECK / MACHINE HALL 1 / CONTROL ROOM 1 / THERMAL PLANT PROGRAMMING TERMINAL · THERMAL DOC · THERMAL STATION'],
   ['Home Core address key', 'FUNCTION · SECTOR : LEVEL / FACILITY / ROOM / TERMINAL'],
   ['Garden address', 'GARDEN · SHARED LEVEL / EXISTING SPOKE LIFT / GARDEN STOP / KIOSK EXIT / PATHS / GREAT FOUNTAIN'],
   ['Observatory address', 'LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / OBSERVATORY PROGRAMMING TERMINAL'],
@@ -61,7 +61,9 @@ assert.ok(newAttemptStart >= 0 && newAttemptEnd > newAttemptStart, 'new-attempt 
 const newAttempt = html.slice(newAttemptStart, newAttemptEnd);
 assert.match(newAttempt, /H\.simThread\.restart/, 'new attempts must restart the simulation worker in place');
 assert.doesNotMatch(newAttempt, /location\.reload\s*\(/, 'new-attempt handling must not reload the scene and textures');
-assert.ok(html.includes('ACTIVE FAULT REPORT · debris impact · D214 10:05'), 'the existing debris report must match the opening event clock');
+// Note: E-008 removed the debris report; the surviving wayfinding record keeps the opening event clock stamp D214 10:05.
+const wayfStart = html.indexOf("id: 'records.ops.wayfinding'");
+assert.ok(wayfStart >= 0 && /provenance:[^\n]*t: at\(214, 10, 5\)/.test(html.slice(wayfStart, wayfStart + 900)), 'the wayfinding record must match the opening event clock');
 
 assert.match(html, /H\.url\.get\('place'\)\s*\|\|\s*'home-cabin'/);
 assert.match(html, /H\.ops\.advance\(remaining,\s*Math\.ceil\(remaining\s*\/\s*H\.ops\.clock\.DT\)\s*\+\s*2\)/);
@@ -70,6 +72,8 @@ const overviewEnd = html.indexOf('\n  // -- runs and traces', overviewStart);
 assert.ok(overviewStart >= 0 && overviewEnd > overviewStart, 'Operations overview renderer is missing');
 const overview = html.slice(overviewStart, overviewEnd);
 assert.ok(!overview.includes('records.ops.active_debris_report'), 'Operations overview must work without the convenience debris record');
+// Note: E-008 removed the debris report record from the whole bundle, not only from the overview.
+assert.ok(!html.includes('records.ops.active_debris_report'), 'bundle must not contain the removed records.ops.active_debris_report');
 assert.match(overview, /overviewData\(t\)/, 'Operations overview must render the shared live snapshot');
 assert.match(overview, /data\.active/, 'Operations overview must render active C&W faults');
 assert.match(overview, /data\.runs/, 'Operations overview must render current work from real runs');
@@ -80,8 +84,9 @@ assert.match(html, /read\('runs\.list', \[\{ limit: 60 \}\]\)/, 'Operations live
 assert.match(html, /read\('equip\.observe'/, 'Operations live snapshot must read worker-authoritative equipment samples');
 assert.match(html, /observe\(id, field, context\)/, 'Equipment observation view must be network-aware and read-only');
 assert.doesNotMatch(html, /PORT B · EXTERNAL SERVICE COVER · crawler camera/);
-// H10 preserves `term.ops.haven` only if the candidate already has it; inspection found no such terminal here.
-assert.doesNotMatch(html, /Haven A routine\/status console/i);
+// Note: E-007 restored the Haven A console (H10); its roster entry and ack mapping must exist.
+assert.match(html, /\['term\.ops\.haven', 'altops',/, 'term.ops.haven roster entry is missing');
+assert.match(html, /'term\.ops\.haven':\s*'cw\.ack\.haven_a'/, 'term.ops.haven must map to cw.ack.haven_a');
 assert.doesNotMatch(html, /SURVEY_IMAGE/);
 assert.doesNotMatch(html, /PORT B · EXTERNAL SERVICE COVER/);
 assert.doesNotMatch(html, /image viewer/i);

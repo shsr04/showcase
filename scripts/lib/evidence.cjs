@@ -2,10 +2,12 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
 const { execSync } = require('child_process');
 
 const REPO = path.resolve(__dirname, '..', '..');
-const LEDGER = process.env.GUIDED_LEDGER || '/home/simon/PersonalProjects/showcase/tmp/main-dev-loop/guided-exploration/ledger/thread-003';
+// Note: no thread default; an unset GUIDED_LEDGER writes to a neutral temp directory, never to an old thread.
+const LEDGER = process.env.GUIDED_LEDGER || path.join(os.tmpdir(), 'guided-ledger');
 const EVIDENCE_DIR = process.env.GUIDED_EVIDENCE_DIR || path.join(LEDGER, 'evidence');
 const SHOTS_DIR = process.env.GUIDED_SHOTS_DIR || path.join(LEDGER, 'screenshots');
 
