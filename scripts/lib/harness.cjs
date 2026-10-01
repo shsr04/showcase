@@ -36,7 +36,7 @@ class Session {
   constructor({ browser, pool, mode, log, bundle }) {
     this.browser = browser; this.pool = pool || null; this.mode = mode; this.log = log; this.bundle = bundle || evidence.bundlePath(); this.pages = [];
   }
-  // Note: recipe = { fixture: 'fresh' | fixture id, query, viewport, manualAtReady, settle, walker }; returns { page, context, errors, loadMs, fixture }.
+  // Note: recipe = { fixture: 'fresh' | fixture id, query, viewport, manualAtReady, settle, walker, initScripts: [{ fn, arg }] (never pooled) }; returns { page, context, errors, loadMs, fixture }.
   async page(recipe) {
     const r = Object.assign({ fixture: 'fresh', walker: true }, recipe || {});
     const manual = r.manualAtReady !== false;
@@ -45,10 +45,10 @@ class Session {
       if (this.mode.cold) throw new Error('fixture ' + r.fixture + ' requested in cold mode');
       fx = await this.fixture(r.fixture);
     }
-    const open = { query: r.query, viewport: r.viewport, manualAtReady: manual, storage: fx ? { [fixtures.SAVE_KEY]: fx.raw } : null, bundle: this.bundle };
+    const open = { query: r.query, viewport: r.viewport, manualAtReady: manual, storage: fx ? { [fixtures.SAVE_KEY]: fx.raw } : null, bundle: this.bundle, initScripts: r.initScripts };
     const poolKey = fx ? 'fixture:' + fx.id + ':' + fx.createdAt : 'fresh:' + (r.query === undefined ? browserLib.WALK_QUERY : r.query);
     let pg = null;
-    if (this.pool && !this.mode.accept && manual) pg = await this.pool.take(poolKey, open);
+    if (this.pool && !this.mode.accept && manual && !r.initScripts) pg = await this.pool.take(poolKey, open);
     if (pg) { this.mode.pooled = true; if (r.viewport) await pg.page.setViewportSize(r.viewport); }
     else pg = await loadLimit(() => browserLib.openPage(null, open));
     this.pages.push(pg);

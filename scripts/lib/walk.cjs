@@ -1,4 +1,4 @@
-// Note: in-page walker (port of guided-walk-lib.cjs): steers the real player with W and look input through physics, doors and collision at 2.4 m/s; only the pacing differs by mode.
+// Note: in-page walker (port of the removed guided-walk-lib.cjs (see git b2803cb)): steers the real player with W and look input through physics, doors and collision at 2.4 m/s; only the pacing differs by mode.
 // Note: unpaced mode waits for the simulation worker after every 3-frame chunk instead of sleeping; realtime mode sleeps to the wall clock exactly like the old harness.
 exports.install = (page) => page.evaluate(() => {
   const X = window.__halcyon, F = window.__fast, R = H.C.R_FLOOR, L = 2 * Math.PI * R, SPORT = H.C.HOME_CORE.portal.theta * R;

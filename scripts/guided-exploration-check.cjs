@@ -42,8 +42,10 @@ for (const [name, value] of required) {
 // Note: the epoch is checked by numeric value, so a literal, a constant expression or a named constant of the bundle all pass.
 const clockStart = html.indexOf('    epochHour:');
 const epochMatch = clockStart >= 0 ? /^\s*epochHour:\s*([^,\n]+),/.exec(html.slice(clockStart, clockStart + 200)) : null;
+// Note: H.C.RUN_EPOCH_SHIFT_S is resolved to its literal definition in the bundle, so the epoch is still compared by value.
+const shiftMatch = /RUN_EPOCH_SHIFT_S:\s*(\d+(?:\.\d+)?)\s*,/.exec(html);
 const evalEpoch = (expr, depth = 0) => {
-  const text = expr.replace(/\/\/.*$/, '').trim();
+  const text = expr.replace(/\/\/.*$/, '').replace(/\bH\.C\.RUN_EPOCH_SHIFT_S\b/g, shiftMatch ? shiftMatch[1] : 'NaN').trim();
   const named = /^[A-Za-z_$][\w$]*$/.exec(text);
   if (named && depth < 3) {
     const def = new RegExp('(?:const|let|var)\\s+' + named[0].replace(/\$/g, '\\$') + '\\s*=\\s*([^;\\n]+);').exec(html);

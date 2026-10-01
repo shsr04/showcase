@@ -31847,7 +31847,8 @@ window.__halcyonFile = "83-ops-plant.js";
   }
   function randomFaults() {
     const F = S.fire, t = ops.clock.t;
-    if (t < 6 * 3600) return;
+    // Note: the 6 h quiet period counts from the clock boot (world t = -H.C.RUN_EPOCH_SHIFT_S, E-005), the same ship-clock gate as before the epoch moved.
+    if (t < 6 * 3600 - H.C.RUN_EPOCH_SHIFT_S) return;
     const inv = faultInventory(), tot = inv.tot;
     if (!(tot > 0)) return;
     if (!Number.isFinite(F.nextFault)) { F.nextFault = t + (-Math.log(1 - hzRng()) * YEAR) / tot; return; }
@@ -39092,7 +39093,8 @@ window.__halcyonFile = "85-ops-flight.js";
     const R = O.rng;
     const pMicro = 1 - Math.exp(-600 / 1800);
     if (R.next() < pMicro && alive('env.hull_monitor')) { envState.impacts++; envState.lastImpact = { t, zone: 'ext.ring.s' + (Math.floor(R.next() * 6) + 1), energyJ: 50 * Math.pow(Math.max(1e-6, R.next()), -1 / MMOD.slope), event: 'micro' }; }
-    if (t < 6 * 3600) return;
+    // Note: the 6 h meteoroid gate counts from the clock boot (world t = -H.C.RUN_EPOCH_SHIFT_S, E-005), so the first draw stays at D214 16:00.
+    if (t < 6 * 3600 - H.C.RUN_EPOCH_SHIFT_S) return;
     // Note: VAL-DEBRIS: Poisson occurrence of a ≥ 0.1 g meteoroid (drawMeteoroid).
     if (R.next() < 1 - Math.exp((-600 * MMOD.perYear) / (365.25 * 86400))) { const ev = drawMeteoroid(R, t); if (ev) randomEvents.push(ev); }
     if (!envState.spe && R.next() < 1 - Math.exp(-600 / (25 * 86400))) {
@@ -55552,7 +55554,8 @@ window.__halcyonFile = "94-ops-campaign.js";
   const QMIN = 0.55;
   const CLOCK_U_S = 2;
   const POINT_PX = 1.8;
-  const PROTECTED_S = 6 * 3600;
+  // Note: window opens are ship-clock aligned world t (E-004), so the protected 6 h end at the clock boot plus 6 h (world t = 6 h - H.C.RUN_EPOCH_SHIFT_S).
+  const PROTECTED_S = 6 * 3600 - H.C.RUN_EPOCH_SHIFT_S;
   const SPE_ID = 'evt.campaign_spe';
   // Note: authored, reproducible radiation event: X3 flare 20:05 ship time, protons from about 20:35 over the third contact (CW-4 20:37–20:54), no random draw.
   const SPE_EVENT = { id: SPE_ID, t: at(214, 20, 5), kind: 'radiation', peakPfu: 12000, xrayWm2: 3e-4, delayS: 1800, riseS: 1800, decayS: 900, storm: 0.4, detectable: true, note: 'PLOT campaign: severe solar particle event over the third contact; timing fixed, independent of player progress.' };

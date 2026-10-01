@@ -114,6 +114,8 @@ probe({ file: __filename, log: (argv) => 'guided-shift-equivalence' + (argv.incl
   const col = (pg, mode, extra) => pg.page.evaluate(([C, a]) => (0, eval)('(' + C + ')')(a), [COLLECT.toString(), Object.assign({ mode, named: NAMED_SRC }, extra)]);
   const pre = async (pg, imp) => { await pg.page.evaluate(([imp]) => { const O = H.ops; const dt = imp - 0.25 - O.clock.t; if (dt > 0) O.advance(dt, Math.ceil(dt / O.clock.DT) + 2); }, [imp]); return col(pg, 'state'); };
   const [po, pn, co, cn] = [await pre(vo, OLD.incident), await pre(vn, NEW.incident), await col(fo, 'state'), await col(fn, 'state')];
+  // Note: the view pages are only needed for the pre-impact state; closing them frees two browsers before the long advance.
+  await Promise.all([h.closePage(vo), h.closePage(vn)]);
   h.log('pre-impact clocks', JSON.stringify({ old: [po.t, po.clock], new: [pn.t, pn.clock] }), 'control clocks', JSON.stringify({ old: [co.t, co.clock], new: [cn.t, cn.clock] }));
   // Note: named leaves are logged old vs new and checked per leaf; a leaf present on one side only is a mismatch.
   const named = (lab, a, b) => {
@@ -143,13 +145,20 @@ probe({ file: __filename, log: (argv) => 'guided-shift-equivalence' + (argv.incl
     named(lab, a, b);
   }
   // Note: (c)-(f) run at every checkpoint after the same ship-clock span from control; the pages advance cumulatively in 60 s steps.
-  const run = (pg, t0) => pg.page.evaluate(async ([cps, C, t0, named]) => {
-    const O = H.ops, outs = []; let done = 0;
-    for (const cp of cps) { let left = cp - done; while (left > 0) { const dt = Math.min(60, left); O.advance(dt, Math.ceil(dt / O.clock.DT) + 2); left -= dt; } done = cp; outs.push((0, eval)('(' + C + ')')({ mode: 'timeline', t0, named })); }
+  // Warning: one synchronous task over hours of ticks grows renderer native memory to GBs (P7L1, T6H6), so each 60 s step ends the task and each checkpoint is its own evaluate.
+  const step = (pg, span) => pg.page.evaluate(async ([span]) => {
+    const O = H.ops; let left = span;
+    while (left > 0) { const dt = Math.min(60, left); O.advance(dt, Math.ceil(dt / O.clock.DT) + 2); left -= dt; await new Promise((r) => setTimeout(r, 0)); }
+    return O.clock.t;
+  }, [span]);
+  const grab = (pg, t0) => pg.page.evaluate(([C, t0, named]) => (0, eval)('(' + C + ')')({ mode: 'timeline', t0, named }), [COLLECT.toString(), t0, NAMED_SRC]);
+  const run = async (pg, t0, tag) => {
+    const outs = []; let done = 0;
+    for (const cp of cps) { for (let s = done; s < cp; s += 1800) await step(pg, Math.min(1800, cp - s)); done = cp; outs.push(await grab(pg, t0)); h.log('# ' + tag + ' reached checkpoint +' + cp + ' s, clock ' + outs[outs.length - 1].clock); }
     return outs;
-  }, [cps, COLLECT.toString(), t0, NAMED_SRC]);
+  };
   const w0 = Date.now();
-  const [tso, tsn] = await Promise.all([run(fo, OLD.incident), run(fn, NEW.incident)]);
+  const [tso, tsn] = await Promise.all([run(fo, OLD.incident, 'old'), run(fn, NEW.incident, 'new')]);
   h.log('timeline advance wall ' + (Date.now() - w0) + ' ms');
   cps.forEach((cp, ci) => {
     const to = tso[ci], tn = tsn[ci], L = '[+' + cp + ' s] ';
@@ -197,7 +206,7 @@ probe({ file: __filename, log: (argv) => 'guided-shift-equivalence' + (argv.incl
     for (let i = 0; i < n; i++) { const a = to.recs[i], b = tn.recs[i]; if (!a || !b || a.id !== b.id || a.prov !== b.prov || JSON.stringify(a.copies) !== JSON.stringify(b.copies)) rb.push({ i, old: a, new: b }); }
     h.check('(f) ' + L + 'records same order, provenance and copy stamps in ship clock', rb.length === 0, rb.slice(0, 8));
   }
-  for (const pg of [fo, fn, vo, vn]) if (pg.errors.length) h.log('page errors', JSON.stringify(pg.errors.slice(0, 5)));
+  for (const pg of [fo, fn, vo, vn]) if (pg.errors && pg.errors.length) h.log('page errors', JSON.stringify(pg.errors.slice(0, 5)));
   h.check('no page errors', [fo, fn, vo, vn].every((pg) => !pg.errors.length), [fo, fn, vo, vn].map((pg) => pg.errors.length));
   void path;
 });

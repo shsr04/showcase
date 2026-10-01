@@ -25,7 +25,7 @@ async function route(context, bundle) {
 }
 
 // Note: opens a new context and page, installs the instrumentation, optionally seeds localStorage with a saved run, loads and waits for Ready.
-// Note: recipe = { query, viewport, manualAtReady, storage: {key: value}, bundle, timeout }.
+// Note: recipe = { query, viewport, manualAtReady, storage: {key: value}, bundle, timeout, initScripts }.
 // Note: without a browser argument the page gets its own browser: pages of one browser share one software-GL GPU process, which serialises their loads and renders.
 exports.openPage = async (browser, recipe) => {
   const own = !browser;
@@ -40,6 +40,8 @@ async function openIn(browser, recipe) {
   const context = await browser.newContext({ viewport: recipe.viewport || { width: 960, height: 540 }, storageState });
   await route(context, bundle);
   await context.addInitScript(PAGE_INIT, { manualAtReady: recipe.manualAtReady !== false });
+  // Note: probe-specific init scripts run after PAGE_INIT, so they can wrap the Worker class it installed; recipe.initScripts = [{ fn, arg }].
+  for (const s of recipe.initScripts || []) await context.addInitScript(s.fn, s.arg);
   const page = await context.newPage();
   // Note: navigation timeouts are raised from 30 s because loads run beside other loads; they are not assertions.
   page.setDefaultNavigationTimeout(recipe.timeout || 300000);
