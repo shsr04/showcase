@@ -896,12 +896,13 @@ void main() {
       } catch (e) { dp = null; }
     }
     // Note: a closed leaf names its real cause from the pedestrian leaf's boundary view (supply, jam, held mode, pressure hold); an unknown cause stays plain CLOSED.
-    let hold = false;
+    let hold = false, supply = null;
     if (leaves === 'CLOSED' && A && typeof A.boundary === 'function') {
       try {
         const b = A.boundary('bnd.gate_' + C.GATE_TAGS[gi] + '_door_1');
         if (b) {
-          if (b.powered === false) leaves = 'NO ACT. POWER';
+          // Note: F3 valid power loss: the supplying breaker and where its control is come from the boundary view (circuit feeder), not from this panel.
+          if (b.powered === false) { leaves = 'NO ACT. POWER'; supply = b.supply || null; }
           else if (b.jammed) leaves = 'JAMMED';
           else if (b.interlockHeld || (b.autoClosed && dp !== null && Math.abs(dp) > 2)) leaves = 'PRESSURE INTERLOCK';
           else if (b.mode === 'closed') leaves = 'HELD · MODE CLOSED';
@@ -912,8 +913,14 @@ void main() {
     }
     // Note: boundary position is the open fraction: a membrane at 0 is fully deployed, at 1 stowed.
     const mem = Number.isFinite(g.membrane) ? (g.membrane < 0.02 ? 'DEPLOYED' : g.membrane > 0.98 ? 'STOWED' : 'MOVING') : 'STOWED';
-    return [['ARCH', state + (g.mode && g.mode !== 'auto' ? ' · ' + String(g.mode).toUpperCase() : ''), '', state !== 'OPEN'], ['LEAVES', leaves, '', hold], ['ΔP', dp === null ? '—' : dp.toFixed(3), 'kPa'],
+    const rows = [['ARCH', state + (g.mode && g.mode !== 'auto' ? ' · ' + String(g.mode).toUpperCase() : ''), '', state !== 'OPEN'], ['LEAVES', leaves, '', hold], ['ΔP', dp === null ? '—' : dp.toFixed(3), 'kPa'],
       ['PRESSURE', p0 === null ? '—' : 'A ' + p0.toFixed(1) + ' · B ' + p1.toFixed(1) + (q0 === 'good' ? '' : ' ?'), 'kPa'], ['MEMBRANE', mem, ''], ['O2', Number.isFinite(o2) ? o2.toFixed(1) : '—', '%']];
+    // Note: unpowered leaves trade the ΔP and O2 rows for the supplying breaker and where to operate it (the pressure samples stay).
+    if (supply) {
+      rows[2] = ['SUPPLY', 'CB ' + String(supply.breaker).replace(/^power\.cb\./, '').replace(/\./g, '/').toUpperCase() + (supply.breakerState && supply.breakerState !== 'closed' ? ' ' + String(supply.breakerState).toUpperCase() : ''), '', true];
+      rows[5] = ['CB AT', supply.control ? supply.control.room + ' · S' + supply.control.sector : String(supply.area || '—').toUpperCase(), ''];
+    }
+    return rows;
   }
 
   // ---------- towers, spokes, corridors ----------

@@ -175,7 +175,7 @@ window.__halcyonFile = "84-ops-services.js";
   // ------------------------------------------------------------ interface catalogue
   const P = (type, doc, extra) => Object.assign({ type, required: true, doc }, extra || {});
   O.catalog.define({
-    code: 'ROB_SVC', version: 1, title: 'Robot service interface', manual: 'IF-ROB-SVC-001', manualRev: 1, owner: 'services',
+    code: 'ROB_SVC', version: 1, title: 'Robot service interface', manual: null, manualRev: 1, owner: 'services',
     doc: 'Service robots perform documented inspection and module replacement on robot-serviceable installations. Work takes real time: travel over the route map, boundary passage, retrieval from stores and the service sequence.',
     members: {
       replace_module: {
@@ -705,10 +705,15 @@ window.__halcyonFile = "84-ops-services.js";
     return e;
   }
   const slotInstalled = (sid) => (S.slots[sid] ? S.slots[sid].installed : null);
+  // Note: short work label from role and loop (controller id suffix), generated for every slot: "Loop B main-link", "Loop A link".
+  const slotWorkLabel = (d) => {
+    const m = /_([a-z0-9]+)$/i.exec(d.controller || '');
+    return (m ? 'Loop ' + m[1].toUpperCase() + ' ' : '') + (d.role === 'main' ? 'main-link' : d.role === 'backup' ? 'backup-link' : 'link');
+  };
   function registerSlot(sid) {
     const d = SLOTS[sid];
     O.equip.add({
-      id: sid, label: d.label, kind: 'slot', subsystem: 'robotics', interfaces: [], exposure: d.exposure,
+      id: sid, label: d.label, workLabel: d.workLabel || slotWorkLabel(d), kind: 'slot', subsystem: 'robotics', interfaces: [], exposure: d.exposure,
       location: { area: d.area || 'Exterior', room: d.room, sector: 3 }, docTerminal: d.docTerminal,
       impl: {
         alive: () => { const m = slotInstalled(sid); return !!m && modAlive(m); },
@@ -1839,7 +1844,8 @@ window.__halcyonFile = "84-ops-services.js";
   O.recordStores = {
     list: () => Object.entries(RSTORES).map(([id, d]) => ({ id, label: d.label, location: d.room, sector: d.sector, status: storeStatus(id), powered: powered(id), integrity: integ(id), destroyed: !storeIntact(id), exposure: d.exposure, records: storeCount(id), usedMB: Math.round(storeUsed(id) * 10) / 10, capacityMB: d.capMB, replicates: d.repl.map((p) => p.to + (p.weekly ? ' at the weekly archive run (Sundays 03:00)' : ' after ' + p.delay + ' s')) })),
     record: (id, from) => recordStatus(id, from),
-    lost: () => Object.keys(S.lost).map((id) => ({ id, t: S.lost[id], title: (O.records.get(id) || {}).title })),
+    // Note: an id whose record no longer exists (removed wayfinding / active_debris records in older saves) is not listed, and a listed record always carries a title.
+    lost: () => Object.keys(S.lost).filter((id) => O.records.get(id)).map((id) => { const r = O.records.get(id); return { id, t: S.lost[id], title: r.title || r.name || id }; }),
     readable: (id, from) => { const s = recordStatus(id, from); return !!s && s.readable; },
     // Note: writes a new record into a store (science results, logs); fails when the store is destroyed, unpowered or full.
     append(dest, r) {
@@ -2728,7 +2734,7 @@ window.__halcyonFile = "84-ops-services.js";
     add('replace_module_job', 'ctl.robotics', 'robotics', L_([
       'PROCEDURE replace_module_job',
       '',
-      '-- ROB_SVC.replace_module entry point (IF-ROB-SVC-001, ROBOT-SERVICE §8.3).',
+      '-- ROB_SVC.replace_module entry point (ROBOT-SERVICE, Procedure: replace a module).',
       '-- Each step drives a ROB_DRV primitive. A failed step fails the work order;',
       '-- robot_return then brings the robot and what it carries back.',
       '',

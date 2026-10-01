@@ -31,14 +31,24 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
     const D = ev('H.ops.content.docs');
     const O = ev('H.ops');
     const docs = ev(`H.ops.docs.list()`);
-    const real = docs.filter((d) => !d.aliasOf);
+    const real = docs;
     const walk = (n, f) => { f(n); for (const k of n.kids || []) walk(k, f); };
     const textOf = (n) => { let s = ''; walk(n, (x) => { if (x.text !== undefined) s += x.text + ' '; }); return s; };
     const heads = (n) => { const out = []; walk(n, (x) => { if (/^h[1-4]$/.test(x.tag || '')) out.push({ tag: x.tag, text: textOf(x).trim() }); }); return out; };
 
     // ---- A19 references
     const R = (r) => D.resolve(r);
-    ok('IF-ROB-SVC-001 resolves to the ROB_SVC reference under ROBOT-SERVICE', R('IF-ROB-SVC-001') && R('IF-ROB-SVC-001').manual === 'ROBOT-SERVICE' && R('IF-ROB-SVC-001').section === 'reference.ROB_SVC', R('IF-ROB-SVC-001'));
+    // A55 / E-016: the folded IF- pages leave no trace; a literal old ID is an unresolved reference.
+    const FOLDED_IF = ['IF-THM-CTL-001', 'IF-THM-LOOP-001', 'IF-PUMP-CTL-001', 'IF-PWR-CB-001', 'IF-PWR-BUS-001', 'IF-PWR-STORE-001', 'IF-PWR-CABLE-001', 'IF-ROB-SVC-001'];
+    const FOLDED_CODES = ['THM_CTL', 'THM_LOOP', 'PUMP_CTL', 'PWR_CB', 'PWR_BUS', 'PWR_STORE', 'PWR_CABLE', 'ROB_SVC'];
+    for (const id of FOLDED_IF) {
+      ok(id + ' does not resolve (Reference unavailable)', R(id) === null && R(id + ' §3') === null && !O.docs.get(id), R(id));
+      const sr = D.search('doc.thermal', id).concat(D.search('doc.power', id), D.search('doc.robotics', id));
+      ok('search "' + id + '": only Reference unavailable', sr.length === 3 && sr.every((x) => x.kind === 'unavailable' && x.title === 'Reference unavailable'), sr.map((x) => [x.kind, x.key]));
+    }
+    ok('no IF- document of a folded code is registered (no alias, no generated page)', docs.filter((d) => FOLDED_IF.includes(d.id) || (d.kind === 'interface' && FOLDED_CODES.includes(d.code)) || d.aliasOf || d.aliasSections || d.absorbs).length === 0, docs.filter((d) => FOLDED_IF.includes(d.id) || d.aliasOf || d.absorbs).map((d) => d.id));
+    ok('catalogue manual field of a folded code names no IF- page', FOLDED_CODES.every((c) => { const decl = O.catalog.get(c); return decl && !/^IF-/.test(String(decl.manual || '')) && !decl.manual; }), FOLDED_CODES.map((c) => [c, (O.catalog.get(c) || {}).manual]));
+    ok('docIndex lists no folded IF- id', !(D.docIndexIds || (O.content.docIndex() || []).map((x) => x.manual)).some((m) => FOLDED_IF.includes(m)));
     ok('ROBOT-SERVICE §8.3 lands on replacement', R('ROBOT-SERVICE §8.3') && /^procedure(\.|$)/.test(R('ROBOT-SERVICE §8.3').section), R('ROBOT-SERVICE §8.3'));
     ok('CONTROL-LINK §4.2 lands on compatible modules', R('CONTROL-LINK §4.2') && R('CONTROL-LINK §4.2').manual === 'CONTROL-LINK' && /compatible/i.test(R('CONTROL-LINK §4.2').heading || ''), R('CONTROL-LINK §4.2'));
     ok('THERM-SERVICE §6 stays a deep link to Troubleshooting', R('THERM-SERVICE §6') && R('THERM-SERVICE §6').section === 'troubleshooting', R('THERM-SERVICE §6'));
@@ -48,14 +58,9 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
     const brokenMaps = [];
     for (const d of docs) {
       for (const [k, v] of Object.entries(d.legacy || {})) { const r = R(d.id + ' §' + k); if (!r || r.section !== v) brokenMaps.push([d.id, '§' + k, v, r && r.section]); }
-      if (d.aliasOf) {
-        const r0 = R(d.id);
-        if (!r0 || r0.manual !== d.aliasOf) brokenMaps.push([d.id, 'alias target', d.aliasOf, r0 && r0.manual]);
-        for (const [k, v] of Object.entries(d.aliasSections || {})) { const r = R(d.id + ' §' + k); if (!r || r.section !== v) brokenMaps.push([d.id, '§' + k, v, r && r.section]); }
-      }
     }
-    ok('all legacy and alias section maps resolve to existing anchors', brokenMaps.length === 0, brokenMaps);
-    note('pages with legacy maps / alias documents', [docs.filter((d) => d.legacy).map((d) => d.id), docs.filter((d) => d.aliasOf).map((d) => d.id)]);
+    ok('all legacy section maps resolve to existing anchors', brokenMaps.length === 0, brokenMaps);
+    note('pages with legacy maps', docs.filter((d) => d.legacy).map((d) => d.id));
     // every reference written in diagnostics and manual text
     const refs = new Set();
     for (const g of O.diag.defs()) for (const r of g.refs || []) refs.add(String(r));
@@ -72,14 +77,12 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
 
     // ---- A18 search
     const S = (tid, q) => D.search(tid, q);
-    for (const [q, key] of [['IF-ROB-SVC-001', 'ROBOT-SERVICE#reference.ROB_SVC'], ['ROB_SVC', 'ROBOT-SERVICE#reference.ROB_SVC']]) {
+    for (const [q, key] of [['ROB_SVC', 'ROBOT-SERVICE#reference.ROB_SVC']]) {
       const r = S('doc.robotics', q);
       ok('search "' + q + '": one result at the ROB_SVC reference', r.length === 1 && r[0].key === key, r.map((x) => [x.kind, x.key]));
     }
     const r83 = S('doc.robotics', 'ROBOT-SERVICE §8.3');
     ok('search "ROBOT-SERVICE §8.3": one result with matched-reference label', r83.length === 1 && r83[0].matched.includes('ROBOT-SERVICE §8.3'), r83.map((x) => [x.key, x.matched]));
-    const lab = S('doc.robotics', 'IF-ROB-SVC-001')[0];
-    ok('alias spelling is kept as a visible matched label', lab && lab.matched.some((m) => /IF-ROB-SVC-001/.test(m)), lab && lab.matched);
     const remote = S('doc.thermal', 'ROBOT-SERVICE §8.3');
     ok('reference held at another terminal: remote-store row naming that terminal', remote.length === 1 && remote[0].kind === 'remote' && /Robotics/i.test(remote[0].title || ''), remote.map((x) => [x.kind, x.title]));
     const una = S('doc.thermal', 'NOPE-DOC §3');
@@ -148,7 +151,7 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
     const mem = Object.values(iface.members).find((m) => m.kind === 'op');
     ok('member page renders a parameter table', mem && (() => { let t = 0; walk(dv.renderMember(iface, mem), (n) => { if (n.tag === 'table') t++; }); return t >= 1; })());
 
-    // ---- folded interface manuals: alias documents, generated members render once
+    // ---- folded interface manuals: no alias documents, generated members render once
     for (const [page, tid, codes] of [['THERM-SERVICE', 'doc.thermal', ['THM_CTL', 'THM_LOOP', 'PUMP_CTL']], ['POWER-SERVICE', 'doc.power', ['PWR_CB', 'PWR_BUS', 'PWR_STORE', 'PWR_CABLE']]]) {
       const pd = O.docs.get(page);
       const text = pd ? textOf(dv.renderManual(pd, null)) : '';
@@ -159,10 +162,27 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
         const heading = decl ? decl.code + ' v' + decl.version + ' · ' + (decl.title || '') : code;
         const n = text.split(heading).length - 1;
         ok(page + ': ' + code + ' members are rendered exactly once', n === 1, n);
-        const alias = O.docs.list((x) => x.code === code && x.kind === 'interface')[0];
-        ok(code + ' interface manual is an alias document pointing into ' + page, alias && alias.aliasOf === page && (R(alias.id) || {}).manual === page, alias && [alias.id, alias.aliasOf]);
-        ok(code + ' has no second full page in the held manuals', O.docs.atTerminal(tid).filter((x) => x.code === code && !x.aliasOf).length === 0);
+        ok(code + ' has no interface manual of its own (no alias, no second page)', O.docs.list((x) => x.code === code && x.kind === 'interface').length === 0);
+        ok(code + ' has no interface-notes section on ' + page, !(pd.sections || []).some((x) => String(x.n) === 'notes-' + code) && !/interface notes/i.test(text));
       }
+    }
+    // ---- A55 / legacy ERROR CODES: scan every rendered DOC tree and the catalogue output
+    {
+      const bad = [], badIf = [];
+      const folded = new RegExp(FOLDED_IF.join('|'));
+      for (const d of docs) {
+        let t = '';
+        try { t = textOf(dv.renderManual(d, null)); } catch (e) { bad.push([d.id, 'throws ' + e.message]); continue; }
+        if (/\bERROR CODES\b/.test(t)) bad.push([d.id, 'ERROR CODES']);
+        if (folded.test(t)) badIf.push(d.id);
+        for (const s of d.sections || []) if (/^ERROR CODES\b/m.test(Array.isArray(s.body) ? s.body.join('\n') : String(s.body || ''))) bad.push([d.id, s.n, 'legacy ERROR CODES body']);
+      }
+      for (const c of O.catalog.list()) { let t = ''; try { t = textOf(dv.renderIface(c)); } catch (e) { bad.push([c.code, 'throws']); continue; } if (/\bERROR CODES\b/.test(t)) bad.push([c.code, 'iface ERROR CODES']); if (folded.test(t)) badIf.push(c.code); }
+      ok('no uppercase ERROR CODES heading or legacy body in any DOC tree', bad.length === 0, bad.slice(0, 8));
+      ok('no folded IF- id is printed in any DOC tree or interface page', badIf.length === 0, badIf.slice(0, 8));
+      const src = fs.readdirSync(JS).filter((f) => /\.js$/.test(f)).map((f) => [f, fs.readFileSync(path.join(JS, f), 'utf8')]);
+      const lit = src.filter(([f, t]) => folded.test(t)).map(([f]) => f);
+      ok('no source file spells a folded IF- id', lit.length === 0, lit);
     }
     // ---- source rules of the terminal views
     const uisrc = fs.readFileSync(path.join(JS, '87-ops-ui.js'), 'utf8');

@@ -237,11 +237,6 @@ window.__halcyonFile = "87d-ops-docview.js";
         return sec;
       }
       function renderManual(d, focus, via) {
-        if (d && d.aliasOf) {
-          const rr = safe(() => D.resolve(d.id), null);
-          const canonical = rr && OPS.docs.get(rr.manual, rr.rev);
-          if (canonical && canonical.id !== d.id) return renderManual(canonical, focus || rr.section, d.id);
-        }
         const box = el('div', { class: 'card man doc-page' });
         box.appendChild(el('h1', null, d.title || d.id));
         box.appendChild(el('div', { class: 'meta' }, `${d.ref || d.id} · revision ${d.rev}${d.kind ? ' · ' + d.kind : ''}${via ? ' · includes ' + via : ''}`));

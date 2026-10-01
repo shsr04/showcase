@@ -278,6 +278,29 @@ async function main() {
   for (const G of GROUPS) {
     try { out.rooms.push(checkRoom(G)); } catch (e) { out.fails.push(G.name + ': crashed ' + String(e.stack).split('\n').slice(0, 3).join(' | ')); out.rooms.push({ name: G.name, crashed: String(e.stack) }); }
   }
+  // Note: A30 extension (all deck wings, not only service-group rooms): no placed control or terminal collider may stand in any room door's opening zone (1.9 m wide, 1.6 m to each side), and none may stand in the hall's clear centre strip.
+  {
+    const ctl = items.filter((o) => (o.tag === 'ops-controls' || o.tag === 'ops-ui') && o.hMax >= STEP_UP && (o.rho0 === undefined || Math.abs(o.rho0 - R) < 1.2));
+    let nDoors = 0;
+    for (const [key, W] of Object.entries(H.ring.wings)) {
+      if (!W.deck) continue;
+      const hy0 = Math.min(W.y0 + W.dir * W.hA, W.y0 + W.dir * W.hB), hy1 = Math.max(W.y0 + W.dir * W.hA, W.y0 + W.dir * W.hB), hm = (hy0 + hy1) / 2;
+      for (const o of ctl) {
+        const ca = Math.abs(o.ca === undefined ? 1 : o.ca), sa = Math.abs(o.sa === undefined ? 0 : o.sa), ex = o.type === 'circle' ? o.r : ca * o.hw + sa * o.hd, ey = o.type === 'circle' ? o.r : sa * o.hw + ca * o.hd;
+        if (Math.abs(wrapD(o.s - W.entryS)) < 60 && o.y > Math.min(hy0, hy1) - 1.5 && o.y < Math.max(hy0, hy1) + 1.5 && Math.abs(o.y - hm) < 1.0 + ey) out.fails.push(`${key}: control collider ${o.tag}@${f1(o.s)},${f1(o.y)} stands in the hall centre strip`);
+      }
+      for (const r of W.rooms) {
+        if (r.door === null || r.door === undefined) continue;
+        nDoors++;
+        const yHall = r.band === 'f' ? W.y0 + W.dir * W.hA : W.y0 + W.dir * W.hB, ya = Math.min(yHall - 1.6, yHall + 1.6), yb = Math.max(yHall - 1.6, yHall + 1.6);
+        for (const o of ctl) {
+          const ca = Math.abs(o.ca === undefined ? 1 : o.ca), sa = Math.abs(o.sa === undefined ? 0 : o.sa), ex = o.type === 'circle' ? o.r : ca * o.hw + sa * o.hd, ey = o.type === 'circle' ? o.r : sa * o.hw + ca * o.hd;
+          if (Math.abs(wrapD(o.s - r.door)) < 0.95 + ex && o.y + ey > ya && o.y - ey < yb) out.fails.push(`${key}/${r.label}: door opening zone hit by ${o.tag}@${f1(o.s)},${f1(o.y)}`);
+        }
+      }
+    }
+    out.doorSweepAll = nDoors;
+  }
   out.seconds = +((Date.now() - t0) / 1000).toFixed(1);
 
   if (JSON_OUT) { console.log(JSON.stringify(out, null, 1)); process.exit(out.fails.length ? 1 : 0); }
@@ -300,6 +323,7 @@ async function main() {
     if (!r.fails.length) console.log('  PASS');
     for (const s of r.stations) if (r.fails.some((f) => f.includes(s.id))) { const c = {}; for (const d of s.dbg || []) c[d] = (c[d] || 0) + 1; console.log(`  dbg ${s.id}: ${s.dbg ? JSON.stringify(c) : 'none'}`); }
   }
+  console.log(`\nall-wing door sweep: ${out.doorSweepAll} room doors checked`);
   console.log(`\n${out.fails.length ? 'FAILED' : 'PASSED'}: ${out.fails.length} failure(s) in ${out.seconds} s`);
   for (const f of out.fails) console.log(' - ' + f);
   process.exit(out.fails.length ? 1 : 0);

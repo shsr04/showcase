@@ -57,6 +57,25 @@ const P = (lines) => lines.join('\n');
     // 7. Persistence and fade: completed stays after a long wait; accepted fades to Ready.
     await world.jump(600);
     assert.equal(st(B).state, 'completed'); assert.equal(st(F).state, 'failed'); assert.equal(st(spare[0].id).state, 'ready');
+    // 7b. Viewed marker survives a save and reload (no schema change): a viewed failure stays quiet, an unviewed one pulses.
+    press(F); await world.jump(5);
+    assert.equal(st(F).state, 'failed'); assert.equal(st(F).lamp, 2, 'a new failed press pulses until viewed');
+    PC.acknowledgeView(F);
+    assert.equal(st(F).lamp, 0);
+    await world.command('save.now', ['viewed-marker-check']);
+    const snap = await world.serialize();
+    assert.equal(snap.parts.panelViewed && snap.parts.panelViewed[F], O.controls.state(F).last, 'save carries the viewed marker of the current press');
+    assert.ok(!(snap.parts.panelViewed && snap.parts.panelViewed[unbound.id] && snap.parts.panelViewed[unbound.id] !== O.controls.state(unbound.id).last), 'no marker for a superseded press');
+    const again = createSimulation({ seed: 731, storage: world.storage(), search: '' });
+    try {
+      await again.init();
+      const PC2 = again.sandbox.H.ops.panelControls;
+      assert.equal(PC2.status(F).state, 'failed'); assert.equal(PC2.status(F).lamp, 0, 'viewed failure stays quiet after reload');
+      assert.equal(snap.schema, world.sandbox.H.ops.SCHEMA, 'no schema bump');
+      // Note: a later press creates a new event id, so the stored marker no longer applies and the pulse returns.
+      again.sandbox.H.ops.panelControls.operate(F, undefined, { by: 'player', hold: false }); await again.jump(5);
+      assert.equal(PC2.status(F).lamp, 2, 'a newer failure pulses again');
+    } finally { again.close(); }
     // 8. Real repair work reaches a terminal state without a stuck busy lamp once its run has ended.
     const end = st(R); console.log('repair control after 600 s:', end.state, end.text, 'lamp', end.lamp);
     console.log('guided control feedback check passed: ready/no-pulse for ' + all.length + ' controls, busy, blocked pulse + view stop, accepted fade, completed, failed, persistence');

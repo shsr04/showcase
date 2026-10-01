@@ -21,6 +21,7 @@ probe({ file: __filename, log: (argv) => 'guided-shift-timeline' + (argv.include
     const sc = F.scenario(), deb = sc.events.find((e) => e.kind === 'debris' && e.zone === 'ext.ring.s4');
     const cs = O.content.scenario && (typeof O.content.scenario === 'function' ? O.content.scenario() : O.content.scenario);
     const cdeb = cs && cs.events.find((e) => e.id === 'evt.debris_s4');
+    // Note: E4 removed the wayfinding record; the probe confirms it stays absent.
     const rec = O.records.get('records.ops.wayfinding') || null;
     const find = (o, key, depth = 0) => { if (!o || typeof o !== 'object' || depth > 6) return undefined; if (key in o) return o[key]; for (const v of Object.values(o)) { const x = find(v, key, depth + 1); if (x !== undefined) return x; } return undefined; };
     const snap = O.persist.snapshot();

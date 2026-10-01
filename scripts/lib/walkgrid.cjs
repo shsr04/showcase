@@ -62,15 +62,18 @@ class World {
       const cx = Math.max(-it.hw, Math.min(it.hw, lx)), cy = Math.max(-it.hd, Math.min(it.hd, ly));
       if (Math.hypot(lx - cx, ly - cy) < rad) return it;
     }
-    if (withDoors) {
+    if (withDoors || this.solidGates) {
       for (const d of H.phys.doors) {
         if (d.zone !== 'ring') continue;
+        // Note: solidGates (gate indices) makes those gate leaf colliders solid for planning even when open, e.g. a sector whose leaves lost power.
+        const forced = !!this.solidGates && /^structure-gate-(\d+)-/.test(d.id) && this.solidGates.includes(+/^structure-gate-(\d+)-/.exec(d.id)[1]);
+        if (!withDoors && !forced) continue;
         const ax = this.wrap(s - d.s), ay = y - d.y;
         if (Math.abs(ax) > d.hw + rad || Math.abs(ay) > d.hd + rad) continue;
         const base = d.rho0 === undefined ? H.C.R_FLOOR : d.rho0;
         if (!(rho <= base + 1.0 && rho > base - d.height)) continue;
         let open = true; try { open = !!d.isOpen(); } catch (e) { open = true; }
-        if (open) continue;
+        if (open && !forced) continue;
         const cx = Math.max(-d.hw, Math.min(d.hw, ax)), cy = Math.max(-d.hd, Math.min(d.hd, ay));
         if (Math.hypot(ax - cx, ay - cy) < rad) return d;
       }
@@ -134,6 +137,8 @@ class World {
     const cs = this.cur();
     while (i < points.length && res.frames < maxFrames) {
       const c = this.cur();
+      // Note: o.markRho (<= value) records the frame at which the capsule first reaches that radius, e.g. the Ring Deck from Home Core.
+      if (o.markRho !== undefined && res.tMark === undefined && c.rho <= o.markRho) res.tMark = res.frames;
       // Note: progress = the nearest of the next 40 points; the steering target is the first later point at least 0.8 m away (so 0.2 m and 1 m grids steer alike).
       let bk = i, bd = Infinity;
       for (let k = i; k < Math.min(i + 40, points.length); k++) { const d = Math.hypot(this.wrap(points[k].s - c.s), points[k].y - c.y); if (d < bd) { bd = d; bk = k; } }
@@ -174,6 +179,42 @@ class World {
     res.gameSec = +(res.frames / 60).toFixed(1);
     res.end = this.cur();
     return res;
+  }
+  // Note: sprint crossing of one gate leaf lane: o = {gi, y (lane), speed (needs boot({sprintSpeed}) above 14), dt (frame length), phase (s of extra plant time = tick phase), lag (s per direction: presence command out, leaf snapshot back, emulating the worker bridge), approach (m before the gate)}.
+  // Note: result {passed, minSpeed, openMargin (m before the collider box when it reported open; negative = capsule was already stopped), tRequest/tOpen}; the capsule is the real 08-physics body at constant sprint input.
+  sprintCross(o) {
+    const H = this.H, O = this.O, P = H.player, R = this.R, gi = o.gi, th = H.C.GATE_THETA[gi], sG = th * R, dt = o.dt || 1 / 60, lag = o.lag || 0;
+    const tag = H.C.GATE_TAGS[gi], door = H.phys.doors.find((d) => d.id === 'structure-gate-' + gi + '-1');
+    const q = [], origPresence = O.atmo.presence, origGate = O.world.gate, hist = [];
+    // Note: command lag: the presence message reaches the plant lag seconds later; leaf lag: the main thread reads the leaf state as it was lag seconds ago.
+    let now = 0; // Note: O.clock.t is quantised to plant ticks, so lag uses its own frame clock.
+    O.atmo.presence = (id, on, src) => { q.push({ t: now + lag, id, on, src }); };
+    O.world.gate = (i) => { const g = origGate.call(O.world, i); if (i !== gi) return g; const want = now - lag; let h = null; for (let k = hist.length - 1; k >= 0; k--) if (hist[k].t <= want) { h = hist[k]; break; } return h ? h.g : g; };
+    const snap = () => { const g = origGate.call(O.world, gi); hist.push({ t: now, g: JSON.parse(JSON.stringify(g)) }); if (hist.length > 400) hist.shift(); };
+    try {
+      this.place({ s: sG - (o.approach || 90), y: o.y, rho: R }, 0);
+      if (o.phase) O.advance(o.phase, 16);
+      H.input.sprint = true;
+      const res = { passed: false, minSpeed: Infinity, frames: 0, tRequest: undefined, tOpen: undefined, openMargin: undefined, speedAtGate: undefined };
+      const ds0 = () => this.wrap(this.cur().s - sG);
+      for (let f = 0; f < 60 * 40 / (dt * 60); f++) {
+        while (q.length && q[0].t <= now + 1e-9) { const m = q.shift(); origPresence.call(O.atmo, m.id, m.on, m.src); if (m.on && res.tRequest === undefined) res.tRequest = now; }
+        snap();
+        this.frame(dt, true);
+        now += dt;
+        res.frames++;
+        const ds = ds0();
+        if (door.isOpen() && res.tOpen === undefined) { res.tOpen = now; res.openMargin = -0.75 - ds; }
+        if (ds > -2 && ds < 2) res.minSpeed = Math.min(res.minSpeed, P.speed);
+        if (ds > -0.8 && ds < -0.6 && res.speedAtGate === undefined) res.speedAtGate = P.speed;
+        if (ds > 3) { res.passed = true; break; }
+        if (ds > -2 && ds < 0 && P.speed < 0.3) break;
+      }
+      res.end = +ds0().toFixed(2);
+      return res;
+    } finally {
+      O.atmo.presence = origPresence; O.world.gate = origGate; H.input.sprint = false;
+    }
   }
   doorRec(res, id) { let r = res.doors.get(id); if (!r) { r = {}; res.doors.set(id, r); } return r; }
   nearDoors(c, rad) {

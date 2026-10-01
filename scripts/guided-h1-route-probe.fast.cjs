@@ -34,8 +34,9 @@ probe({ file: __filename, log: (argv) => `guided-h1-route-${tagOf(argv)}-${stamp
   const out = Object.assign(ctx.out, { mode: scenario, hide, from, to, pace: h.mode.pace });
   if (hide) {
     out.hidden = await pg.page.evaluate(() => {
-      const ids = ['records.ops.wayfinding'], hidden = [];
-      for (const id of ids) { const r = H.ops.records.get(id); if (r) { r.copies = [{ store: 'store.hidden_for_probe', ok: false }]; hidden.push(id); } }
+      // Note: E4 removed records.ops.wayfinding; the probe hides whatever records.ops.* records exist, so the route may not depend on any of them.
+      const hidden = [];
+      for (const r of H.ops.records.list((x) => String(x.id).startsWith('records.ops.'))) { r.copies = [{ store: 'store.hidden_for_probe', ok: false }]; hidden.push(r.id); }
       return hidden;
     });
   }

@@ -29,6 +29,8 @@ const CFG = {
   longLeg: 90,           // legs longer than this use the coarse field
   speed: 1.4,            // m/s
   coverage: 0.9,         // reachable share of free interior cells
+  hallMin: 4.9,          // A30: deck hall width (m)
+  hallClear: 3.8,        // A30: clear walking span across the hall (m)
 };
 // Note: deck wings use layer 0, below-deck levels layer 1; 'core' is the Home Core slab (not a wing).
 const FLOOR_AREAS = ['ops', 'mh1', 'switch', 'pwr', 'fab', 'hull', 'spares', 'core'];
@@ -309,6 +311,8 @@ async function main() {
 
   // ---------------------------------------------------------------- ring layout from H.ring
   const wingsInfo = H.ring.wings, levels = H.ring.levels;
+  // Note: A30 widened every deck hall, so floor integrity, doors and egress run for all deck wings, not only the repair circuit.
+  for (const k of Object.keys(wingsInfo)) if (wingsInfo[k].deck) for (const T of [FLOOR_AREAS, DOOR_WINGS, EGRESS_WINGS]) if (!T.includes(k)) T.push(k);
   function wingGeom(key) {
     if (key === 'core') {
       const q = H.ring.walk.levels.find((e) => e.label === levels.core.label), rect = { s0: q.s0, s1: q.s1, y0: q.y0, y1: q.y1 };
@@ -683,6 +687,53 @@ async function main() {
       if (/DECK −2|HOME CORE LEVEL/.test(addr) && !via) bad.push(name + ': below-deck address without ENTRY VIA');
     }
     record('directory.register', 'Ring directory register: ' + reg.length + ' destinations with addresses, route colours and ENTRY VIA for below-deck rooms', !bad.length, bad);
+  }
+  // ---------------------------------------------------------------- 7. A30 spacious connected architecture (all deck wings): wide halls, hall ceiling, archways, wing rects
+  {
+    const deckKeys = Object.keys(wingsInfo).filter((k) => wingsInfo[k].deck), bad = [], warns = [], rows = [];
+    for (const key of deckKeys) {
+      const W = wingsInfo[key], g = WG(key), hwid = Math.abs(W.hB - W.hA);
+      if (hwid < CFG.hallMin) bad.push(key + ': hall only ' + f1(hwid) + ' m wide (need >= ' + CFG.hallMin + ')');
+      if (key !== 'ops' && !(W.hallH >= 4.0)) bad.push(key + ': hall ceiling ' + f1(W.hallH) + ' m (need >= 4.0 for a wide hall)');
+      // Note: clear walking span across the hall, sampled every 2 m along the hall, longest run of passable fine cells (feet circle 0.36 m).
+      const hy0 = Math.min(W.y0 + W.dir * W.hA, W.y0 + W.dir * W.hB), hy1 = Math.max(W.y0 + W.dir * W.hA, W.y0 + W.dir * W.hB);
+      let worst = 99, n = 0, short = 0;
+      for (let sv = g.hall.s0 + 3; sv < g.hall.s1 - 3; sv += 2) {
+        let run = 0, best = 0;
+        for (let yv = hy0 + 0.1; yv < hy1 - 0.1; yv += fine.res) { if (fine.pass(fine.ix(sv), fine.iy(yv), 0)) { run += fine.res; if (run > best) best = run; } else run = 0; }
+        n++; worst = Math.min(worst, best); if (best < CFG.hallClear) short++;
+      }
+      if (short > Math.ceil(n * 0.12)) bad.push(key + ': hall clear span < ' + CFG.hallClear + ' m at ' + short + ' of ' + n + ' sections (worst ' + f1(worst) + ' m)');
+      else if (short) warns.push(key + ': ' + short + ' of ' + n + ' hall sections narrower than ' + CFG.hallClear + ' m (worst ' + f1(worst) + ' m; stairs/pillars)');
+      // Note: leafless archways between rooms: the opening must be passable and the partition beside it solid.
+      for (const r of W.rooms.filter((q) => q.arch)) {
+        const yHall = r.band === 'f' ? W.y0 + W.dir * W.hA : W.y0 + W.dir * W.hB, ya = yHall + r.inw * 1.4;
+        // Note: a path of at most 4.5 m between two cells 1 m either side of the partition that stays inside the two rooms (the hall wall is outside the box) proves the opening.
+        const yLo = Math.min(yHall + r.inw * 0.3, yHall + r.inw * 5.2), yHi = Math.max(yHall + r.inw * 0.3, yHall + r.inw * 5.2);
+        const pa = fine.nearest(r.s1 - 1.0, ya, 0, 0.6), pb = fine.nearest(r.s1 + 1.0, ya, 0, 0.6);
+        let open = 0, tot = 1, plen = null;
+        if (pa && pb) {
+          const path = astar(fine, pa, pb, { x0: fine.ix(r.s1 - 3), x1: fine.ix(r.s1 + 3), y0: fine.iy(yLo), y1: fine.iy(yHi) });
+          if (path) { plen = pathLen(fine, path); if (plen <= 4.5) open = 1; }
+        }
+        const wallY = yHall + r.inw * 4.0, solidBeside = !fine.pass(fine.ix(r.s1), fine.iy(wallY), 0) || !fine.pass(fine.ix(r.s1 + 0.1), fine.iy(wallY), 0);
+        if (!open) bad.push(key + '/' + r.label + ': archway at s' + f1(r.s1) + ' not passable between the rooms (path ' + (plen === null ? 'none' : f1(plen) + ' m') + ')');
+        if (!solidBeside) warns.push(key + '/' + r.label + ': partition beside the archway is not solid at depth 4 m (' + f1(wallY) + ')');
+        rows.push(key + '/' + r.label + ' arch s' + f1(r.s1) + ' room-to-room path ' + (plen === null ? 'none' : f1(plen) + ' m'));
+      }
+      rows.push(key + ' hall ' + f1(hwid) + ' m, ceiling ' + f1(W.hallH) + ' m, worst clear span ' + f1(worst) + ' m');
+    }
+    // Note: deck wing rectangles must not overlap each other nor leave the walkable deck.
+    const rects = deckKeys.map((k) => [k, WG(k).rect]);
+    for (let i = 0; i < rects.length; i++) {
+      const [ka, a] = rects[i];
+      if (Math.max(Math.abs(a.y0), Math.abs(a.y1)) > C.DECK_HALF_W - 6) bad.push(ka + ': back wall at |y| ' + f1(Math.max(Math.abs(a.y0), Math.abs(a.y1))) + ' too near the deck edge');
+      for (let j = i + 1; j < rects.length; j++) {
+        const [kb, b] = rects[j];
+        if (wrapDiff(a.s0 - b.s0) < 0 ? wrapDiff(b.s0 - a.s1) < 0 : wrapDiff(a.s0 - b.s1) < 0) if (a.y0 < b.y1 && b.y0 < a.y1) bad.push(ka + ' overlaps ' + kb);
+      }
+    }
+    record('a30.architecture', 'A30: ' + deckKeys.length + ' deck wings with halls >= ' + CFG.hallMin + ' m, clear span >= ' + CFG.hallClear + ' m, hall ceilings, archways passable, wing rects disjoint', !bad.length, bad, { rows }, warns);
   }
   // ---------------------------------------------------------------- report
   const failed = results.filter((r) => !r.pass);

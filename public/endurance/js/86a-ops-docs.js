@@ -2,7 +2,7 @@
 /* ==== 86a-ops-docs.js ==== */
 window.__halcyonFile = "86a-ops-docs.js";
 { try {
-// Note: documentation layer (G5-G7, I3): reference resolution with aliases, legacy-body to block conversion, error lists. Pure data and text; the DOM renderers live in 87-ops-ui.js.
+// Note: documentation layer (G5-G7, I3): reference resolution with legacy section maps, legacy-body to block conversion, error lists. Pure data and text; the DOM renderers live in 87-ops-ui.js.
 (() => {
   const O = H.ops;
   if (!O || !O.docs) { H.error('86a-ops-docs: H.ops docs missing'); return; }
@@ -13,7 +13,7 @@ window.__halcyonFile = "86a-ops-docs.js";
   const bodyText = (b) => (Array.isArray(b) ? b.join('\n') : String(b == null ? '' : b));
 
   // ------------------------------------------------------------ reference resolution
-  // Note: a manual may carry `legacy` ({old section: anchor}) and `absorbs` ([{id, code, anchor, sections}]); both are data on the canonical page.
+  // Note: a manual may carry `legacy` ({old section: anchor}) as data on the canonical page; folded interface pages leave no alias document (A55).
   const REF = /^([A-Z0-9][A-Z0-9_-]*)(?:\s*§\s*([0-9]+(?:\.[0-9]+)*))?/;
   const termLabel = (id) => (content.termLabel ? content.termLabel(id) : id);
   // Note: an anchor is a section number/name, or "<section>.<child>" for a heading block or a generated reference of that section.
@@ -47,22 +47,12 @@ window.__halcyonFile = "86a-ops-docs.js";
     const m = REF.exec(String(ref || '').trim());
     if (!m) return null;
     const requested = m[1] + (m[2] ? ' §' + m[2] : '');
-    let d = O.docs.get(m[1]);
+    const d = O.docs.get(m[1]);
     if (!d) return null;
-    let sec = m[2] || null, aliased = false, s = null;
-    if (d.aliasOf) {
-      // Note: an alias document points into a canonical page; its own numbering maps through aliasSections.
-      const canon = O.docs.get(d.aliasOf);
-      if (!canon) return null;
-      const anchor = sec ? (d.aliasSections || {})[sec] : d.aliasSection;
-      s = anchor ? sectionOf(canon, anchor) : null;
-      if (sec && !s) return null;
-      d = canon; aliased = true;
-    } else {
-      const p = pickSection(d, sec);
-      if (sec && !p.s) return null;
-      s = p.s; aliased = p.aliased;
-    }
+    const sec = m[2] || null;
+    const p = pickSection(d, sec);
+    if (sec && !p.s) return null;
+    const s = p.s, aliased = p.aliased;
     return { manual: d.id, rev: d.rev, section: s ? s.n : null, heading: s ? s.h : null, terminal: d.terminal, terminalLabel: termLabel(d.terminal), matchedRef: requested, aliased, key: d.id + (s ? '#' + s.n : '') };
   };
   content.resolveRef = D.resolve;
@@ -70,13 +60,11 @@ window.__halcyonFile = "86a-ops-docs.js";
   // Note: the canonical home of a catalogue interface: the page whose section lists it under `reference`, or its own manual.
   D.interfaceHome = (code) => {
     for (const d of O.docs.list()) {
-      if (d.aliasOf) continue;
       for (const s of d.sections || []) if ((s.reference || []).some((r) => (typeof r === 'string' ? r : r.code) === code)) return { manual: d.id, rev: d.rev, section: s.n, terminal: d.terminal, key: d.id + '#' + s.n };
     }
     const decl = O.catalog.get(code);
     const own = decl && decl.manual && O.docs.get(decl.manual);
-    if (own && !own.aliasOf) return { manual: own.id, rev: own.rev, section: null, terminal: own.terminal, key: own.id };
-    if (own && own.aliasOf) { const r = D.resolve(own.id); if (r) return r; }
+    if (own) return { manual: own.id, rev: own.rev, section: null, terminal: own.terminal, key: own.id };
     return null;
   };
 
@@ -106,7 +94,7 @@ window.__halcyonFile = "86a-ops-docs.js";
     }
     return [...set].filter(Boolean);
   };
-  const heldDocs = (tid) => O.docs.atTerminal(tid).filter((d) => !d.aliasOf);
+  const heldDocs = (tid) => O.docs.atTerminal(tid);
   // Note: one entry per code held at this terminal: by page coverage, by a resolved reference or by the definition's own manual field.
   D.heldErrors = (tid) => {
     const docs = heldDocs(tid), here = new Set(docs.map((d) => d.id));
@@ -131,9 +119,13 @@ window.__halcyonFile = "86a-ops-docs.js";
   const DOC_ID_LIKE = /^[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+$/;
   const ERROR_CODE = /^[EVR]-[A-Z]+-\d{4}$/;
   const ifaceHere = (tid, c) => {
-    if (!c || !c.manual) return false;
-    const m = O.docs.get(c.manual, c.manualRev) || O.docs.get(c.manual);
-    return !!m && (m.terminal === tid || (m.terminals || []).includes(tid));
+    if (!c) return false;
+    const m = c.manual ? O.docs.get(c.manual, c.manualRev) || O.docs.get(c.manual) : null;
+    if (m) return m.terminal === tid || (m.terminals || []).includes(tid);
+    // Note: a folded interface has no manual of its own; it is held where its canonical page is.
+    const home = D.interfaceHome(c.code);
+    const hd = home && O.docs.get(home.manual);
+    return !!hd && (hd.terminal === tid || (hd.terminals || []).includes(tid));
   };
   D.held = heldDocs;
   // Note: results are unique per canonical page and anchor; every other spelling that reached the same place stays as a matched-reference label.
@@ -161,13 +153,6 @@ window.__halcyonFile = "86a-ops-docs.js";
       else push({ kind: 'remote', id: target, key: 'remote:' + rr.key, title: rr.terminalLabel, rr }, label);
     }
     for (const d of man) if ([d.id, d.ref, d.code, d.title, ...(d.aliases || [])].some((x) => x && String(x).toLowerCase().includes(Q))) push({ kind: 'manual', id: d.id, key: d.id, title: d.title, d, sec: null }, null);
-    // Note: an absorbed interface manual is an alias document; it leads to the canonical page and anchor, never to a copy.
-    for (const a of O.docs.atTerminal(tid)) {
-      if (!a.aliasOf || ![a.id, a.code, a.title].some((x) => x && String(x).toLowerCase().includes(Q))) continue;
-      const r2 = D.resolve(a.id);
-      const d = r2 && man.find((x) => x.id === r2.manual);
-      if (d) push({ kind: 'manual', id: r2.manual + (r2.section ? ' §' + r2.section : ''), key: r2.key, title: r2.heading || d.title, d, sec: r2.section }, a.id);
-    }
     for (const c of O.catalog.list()) {
       if (!ifaceHere(tid, c)) continue;
       const home = D.interfaceHome(c.code);
@@ -333,53 +318,12 @@ window.__halcyonFile = "86a-ops-docs.js";
     return issues;
   };
 
-  // ------------------------------------------------------------ absorbed interface manuals become aliases
-  // Note: a canonical page lists `absorbs: [{code, id?, anchor?}]`; the interface manual of that code keeps only an alias document, its generated members render once in the page's Technical reference and its authored text moves to a collapsed notes section.
-  const NOTE_NAMES = { '2': 'operating', '3': 'parameters', '4': 'example', '5': 'prerequisites', '6': 'effects', '7': 'completion' };
-  function absorb(d, a) {
-    const olds = O.docs.list((x) => (a.id ? x.id === a.id : x.code === a.code && x.kind === 'interface'));
-    const old = olds.sort((x, y) => y.rev - x.rev)[0];
-    if (!old || old.aliasOf) return;
-    const code = a.code || old.code;
-    const anchor = a.anchor || 'reference.' + code;
-    const refSec = (d.sections || []).find((s) => s.n === 'reference');
-    if (refSec) refSec.reference = [...new Set([...(refSec.reference || []), code])];
-    const noteN = 'notes-' + code;
-    const aliasSections = Object.assign({ '1': anchor, '8': anchor, '9': anchor }, a.sections || {});
-    const keep = (old.sections || []).filter((s) => NOTE_NAMES[String(s.n)] && bodyText(s.body).trim() && !s.reference && !s.errors);
-    if (keep.length && !(d.sections || []).some((s) => s.n === noteN)) {
-      const blocks = [];
-      for (const s of keep) {
-        blocks.push({ t: 'h', n: NOTE_NAMES[String(s.n)], text: String(s.h || '').replace(/^§\S+\s+/, '') });
-        blocks.push(...legacyBlocks(bodyText(s.body), !!s.mono));
-        aliasSections[String(s.n)] = noteN + '.' + NOTE_NAMES[String(s.n)];
-      }
-      d.sections.push({ n: noteN, h: code + ' · interface notes', blocks, collapsed: true });
-    }
-    const errs = new Set([...((d.covers && d.covers.errors) || []), ...((old.covers && old.covers.errors) || [])]);
-    d.covers = Object.assign({}, d.covers, { errors: [...errs] });
-    O.docs.add({ id: old.id, rev: old.rev, title: a.title || old.title, kind: 'interface', terminal: d.terminal, code: old.code || code, covers: old.covers || {}, sections: [], aliasOf: d.id, aliasSection: anchor, aliasSections });
-  }
-  function registerAliases() {
-    for (const d of O.docs.list()) {
-      if (d.aliasOf || !d.absorbs) continue;
-      for (const a of d.absorbs) absorb(d, a);
-    }
-  }
-  D.registerAliases = registerAliases;
-
   H.addModule({
     name: 'ops-docs',
     order: 96,
     headless: true,
     label: 'Indexing documentation',
-    lateInit() {
-      registerAliases();
-      let tries = 0;
-      // Note: generated manuals may register on early ticks; aliases are re-applied until the docs set is stable.
-      const off = O.onTick('record', () => { tries++; registerAliases(); if (tries > 6) off(); }, 99, 'docs-alias');
-      if (O.native && O.native.declare) O.native.declare('record:docs-alias', 'runtime', 'Registers alias documents for absorbed interface manuals at boot, then unregisters; issues no station commands.', 'content');
-    },
+    // Note: no boot work remains; folded interface pages leave no alias documents (A55).
   });
 })();
 } catch (e) { __halcyonFileError("86a-ops-docs.js", e); } }

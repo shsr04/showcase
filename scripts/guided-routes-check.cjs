@@ -147,6 +147,136 @@ async function runNegative(gi) {
   }
 }
 
+// Note: F3 valid power loss (RED/GREEN): the leaf's supplying breaker is opened through the ordinary breaker call; the healthy-looking leaf must stay shut, name the missing actuator power and the breaker with its control location, stop the capsule, and the remedy (closing that breaker from the power terminal) must reopen the gate. Reachability of the control with the whole gate row solid is planned from both sides.
+async function runPower(gi) {
+  for (const phase of ['control', 'loss', 'restored']) {
+    const W = await boot();
+    const H = W.H, O = W.O, R = W.R, th = H.C.GATE_THETA[gi], sG = th * R, tag = H.C.GATE_TAGS[gi], name = H.C.GATE_NAMES[gi], part = 'bnd.gate_' + tag + '_door_1';
+    const T = 'term.power.prog', run = (sec) => { for (let k = 0; k < sec * 12; k++) for (let i = 0; i < 5; i++) W.frame(1 / 60, false); };
+    const cid = O.power.circuitOf(part), cb = O.power.circuit(cid).feeder;
+    let rOpen = null;
+    if (phase !== 'control') { rOpen = O.dispatch.call(cb, 'open', {}, { terminal: T }); run(30); }
+    if (phase === 'restored') { const rc = O.dispatch.call(cb, 'close', {}, { terminal: T }); run(30); check(name + ' restored: close accepted from ' + T, !!(rc && rc.ok), rc && rc.error); }
+    const b0 = O.atmo.boundary(part), rows = H.structure.gatePanelRows(gi, th), rowOf = (k) => (rows.find((r) => r[0] === k) || [])[1];
+    log('\n=== POWER ' + name + ' phase=' + phase + ' breaker=' + cb + ' ===');
+    log('  boundary: ' + JSON.stringify(b0)); log('  panel rows: ' + JSON.stringify(rows));
+    const pts = []; for (let d = -20; d <= 20; d += 0.5) pts.push({ s: sG + d, y: 0, rho: R });
+    W.place(pts[0], 0);
+    const w = W.walk(pts, { maxSec: 70 });
+    const st = W.doorState('structure-gate-' + gi + '-1'), ds = W.wrap(W.cur().s - sG), crossed = ds > 1.5;
+    log('  capsule end ds=' + ds.toFixed(1) + ' crossed=' + crossed + ' leaf=' + JSON.stringify(st));
+    if (phase === 'control') {
+      check(name + ' control: breaker closed, leaf powered, no SUPPLY row, capsule crosses', b0.powered === true && !b0.supply && !rows.some((r) => r[0] === 'SUPPLY') && crossed && w.ok, { powered: b0.powered, crossed });
+    } else if (phase === 'loss') {
+      check(name + ' loss: breaker open accepted (ordinary dispatch)', !!(rOpen && rOpen.ok), rOpen && rOpen.error);
+      check(name + ' loss: leaf reports no actuator power (powered false, mode still auto)', b0.powered === false && b0.mode === 'auto', { powered: b0.powered, mode: b0.mode });
+      check(name + ' loss: boundary supply names the feeder breaker ' + cb + ' (open) and where its control is', !!b0.supply && b0.supply.breaker === cb && b0.supply.breakerState === 'open' && !!b0.supply.control && /SWITCHGEAR/.test(b0.supply.control.room), b0.supply);
+      check(name + ' loss: panel LEAVES says NO ACT. POWER, SUPPLY names the breaker, CB AT names the room', rowOf('LEAVES') === 'NO ACT. POWER' && /^CB S\d\/[A-Z]+/.test(rowOf('SUPPLY') || '') && /SWITCHGEAR/.test(rowOf('CB AT') || ''), rows);
+      check(name + ' loss: capsule did NOT cross (collision preserved), leaf stayed closed', !crossed && st.position < 0.05, { ds, pos: st.position });
+    } else {
+      check(name + ' restored: leaf powered again, no supply fault shown', b0.powered === true && !rows.some((r) => r[0] === 'SUPPLY') && rowOf('LEAVES') !== 'NO ACT. POWER', { powered: b0.powered });
+      check(name + ' restored: capsule crosses after the breaker is closed', crossed && w.ok, { ds, stalls: w.stalls.length });
+    }
+    if (phase === 'loss') {
+      // Note: remedy reachability: every leaf of the sector's bus is solid, the Ring Deck must still connect each gate side to the power terminal stand point.
+      const gates = []; for (let k = 0; k < 12; k++) if (O.power.circuitOf('bnd.gate_' + H.C.GATE_TAGS[k] + '_door_1') === cid) gates.push(k);
+      W.solidGates = gates;
+      const t = O.term.get(T), c = H.geo.toCyl(t.stand), goal = { s: c.theta * R, y: c.y, rho: c.rho };
+      for (const side of [-1, 1]) {
+        const from = { s: sG + side * 12, y: 0, rho: R }, t0 = Date.now();
+        const r = W.plan(from, { s: goal.s, y: 0, rho: R }, { cell: 1, yBand: [-12, 12], goalRho: R, tol: 1, maxExpand: 1.5e6 });
+        log('  reach ' + T + ' from gate ' + name + ' side ' + (side < 0 ? 'A' : 'B') + ' with gates ' + gates.map((k) => H.C.GATE_NAMES[k]).join(',') + ' solid: ' + (r.ok ? 'path ' + r.length.toFixed(0) + ' m' : r.reason + ' nearest ' + JSON.stringify(r.nearest)) + ' (' + (Date.now() - t0) + ' ms)');
+        // Attention: the enclosed ring cell (side B for A1: Sector 1 between A1 and A2) has no reachable breaker control; recorded as GAP, accepted limit E-018 (user), not a pass or a silent skip.
+        if (r.ok) check(name + ' loss: power terminal reachable from side ' + (side < 0 ? 'A' : 'B') + ' without crossing the unpowered gates', true, r.length.toFixed(0) + ' m');
+        else log('GAP (accepted limit E-018) ' + name + ' loss: power terminal NOT reachable from side ' + (side < 0 ? 'A' : 'B') + ' (' + r.reason + '): the occupied ring cell is enclosed by unpowered gates; battery-backed local release is item C-032 after the Checkpoint 2 Review, nothing implemented here');
+      }
+      W.solidGates = null;
+    }
+    check(name + ' ' + phase + ': no engine errors', H.errors.length === W.errorsBefore, H.errors.slice(0, 3));
+  }
+}
+
+// Note: sprint-speed gate crossing (spec F3/H1 + A-series speed rule): healthy auto gate A1, sprinting capsule on both halves of the main leaf, every plant tick phase, 30 and 60 fps, emulated worker bridge lag. 14 m/s (the real sprint) must pass everywhere; 22 m/s is an informational baseline (patched constant in the vm, expected to fail in some phases; H12 owns that).
+async function runSpeed(speed, strict) {
+  const fails = [], rows = [];
+  for (const dt of [1 / 60, 1 / 30]) for (const lag of [0, 0.1]) for (const y of [-1.5, 1.5]) for (const phase of [0, 0.0625, 0.125, 0.1875]) {
+    const W = await boot(speed === 14 ? {} : { sprintSpeed: speed });
+    const r = W.sprintCross({ gi: 0, y, speed, dt, phase, lag, approach: speed > 14 ? 120 : 90 });
+    const row = { speed, fps: Math.round(1 / dt), lagMs: lag * 1000, lane: y, tickPhase: phase, passed: r.passed, minSpeed: +r.minSpeed.toFixed(1), speedAtGate: r.speedAtGate === undefined ? null : +r.speedAtGate.toFixed(1), openMarginM: r.openMargin === undefined ? null : +r.openMargin.toFixed(1), end: r.end };
+    rows.push(row); log('  ' + JSON.stringify(row));
+    if (!r.passed || r.minSpeed < 0.75 * speed) fails.push(row);
+  }
+  const n = rows.length, worst = rows.reduce((a, r) => (r.openMarginM !== null && r.openMarginM < a ? r.openMarginM : a), Infinity);
+  log('speed ' + speed + ' m/s: ' + (n - fails.length) + '/' + n + ' crossings passed without slowing below 75 percent of speed; smallest open margin ' + worst + ' m');
+  if (strict) check('A1 sprint ' + speed + ' m/s: healthy gate passes in all ' + n + ' cases (30/60 fps x lag 0/100 ms x 2 lanes x 4 tick phases)', fails.length === 0, fails.slice(0, 4));
+  else log('INFO (not asserted) A1 sprint ' + speed + ' m/s: ' + fails.length + ' of ' + n + ' cases blocked or slowed' + (fails.length ? ': ' + JSON.stringify(fails.slice(0, 6)) : ''));
+}
+
+// Note: Home Core exits (spec F1, H1): from the cabin C-09 doorway both supported exits to the Ring Deck are walked with the real capsule: the stairs (planned over the 60 steps) and the lift (a registered interaction: walk into its reach, activate through H.interact, then walk on from the arrival point). Times at 2.4 m/s; lift wait is the interaction itself (instant teleport pair, no cab model).
+async function runHomeCore() {
+  for (const exit of ['stairs', 'lift']) {
+    const W = await boot(), H = W.H, O = W.O, R = W.R, FR = H.C.HOME_CORE.floorRho;
+    const cabin = resolveStop(W, 'place:home-cabin').p, lane = resolveStop(W, 'lane:portal-exit').p, ops = resolveStop(W, 'walk:lane:term.ops.main').p, opsT = resolveStop(W, 'term.ops.main').p;
+    log('\n=== HOME CORE EXIT: ' + exit + ' ===');
+    const mark = R + 0.3;
+    let pts = [], doors = [], len = 0, tMark, tLift;
+    const addPlan = (a, b, coarse) => { const r = W.plan(a, b, { cell: coarse ? 1 : 0.2, yBand: coarse ? [-12, 12] : undefined, goalRho: b.rho, tol: coarse ? 1 : 0.6, maxExpand: 1.5e6 }); return r; };
+    W.place(cabin, 0);
+    let legs = [];
+    if (exit === 'stairs') {
+      const r = addPlan(cabin, lane, false);
+      check('Home Core ' + exit + ': grid path cabin -> Ring Deck exit lane', r.ok, r.ok ? { m: +r.length.toFixed(0), doors: r.doors } : r.reason);
+      if (!r.ok) continue;
+      const w = W.walk(r.points, { maxSec: 600, markRho: mark });
+      log('  cabin -> Ring Deck lane: ' + w.gameSec + ' s, reached the deck (rho<=R+0.3) at ' + (w.tMark === undefined ? '-' : (w.tMark / 60).toFixed(1)) + ' s, path ' + r.length.toFixed(0) + ' m, doors ' + r.doors.join(','));
+      for (const [id, d] of w.doors) log('  door ' + id + ': near ' + (d.tNear === undefined ? '-' : (d.tNear / 60).toFixed(1)) + 's pass ' + (d.tPass === undefined ? '-' : (d.tPass / 60).toFixed(1)) + 's closedWithin1.2m=' + ((d.closedNearFrames || 0) / 60).toFixed(2) + 's openAtPass=' + d.openAtPass);
+      check('Home Core stairs: walked to the Ring Deck with the real capsule, no stall, no fall, deck reached', w.ok && w.tMark !== undefined, { sec: w.gameSec, stalls: w.stalls.length, falls: w.falls });
+      legs.push(w);
+    } else {
+      const it = H.interact.list.find((d) => d.id === 'ring-portal-lift-core'), ia = H.interact.list.find((d) => d.id === 'ring-portal-lift-deck');
+      check('Home Core lift: both lift interactions are registered (core and deck side)', !!it && !!ia, { core: !!it, deck: !!ia });
+      if (!it || !ia) continue;
+      // Note: candidate stand points = every 0.25 m cell on the Home Core floor where the lift interaction's own test answers (eye 1.6 m above the floor), nearest to the cabin first.
+      const eye = (p) => H.geo.cyl(p.s / R, p.y, p.rho - 1.6), cands = [];
+      const sP = H.C.HOME_CORE.portal.theta * R;
+      for (let ds = 0; ds <= 30; ds += 0.25) for (let y = -15; y <= 15; y += 0.25) { const p = { s: sP + ds, y, rho: FR }; /* Note: interior points only (all 8 neighbours 0.8 m away also answer), so the planner tolerance cannot end outside the reach. */ if (it.test(eye(p)) && [[0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8], [0.57, 0.57], [-0.57, 0.57], [0.57, -0.57], [-0.57, -0.57]].every(([a, b]) => it.test(eye({ s: p.s + a, y: p.y + b, rho: FR })))) cands.push(p); }
+      check('Home Core lift: the lift interaction answers on the Home Core floor', cands.length > 0, cands.length);
+      let chosen = null, r = null;
+      cands.sort((a, b) => Math.hypot(a.s - cabin.s, a.y - cabin.y) - Math.hypot(b.s - cabin.s, b.y - cabin.y));
+      for (const c of cands.slice(0, 40)) { if (!W.free(c.s, c.y, FR)) continue; r = addPlan(cabin, c, false); if (r.ok) { chosen = c; break; } }
+      check('Home Core lift: grid path cabin -> a standing point inside the lift reach', !!chosen, chosen ? { m: +r.length.toFixed(0), at: { s: +(chosen.s - sP).toFixed(1), y: chosen.y }, doors: r.doors } : 'no reachable candidate');
+      if (!chosen) continue;
+      const w1 = W.walk(r.points, { maxSec: 600 });
+      const near = it.test(eye(W.cur()));
+      log('  cabin -> lift reach: ' + w1.gameSec + ' s, ' + r.length.toFixed(0) + ' m, doors ' + r.doors.join(',') + ', interaction offered=' + !!near + (near ? ' "' + near.prompt + '"' : ''));
+      check('Home Core lift: walked to the lift with the real capsule and the interaction is offered', w1.ok && !!near, { sec: w1.gameSec, stalls: w1.stalls.length, near: !!near });
+      const before = W.cur(); it.activate();
+      for (let i = 0; i < 30; i++) W.frame(1 / 60, false);
+      const after = W.cur();
+      log('  lift activated: Home Core (rho ' + before.rho.toFixed(2) + ') -> (rho ' + after.rho.toFixed(2) + ', s+' + (after.s - sP).toFixed(1) + ', y ' + after.y.toFixed(1) + '), wait 0.0 s (instant interaction, no cab model)');
+      check('Home Core lift: arrives on the Ring Deck (rho within 0.3 of R_FLOOR), grounded', Math.abs(after.rho - R) < 0.3 && H.player.grounded, { rho: after.rho });
+      const back = ia.test(eye({ s: after.s, y: after.y, rho: R }));
+      log('  deck-side lift interaction at arrival: ' + (back ? '"' + back.prompt + '"' : 'not in reach (fine, the return lift is a few metres away)'));
+      const r2 = W.plan(after, lane, { cell: 1, yBand: [-26, 12], goalRho: lane.rho, tol: 1, maxExpand: 1.5e6 }); // Note: the lift arrival lies at |y| 20, outside the usual walkway band.
+      check('Home Core lift: Ring Deck path from the lift arrival to the Ops walkway lane', r2.ok, r2.ok ? { m: +r2.length.toFixed(0), doors: r2.doors } : r2.reason);
+      if (!r2.ok) continue;
+      const w2 = W.walk(r2.points, { maxSec: 600 });
+      log('  lift arrival -> walkway lane: ' + w2.gameSec + ' s, ' + r2.length.toFixed(0) + ' m; total cabin -> lane ' + (w1.gameSec + w2.gameSec).toFixed(1) + ' s');
+      check('Home Core lift: walked from the arrival to the lane, no stall, no fall', w2.ok, { stalls: w2.stalls.length, falls: w2.falls });
+      legs.push(w1, w2);
+    }
+    // Note: both exits then continue on the same walkway to the A1 gate and the Ops terminal.
+    const rr = addPlan(W.cur(), ops, true), r3 = rr.ok ? addPlan(ops, opsT, false) : rr;
+    check('Home Core ' + exit + ': onward grid path to Operations over A1', rr.ok && r3.ok, rr.ok ? (r3.ok ? { m: +(rr.length + r3.length).toFixed(0) } : r3.reason) : rr.reason);
+    if (rr.ok && r3.ok) {
+      const w3 = W.walk(rr.points.concat(r3.points), { maxSec: 1200 });
+      log('  walkway -> Ops terminal: ' + w3.gameSec + ' s, ' + (rr.length + r3.length).toFixed(0) + ' m, slowest door wait ' + Math.max(0, ...[...w3.doors.values()].map((d) => (d.closedNearFrames || 0) / 60)).toFixed(2) + ' s');
+      check('Home Core ' + exit + ': ' + 'onward walk to Operations ok', w3.ok, { stalls: w3.stalls.length, falls: w3.falls });
+    }
+    check('Home Core ' + exit + ': no engine errors', H.errors.length === W.errorsBefore, H.errors.slice(0, 3));
+  }
+}
+
 // Note: F2 register check: every listed id exists with the facility, room and sector (index+1) the spec names; below-deck destinations carry their Ring Deck portal label.
 const F2 = [
   ['term.ops.main', 1, 'Operations Centre', 'OPERATIONS'], ['term.comms.prog', 1, 'Operations Centre', 'COMMS'], ['term.flight.prog', 1, 'Operations Centre', 'FLIGHT DIRECTOR'], ['term.computers.prog', 1, 'Operations Centre', 'SECTOR COMPUTERS'],
@@ -211,10 +341,10 @@ async function runPersist() {
 
 (async () => {
   const want = process.argv.slice(2);
-  if (want.includes('persist')) await runPersist(); else if (want.includes('register')) await runRegister(); else if (want.includes('negative')) { for (const gi of [0, 11]) await runNegative(gi); } else
+  if (want.includes('persist')) await runPersist(); else if (want.includes('register')) await runRegister(); else if (want.includes('homecore')) { await runHomeCore(); } else if (want.includes('speed')) { log('\n=== SPEED A1 ==='); await runSpeed(14, true); await runSpeed(22, false); } else if (want.includes('power')) { await runPower(0); } else if (want.includes('negative')) { for (const gi of [0, 11]) await runNegative(gi); } else
   for (const def of LEGS) if (want.length ? (want.includes('extra') ? def.extra : want.some((q) => def.name.toLowerCase().includes(q.toLowerCase()))) : !def.extra) await runLeg(def);
   log('\nfailures: ' + failures);
   // Note: a filtered run never overwrites the full log.
-  fs.writeFileSync(path.join(__dirname, want.includes('extra') ? 'guided-routes-check.extra.log' : want.includes('negative') ? 'guided-routes-check.negative.log' : want.length ? 'guided-routes-check.partial.log' : 'guided-routes-check.log'), out.join('\n') + '\n');
+  fs.writeFileSync(path.join(__dirname, want.includes('extra') ? 'guided-routes-check.extra.log' : want.includes('negative') ? 'guided-routes-check.negative.log' : want.includes('power') ? 'guided-routes-check.power.log' : want.includes('speed') ? 'guided-routes-check.speed.log' : want.includes('homecore') ? 'guided-routes-check.homecore.log' : want.length ? 'guided-routes-check.partial.log' : 'guided-routes-check.log'), out.join('\n') + '\n');
   process.exitCode = failures ? 1 : 0;
 })().catch((e) => { console.error(e.stack); process.exitCode = 2; });

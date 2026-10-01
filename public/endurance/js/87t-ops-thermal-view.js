@@ -117,7 +117,20 @@ window.__halcyonFile = "87t-ops-thermal-view.js";
   const controlInfo = (id) => { const c = id ? safe(() => O.controls.get(id), null) : null; return c ? { id, legend: c.legend || id, label: c.label || id, room: c.location && c.location.room || null, station: c.station || null, progTerminal: c.progTerminal || null } : { id, legend: id, label: id, room: null, station: null, progTerminal: null }; };
 
   // ------------------------------------------------------------ entries
-  function observe(term, id, field) { return sampleView(safe(() => O.equip.observe(id, field, { terminal: term }), null)); }
+  // Note: last good sample per terminal/device/field; once the path is lost it shows as stale (Last sample), never as current or absent.
+  const lastSeen = new Map();
+  function observe(term, id, field) {
+    const r = safe(() => O.equip.observe(id, field, { terminal: term }), null);
+    const key = term + '|' + id + '|' + field;
+    if (r && r.reachable && r.sample && r.sample.quality !== 'none') {
+      lastSeen.set(key, { v: r.sample.v, t: r.sample.t, src: r.sample.src });
+      if (lastSeen.size > 600) lastSeen.delete(lastSeen.keys().next().value);
+      return sampleView(r);
+    }
+    const last = lastSeen.get(key) || null;
+    if (last && !(r && r.sample)) return sampleView({ reachable: !!(r && r.reachable), sample: Object.assign({}, last, { quality: 'stale' }) });
+    return sampleView(r);
+  }
   const linkName = (key, k) => 'Loop ' + key + (k.def.role === 'main' ? ' main link' : k.def.role === 'backup' ? ' backup link' : ' link');
   let opsNow = null;
   function lastOp(pred) { const l = (opsNow || []).filter(pred); return l.length ? l[l.length - 1] : null; }

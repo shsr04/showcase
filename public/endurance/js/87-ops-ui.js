@@ -2539,7 +2539,7 @@ window.__halcyonFile = "87-ops-ui.js";
   const renderDiagDef = (value, tag) => dv().renderDiagDef(value, tag);
   function heldHere(tid) {
     const best = new Map();
-    for (const d of OPS.docs.atTerminal(tid)) if (!d.aliasOf && (!best.has(d.id) || best.get(d.id).rev < d.rev)) best.set(d.id, d);
+    for (const d of OPS.docs.atTerminal(tid)) if ((!best.has(d.id) || best.get(d.id).rev < d.rev)) best.set(d.id, d);
     return [...best.values()];
   }
   // Note: the search itself is pure data in 86a-ops-docs.js (content.docs.search); this file renders its rows.

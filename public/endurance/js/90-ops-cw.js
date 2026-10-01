@@ -733,9 +733,8 @@ window.__halcyonFile = "90-ops-cw.js";
     if (others.length) out.push('OTHER MEMBERS', ...others);
     return out.filter(Boolean).join('\n');
   }
-  function errorSheet() {
-    return 'ERROR CODES\n' + O.diag.defs().filter((d) => d.owner === 'cw').sort((a, b) => a.code.localeCompare(b.code)).map((d) => [d.code, d.semantics || d.title, d.causes && d.causes.length ? 'Inspect for ' + d.causes.join('; ') + '.' : 'Inspect the reported device and its service prerequisites.'].join('\n')).join('\n\n');
-  }
+  // Note: the page lists the registered C&W codes as structured entries, not as a legacy text sheet.
+  const errorCodes = () => O.diag.defs().filter((d) => d.owner === 'cw').map((d) => d.code).sort();
   function defineDocs() {
     const list = CODES.map((c) => DEF[c].cls.toUpperCase() + ' · ' + DEF[c].label + ' · ' + DEF[c].text).join('\n');
     const sections = [
@@ -781,7 +780,7 @@ Hull airlocks are not monitored for ΔP/Δt. Saved threshold changes load at the
         DS(4, 'Annunciation and acknowledge', `A new alarm flashes its lamp. EMERGENCY repeats a two-tone horn and WARNING a pulsed low chord until acknowledged; each new CAUTION sounds one soft chime. Press a C&W ACKNOWLEDGE button (Operations Centre desk, Alternate Operations, Haven A): cw_acknowledge silences tones, steadies lamps and darkens cleared lamps. A later-cleared lamp goes dark at the next cw_annunciation cycle. Higher-class repeats and new alarms flash again. Event alarms go dark once acknowledged.`),
         DS(5, 'Sensors and areas', `Compartment alarms use sensor posts read over the C&W hardwired loop, independent of the data network. FIRE comes from fire.panel detector heads on the panel loop; the panel and detectors run on their own battery (about 24 h), independent of sector buses (FIRE-SAFETY §2). Detector alarms include compartment, detector ID, sensed condition and time; CONFIRMED means a second criterion agrees. Smoke may alarm neighbouring volumes; the alarm does not locate its source. An NH3 alarm is ATM, not FIRE. A dead panel raises one C&W SENSOR LOST while retaining FIRE channels in condition. Dose rate comes from the occupied compartment monitor. A source that stops reporting leaves its last alarm condition unknown, not clear.`),
         DS(6, 'Independent power', `The annunciator has its own battery charged from bus s1 (${CHARGER_KW} kW). On charger loss it works about 24 h (E-CW-0902); below 10 % it raises E-CW-0903. At 0 %, lamps, tones and C&W programs stop. Empty recharge takes about 12 h. Sensor posts use their sector buses; a dead bus raises C&W SENSOR LOST for its compartments.`),
-        DS(7, 'Error codes', errorSheet(), true),
+        Object.assign(DS(7, 'Error codes', ''), { errors: errorCodes() }),
         DS(8, 'Methods and members (CW_CTL, CW_LOOP, CW_ANN)', memberTable(), true),
       ];
     // Note: keep the short source lines as independent schematic entries.

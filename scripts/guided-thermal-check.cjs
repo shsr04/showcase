@@ -87,7 +87,15 @@ async function main() {
     // ---- generality: break the healthy A link; loop A gets the same controller-silent diagnosis with no code path of its own
     ev(`H.ops.services.damage('mod.link_a', 1, { event: 'check-generic' })`);
     const SA = ev(`H.ops.thermview.summary('term.thermal.prog')`).loops.find((l) => l.key === 'A');
-    ok('loop A after its link module is destroyed: controller silent, loop samples fresh, link condition Unknown, same wording as B', !SA.controllerPath.has && SA.samples.flow.fresh && SA.links[0].observed.state === 'Unknown' && /does not show which/.test(SA.diagnosis.join(' ')) && SA.state === 'no controller reply', [SA.state, SA.diagnosis]);
+    ok('loop A after its link module is destroyed: controller silent, loop samples fresh, link condition Unknown, same wording as B', SA.controllerPath.has && !SA.controllerPath.reachable && SA.samples.flow.fresh && SA.links[0].observed.state === 'Unknown' && /does not show which/.test(SA.diagnosis.join(' ')) && SA.state === 'no controller reply', [SA.state, SA.diagnosis]);
+    // Note: stale-controller path: A answered earlier (sampled up); once unreachable the view keeps that sample as Last sample, never current and never absent.
+    ok('previously sampled, now unreachable controller: Last sample (stale, not fresh, not reachable) with its old value and age', SA.controllerPath.has && SA.controllerPath.text === 'up' && SA.controllerPath.quality === 'stale' && !SA.controllerPath.fresh && Number.isFinite(SA.controllerPath.age) && /last sample: up, .* old/.test(SA.diagnosis.join(' ')), [SA.controllerPath, SA.diagnosis[0]]);
+    ok('stale controller sample never makes the link Passing nor the loop responding', SA.links[0].observed.state === 'Unknown' && SA.state === 'no controller reply', [SA.links[0].observed.state, SA.state]);
+    ok('a controller never sampled (B) still shows no sample rather than an invented one', ev(`H.ops.thermview.summary('term.thermal.prog')`).loops.find((l) => l.key === 'B').controllerPath.has === false, null);
+    {
+      const txt = ev(`H.opsThermalUi.mount('term.thermal.prog', { view: 'all' })`).text;
+      ok('rendered samples table labels the stale controller row Last sample', /Controller · link_status/.test(txt) && /Last sample/.test(txt), txt.length);
+    }
     ok('association of the damaged module reaches loop A through the registry', ev(`H.ops.thermview.get('mod.link_a').matches.map((m) => m.loop).join()`) === SA.loop, null);
     // ---- worker read path (structured clone) and per-link recorded check (separate from controller reachability)
     {
@@ -139,7 +147,7 @@ async function main() {
       ok('seeded: automatic replace job fails with E-STO-0303 naming stores.locker_a.link_03', !!fr && fr.code === 'E-STO-0303' && fr.requested === 'stores.locker_a.link_03' && /link_03 not found/.test(fr.detail), fr);
       const job = ev3(`H.ops.op.list((o) => o.member === 'replace_module')[0]`);
       ok('seeded: the failed job is the automatic link_recovery run of controller B (not a player press)', job && job.status === 'failed' && job.error.code === 'E-STO-0303' && job.origin.binding.startsWith('link_recovery:thermal.controller_b') && job.origin.terminal === null, job && job.origin);
-      ok('seeded: restoration op E-LINK-0217 is shown for controller B and loop B stays controller-silent', b.restoration && b.restoration.op.code === 'E-LINK-0217' && b.restoration.op.status === 'failed' && b.controllerPath.has === false, b.restoration && b.restoration.op);
+      ok('seeded: restoration op E-LINK-0217 is shown for controller B and loop B stays controller-silent', b.restoration && b.restoration.op.code === 'E-LINK-0217' && b.restoration.op.status === 'failed' && !b.controllerPath.reachable && !b.controllerPath.fresh, b.restoration && b.restoration.op);
       ok('seeded: only the requested link carries the failed retrieval; A/C/D never do', b.links.filter((k) => k.failedRetrieval).length === 1 && ev3(`H.ops.thermview.summary('term.robotics.prog')`).loops.filter((l) => l.key !== 'B').every((l) => l.links.every((k) => !k.failedRetrieval)), null);
       ok('seeded: spare record still names link_03 in the binding (not rewritten by the failure)', b.links.find((k) => k.failedRetrieval).spare.id === 'stores.locker_a.link_03', null);
     } finally { w3.close(); }

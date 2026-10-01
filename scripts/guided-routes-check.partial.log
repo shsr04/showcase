@@ -1,9 +1,0 @@
-
-=== PERSIST gate boundary states across save/restore ===
-PASS persist: F2 closed through dispatch is accepted :: true
-PASS persist: F2 closed gate is sealed before saving :: {"mode":"closed","sealed":true,"membrane":0,"leafMode":"closed","leafPos":0}
-PASS persist: restored world keeps F2 closed and sealed (no silent reopening) :: {"before":{"mode":"closed","sealed":true,"membrane":0,"leafMode":"closed","leafPos":0},"after":{"mode":"closed","sealed":true,"membrane":0,"leafMode":"closed","leafPos":0}}
-PASS persist: restored world keeps default A1 in auto, stowed, unsealed (no pre-opening, no new lock) :: {"before":{"mode":"auto","sealed":false,"membrane":1,"leafMode":"auto","leafPos":0},"after":{"mode":"auto","sealed":false,"membrane":1,"leafMode":"auto","leafPos":0}}
-PASS persist: resume does not advance the clock :: {"saved":122,"restored":122}
-
-failures: 0

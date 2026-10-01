@@ -34,8 +34,10 @@ window.__halcyonFile = "83-ops-plant.js";
   const setting = (type, unit, doc, x) => Object.assign({ kind: 'setting', type, unit, doc }, x || {});
   const op = (params, result, doc, x) => Object.assign({ kind: 'op', params, result, doc }, x || {});
   const par = (type, required, doc, x) => Object.assign({ type, required, doc }, x || {});
+  // Note: folded interfaces are documented under a canonical service page (A55); they carry no IF- manual id.
+  const FOLDED = new Set(['THM_CTL', 'THM_LOOP', 'PUMP_CTL', 'PWR_CB', 'PWR_BUS', 'PWR_STORE', 'PWR_CABLE']);
   function iface(code, title, doc, members, refs) {
-    return ops.catalog.define({ code, version: 1, title, doc, manual: MAN(code), manualRev: 1, owner: 'plant', refs: refs || [], members });
+    return ops.catalog.define({ code, version: 1, title, doc, manual: FOLDED.has(code) ? null : MAN(code), manualRev: 1, owner: 'plant', refs: refs || [], members });
   }
 
   // ================================================================ diagnostics (PLANT codes: observed conditions, not causes)
@@ -1121,6 +1123,8 @@ window.__halcyonFile = "83-ops-plant.js";
     datahall_a: [[18, -7.5], [1, -14], [35, -14], [6.5, -3.5], [29.5, -3.5], [10, -11.5], [26, -11.5], [1, -7]],
     datahall_d: [[20.5, -11.5], [1, -3.5], [39, -3.5], [9, -11.5], [28, -3.5], [39, -14], [14.5, -3.5], [1, -14]],
   };
+  // Note: A30 widened every deck hall by 2.5 m (30-ring.js HALL_W); back bands start 2.5 m deeper, so depth, fire stations and seats of deck and deck-room zones shift outward by this.
+  const HALL_ADD = 2.5, ySh = (y, d) => (d.kind === 'deck' || d.kind === 'droom' ? y + Math.sign(y) * HALL_ADD : y);
   const ZONE_KEYS = Object.keys(ZDEF);
   const ZLIST = [];
   const ZBY = {}; // Note: compartment id → zone record.
@@ -1131,8 +1135,8 @@ window.__halcyonFile = "83-ops-plant.js";
       const d = ZDEF[key], s = d.s();
       const z = { key, cid: key.startsWith('pipeway_') ? 'atm.pipeway.' + key.slice(8) : 'atm.room.' + key, label: d.label, kind: d.kind, fuel: d.fuel, mist: !!d.mist, loop: d.loop || null };
       let s0, s1, y0, y1, r0, r1, floorRho, h, entryS, entryY;
-      if (d.kind === 'deck') { s0 = s - d.ls; s1 = s + d.ls; const ya = d.side * 15.5, yb = d.side * (15.5 + d.D); y0 = Math.min(ya, yb); y1 = Math.max(ya, yb); h = d.h; floorRho = C.R_FLOOR; entryS = s + d.entry; entryY = d.side * 17; }
-      else if (d.kind === 'droom') { s0 = s + d.u0; s1 = s + d.u1; const ya = d.side * (15.5 + 8), yb = d.side * (15.5 + d.D); y0 = Math.min(ya, yb); y1 = Math.max(ya, yb); h = d.h; floorRho = C.R_FLOOR; entryS = (s0 + s1) / 2; entryY = d.side * 24.5; }
+      if (d.kind === 'deck') { s0 = s - d.ls; s1 = s + d.ls; const ya = d.side * 15.5, yb = d.side * (15.5 + d.D + HALL_ADD); y0 = Math.min(ya, yb); y1 = Math.max(ya, yb); h = d.h; floorRho = C.R_FLOOR; entryS = s + d.entry; entryY = d.side * 17; }
+      else if (d.kind === 'droom') { s0 = s + d.u0; s1 = s + d.u1; const ya = d.side * (15.5 + 8 + HALL_ADD), yb = d.side * (15.5 + d.D + HALL_ADD); y0 = Math.min(ya, yb); y1 = Math.max(ya, yb); h = d.h; floorRho = C.R_FLOOR; entryS = (s0 + s1) / 2; entryY = d.side * (24.5 + HALL_ADD); }
       else if (d.kind === 'level') { s0 = s + d.u0; s1 = s + d.u1; const ya = d.side * (15 - 17), yb = d.side * (15 - 30); y0 = Math.min(ya, yb); y1 = Math.max(ya, yb); h = 3; floorRho = FR_M; entryS = (s0 + s1) / 2; entryY = d.side * -3; }
       if (d.kind === 'pipe') {
         z.V = d.V; z.sector = d.sector; z.parent = cellOfS(s); z.floor = 100; z.rect = null; z.center = posAtS(s, 20, C.R_FLOOR + 6); z.station = null; z.area = 200;
@@ -1144,9 +1148,9 @@ window.__halcyonFile = "83-ops-plant.js";
         z.parent = d.parent || cellOfS((s0 + s1) / 2);
         z.sector = Math.floor((((((s0 + s1) / 2) % CIRC_M) + CIRC_M) % CIRC_M) / (CIRC_M / 6));
         z.center = posAtS((s0 + s1) / 2, (y0 + y1) / 2, floorRho);
-        z.station = d.stn ? posAtS(s + d.stn[0], d.stn[1], floorRho) : posAtS(entryS, entryY, floorRho);
+        z.station = d.stn ? posAtS(s + d.stn[0], ySh(d.stn[1], d), floorRho) : posAtS(entryS, entryY, floorRho);
         z.stationYaw = d.stn ? d.stn[2] : null;
-        z.seats = (SEATS[key] || []).map(([u, y]) => posAtS(s0 + u, y, floorRho));
+        z.seats = (SEATS[key] || []).map(([u, y]) => posAtS(s0 + u, ySh(y, d), floorRho));
         z.h = h;
       }
       // Note: HVAC exchange (m3/s) at design air changes per hour; wall conductance 3 W/m2K over the envelope.
@@ -1603,6 +1607,16 @@ window.__halcyonFile = "83-ops-plant.js";
     return null;
   }
   function bndPowered(b) { const d = REG.get(b.id); return d && d.load ? d.load.powered() : true; }
+  // Note: F3 supply identity of an unpowered part: its circuit, feeder breaker (with state and where its control is) and the first missing link, read from the real power model.
+  function supplyOf(id) {
+    const L = S.loads[id], c = L && S.circuits[L.circuit];
+    if (!c) return null;
+    const f = feederOf(L.circuit), st = brk(f).state, loc = ops.equip.get(f);
+    const why = S.cables[L.circuit] && S.cables[L.circuit].severed ? 'conductor severed' : st !== 'closed' ? 'breaker ' + st : !busEnergised(c.source) ? 'bus ' + c.source + ' not energised' : L.shed ? 'load shed' : 'no supply';
+    let ctl = null;
+    try { const t = ops.term.list().find((x) => (x.caps || []).includes('power')); if (t) ctl = { id: t.id, room: t.room, sector: t.sector + 1 }; } catch (e) { ctl = null; }
+    return { circuit: L.circuit, breaker: f, breakerState: st, bus: c.source, cause: why, area: loc && loc.location ? loc.location.area : null, room: loc && loc.location ? loc.location.room : null, control: ctl };
+  }
   // Note: FINAL-INT: boundary states aligned with BNDS for the per-tick loops, rebuilt when the state or the table is replaced.
   let bstC = null;
   function bstates() {
@@ -6492,7 +6506,7 @@ window.__halcyonFile = "83-ops-plant.js";
       const s = S.bnd[id];
       if (!s) return null;
       const pw = bndPowered(BNDS[BIDX[id]]);
-      return { requested: s.req, position: s.pos, sealed: partSealed(id), blocked: !!(s.stall || s.jam || !pw), powered: pw, operable: ops.equip.alive(id), mode: s.mode, cycles: s.cycles || 0, autoClosed: !!s.autoClosed, interlockHeld: !!s.ilk, jammed: !!s.jam };
+      return { requested: s.req, position: s.pos, sealed: partSealed(id), blocked: !!(s.stall || s.jam || !pw), powered: pw, operable: ops.equip.alive(id), mode: s.mode, cycles: s.cycles || 0, autoClosed: !!s.autoClosed, interlockHeld: !!s.ilk, jammed: !!s.jam, supply: pw ? null : supplyOf(id) };
     },
     // Note: local presence sensor of an auto leaf: the leaf controller requests open at once (no wait for the control phase); src separates walkers from robots.
     presence(id, on, src) {

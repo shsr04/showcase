@@ -64,7 +64,8 @@ function load(options = {}) {
   vm.runInContext('H.env = { eclipsePrep: 0, lampLevel: 1, sunFrac: 1 };', sandbox);
   const stubNames = JSON.stringify(STUB_NAMES.filter((n) => !['input', 'time', 'camera', 'status', 'env'].includes(n)));
   vm.runInContext(`for (const n of ${stubNames}) if (!H[n]) H[n] = __stubs.makeStub('H.' + n);`, sandbox);
-  L('08-physics.js');
+  // Note: options.sprintSpeed (m/s) patches ONLY the sprint constant in the vm copy of 08-physics (informational speed baselines, e.g. 22 m/s); the file on disk is untouched.
+  if (options.sprintSpeed) { const src = fs.readFileSync(path.join(DIR, '08-physics.js'), 'utf8'), pat = 'inp.sprint ? 14 :'; if (!src.includes(pat)) throw new Error('08-physics.js: sprint constant not found'); vm.runInContext(src.replace(pat, 'inp.sprint ? ' + Number(options.sprintSpeed) + ' :'), sandbox, { filename: path.join(DIR, '08-physics.js'), timeout: 120000 }); loaded.push('08-physics.js(sprint ' + options.sprintSpeed + ')'); } else L('08-physics.js');
   const manifest = fs.readFileSync(path.join(DIR, 'worker-manifest.js'), 'utf8');
   const workerFiles = JSON.parse(/__HALCYON_WORKER_FILES\s*=\s*(\[[^;]*\]);/.exec(manifest)[1]).filter((n) => n !== '00-namespace.js' && n !== '01-math.js');
   for (const n of workerFiles) L(n);

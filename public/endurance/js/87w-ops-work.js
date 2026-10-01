@@ -158,7 +158,9 @@ window.__halcyonFile = "87w-ops-work.js";
     roles: { target: 'Target', replacement: 'Spare', route: 'Route' },
     name(ctx) {
       const t = ctx.inputs.find((i) => i.role === 'target' || i.role === 'route');
-      if (ctx.op.member === 'replace_module' && t) return 'Replace ' + t.text + ' module';
+      // Note: equipment may declare a short generated workLabel (slots do); the registry label stays the long form.
+      const te = t && t.ref ? O.equip.get(t.ref) : null, tt = te && te.workLabel ? te.workLabel : t && t.text;
+      if (ctx.op.member === 'replace_module' && t) return 'Replace ' + tt + ' module';
       return (ctx.cat.verbs[ctx.op.member] || human(ctx.op.member)) + (t ? ' · ' + t.text : '');
     },
     // Note: mission orders run on the crawler named in the job run; other robot orders run on the called robot.

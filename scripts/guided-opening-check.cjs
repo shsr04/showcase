@@ -124,6 +124,8 @@ async function fresh(search, seed = 731) {
     parts.services.copies = parts.services.copies || {};
     for (const id of REMOVED) parts.services.copies[id] = [{ store: 'store.ops_servers', t: 1, ok: true }, { store: 'store.havend', t: 1, ok: true }];
     parts.services.lost = parts.services.lost || {};
+    // Note: an older save may also have marked the removed records as lost; lost() must not list them without a title.
+    for (const id of REMOVED) parts.services.lost[id] = 5;
     storage[key] = JSON.stringify(save);
     const before = A.ev('H.ops.clock.t');
     const back = createSimulation({ seed: 731, storage, search: '' });
@@ -131,6 +133,7 @@ async function fresh(search, seed = 731) {
       await back.init();
       const B = api(back);
       check('E4 restored legacy save: removed records are not registered, listed or readable', REMOVED.every((id) => B.ev(`H.ops.records.get(${JSON.stringify(id)})`) === null) && REMOVED.every((id) => !B.ev('H.ops.records.list().map((r) => r.id)').includes(id)), B.ev('H.ops.records.list().map((r) => r.id)').filter((id) => REMOVED.includes(id)));
+      check('E4 restored legacy save: lost() lists no removed record and every listed record has a title', JSON.stringify(B.ev('H.ops.recordStores.lost()')).length > 0 && B.ev('H.ops.recordStores.lost().every((r) => typeof r.title === "string" && r.title.length > 0)') && REMOVED.every((id) => !B.ev('H.ops.recordStores.lost().map((r) => r.id)').includes(id)), B.ev('H.ops.recordStores.lost()'));
       check('E5 resume neither advances nor repositions the world clock', Math.abs(B.ev('H.ops.clock.t') - before) < 1e-6, { saved: before, restored: B.ev('H.ops.clock.t') });
       check('E5 resumed world keeps the acknowledged state and listed trip (no re-raise, no re-ack)', B.ev('H.ops.cw.active().filter((a) => a.code === "TRIP").every((a) => a.acked === true)'), B.ev('H.ops.cw.active().map((a) => [a.code, a.acked])'));
     } finally { back.close(); }

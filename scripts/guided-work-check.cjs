@@ -23,6 +23,9 @@ async function scenarioClosed() {
     let rows = O.work.list({ terminal: TERM });
     const autoRow = rows.find((r) => r.operationId === autoOp.id);
     ok(autoRow && autoRow.controlId === null && /link_recovery/.test(autoRow.bindingId || ''), 'automatic recovery order has no control and names its automatic binding', autoRow && [autoRow.controlId, autoRow.bindingId]);
+    // Note: the registry name is long; the Work view shows a generated short slot label (role + loop).
+    ok(/^Replace Loop [A-D] (main-link|backup-link|link) module$/.test(autoRow.label), 'replace order uses the short generated slot label', autoRow.label);
+    ok(['b', 'b2', 'a', 'c', 'd'].map((k) => O.equip.get('comms.service_connection_' + k).workLabel).join() === 'Loop B main-link,Loop B backup-link,Loop A link,Loop C link,Loop D link', 'slot work labels for A/B/B2/C/D', null);
     ok(autoRow.state === 'failed' && autoRow.errorCode === 'E-STO-0303', 'failed obsolete-spare order shows E-STO-0303', autoRow.errorCode);
     O.controls.press('power.cb.s4.hull.close_button', { by: 'test' }, { hold: false });
     await w.jump(30);

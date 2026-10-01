@@ -464,6 +464,11 @@ window.__halcyonFile = "95-ops-controls.js";
         save: () => Object.fromEntries(STATIONS.filter((s) => s.damaged).map((s) => [s.id, { damaged: true }])),
         load(d) { for (const s of STATIONS) s.damaged = !!(d && d[s.id] && d[s.id].damaged); },
       });
+      // Note: the viewed marker (control id to the press event it stopped pulsing for) rides in the save as its own tolerant part; no schema change, and only markers matching the control's current press are kept.
+      OPS.persist.register('panelViewed', {
+        save: () => Object.fromEntries([...viewedAt].filter(([id, ev]) => { const s = OPS.controls && OPS.controls.state ? OPS.controls.state(id) : null; return s && s.last === ev; })),
+        load(d) { viewedAt.clear(); statusCache.clear(); for (const [id, ev] of Object.entries(d || {})) if (typeof ev === 'string') viewedAt.set(id, ev); },
+      });
     },
   });
 
@@ -635,6 +640,8 @@ window.__halcyonFile = "95-ops-controls.js";
       if (tries > 24) break;
       const why = footWhy(c, base, hw);
       if (why) { if (st.dbg.length < 40) st.dbg.push(why); continue; }
+      // Note: a fallback spot on the hall wall keeps 1.05 m beyond its edge clear of the room door centre line (door opening zone).
+      if (door && c.far && r && Math.abs(c.y - (r.y1 - 1.5 * r.inw)) < 1.0 && Math.abs(wrapD(c.s - door[0])) < hw + 1.05) { st.dbg.push('door-zone'); continue; }
       const box = { s: c.s, y: c.y, n: c.n, w: [-c.n[1], c.n[0]], hw, hd: HD, base };
       if (inBox(box, aStand[0], aStand[1], 0.5)) { st.dbg.push('stand'); continue; }
       tries++;

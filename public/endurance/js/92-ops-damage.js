@@ -60,21 +60,22 @@ window.__halcyonFile = "92-ops-damage.js";
   function footAlpha(fp) { const y = fp.pos[1], d = Number.isFinite(fp.d) ? fp.d : Math.sqrt(Math.max(0, RT * RT - y * y)); return Math.atan2(y, -d); }
   // Note: facility table mirrored from 30-ring.js DECKB (static layout; headless runs have no H.ring): s arc position, side ±1, facade |y| 15.5, depth D, height h.
   const segMid = (k) => (16 * k + 8) * DTH * C.R_FLOOR;
+  // Note: A30 hall widening mirrored from 30-ring.js (hall 5.5..10.5 m, back depth +2.5 m).
   const DECK = {
-    ops: { s: 122, side: 1, ls: 36, D: 18, h: 8.4, entry: -20, label: 'Operations Centre' },
-    commons: { s: segMid(0) - 135, side: -1, ls: 60, D: 19, h: 4.8, entry: 0, label: 'Crew Commons' },
-    science: { s: segMid(1) - 130, side: 1, ls: 64, D: 19, h: 4.8, entry: 0, label: 'Science Wing' },
-    observatory: { s: segMid(1) - 20, side: -1, ls: 22, D: 26, h: 7.6, entry: -12, label: 'Observatory' },
-    crops: { s: segMid(2) + 20, side: 1, ls: 62, D: 19, h: 6.2, entry: 0, label: 'Crop Bays' },
-    aqua: { s: segMid(2) + 20, side: -1, ls: 50, D: 19, h: 5.4, label: 'Aquaponics & Stores' },
-    mh1: { s: segMid(3) - 150, side: 1, ls: 34, D: 19, h: 11, label: 'Machine Hall 1' },
-    mh2: { s: segMid(3) - 70, side: 1, ls: 34, D: 19, h: 11, label: 'Machine Hall 2' },
-    pwr: { s: segMid(3) - 120, side: -1, ls: 24, D: 19, h: 13, label: 'Power Conditioning' },
-    switch: { s: segMid(3) - 50, side: -1, ls: 30, D: 19, h: 8, label: 'Switchgear & Storage' },
-    eclss: { s: segMid(4) - 95, side: 1, ls: 62, D: 19, h: 12, label: 'ECLSS-A · Air Revitalization' },
-    water: { s: segMid(4) - 100, side: -1, ls: 52, D: 19, h: 11, label: 'Water Recovery' },
-    fab: { s: segMid(5) - 120, side: 1, ls: 56, D: 19, h: 10, label: 'Fabrication Hall' },
-    hull: { s: segMid(5) + 30, side: -1, ls: 20, D: 19, h: 6.5, label: 'Hull Access' },
+    ops: { s: 122, side: 1, ls: 36, D: 20.5, h: 8.4, entry: -20, label: 'Operations Centre' },
+    commons: { s: segMid(0) - 135, side: -1, ls: 60, D: 21.5, h: 4.8, entry: 0, label: 'Crew Commons' },
+    science: { s: segMid(1) - 130, side: 1, ls: 64, D: 21.5, h: 4.8, entry: 0, label: 'Science Wing' },
+    observatory: { s: segMid(1) - 20, side: -1, ls: 22, D: 28.5, h: 7.6, entry: -12, label: 'Observatory' },
+    crops: { s: segMid(2) + 20, side: 1, ls: 62, D: 21.5, h: 6.2, entry: 0, label: 'Crop Bays' },
+    aqua: { s: segMid(2) + 20, side: -1, ls: 50, D: 21.5, h: 5.4, label: 'Aquaponics & Stores' },
+    mh1: { s: segMid(3) - 150, side: 1, ls: 34, D: 21.5, h: 11, label: 'Machine Hall 1' },
+    mh2: { s: segMid(3) - 70, side: 1, ls: 34, D: 21.5, h: 11, label: 'Machine Hall 2' },
+    pwr: { s: segMid(3) - 120, side: -1, ls: 24, D: 21.5, h: 13, label: 'Power Conditioning' },
+    switch: { s: segMid(3) - 50, side: -1, ls: 30, D: 21.5, h: 8, label: 'Switchgear & Storage' },
+    eclss: { s: segMid(4) - 95, side: 1, ls: 62, D: 21.5, h: 12, label: 'ECLSS-A · Air Revitalization' },
+    water: { s: segMid(4) - 100, side: -1, ls: 52, D: 21.5, h: 11, label: 'Water Recovery' },
+    fab: { s: segMid(5) - 120, side: 1, ls: 56, D: 21.5, h: 10, label: 'Fabrication Hall' },
+    hull: { s: segMid(5) + 30, side: -1, ls: 20, D: 21.5, h: 6.5, label: 'Hull Access' },
   };
   const YF = 15.5;
   // Note: point inside a deck building (centre s, half-length ls as in 30-ring wing()): u along the building (−0.5..0.5 of its length 2·ls), w across its depth (0 facade … 1 back wall), height h.
@@ -1287,7 +1288,7 @@ window.__halcyonFile = "92-ops-damage.js";
     skin: { t: SKIN.H, bhn: 150, rho: 7.85, c: 5.9, sy: SKIN.sy, E: 200e9, nu: 0.3, label: 'steel skin' },
     shell: { t: HW.tM, bhn: HW.bhn, rho: HW.rhoW, c: HW.cAl, sy: HW.sigY, E: HW.E, nu: 0.33, label: 'hull pressure wall' },
     ceil: { t: 0.001, bhn: 60, rho: 2.7, c: 5.1, sy: 100e6, E: 70e9, nu: 0.33, label: 'suspended ceiling panel' },
-    step: 0.5, tMax: 20, vRest: 4, packets: 160, keep: 40, pts: 24, hits: 96, seeds: 24, halls: [5.5, 8],
+    step: 0.5, tMax: 20, vRest: 4, packets: 160, keep: 40, pts: 24, hits: 96, seeds: 24, halls: [5.5, 10.5],
   };
   // Note: ECLSS-A hallway glazing (30-ring deckWing hall [5.5, 8] m, back-band room glass 0.12…3.15 m, door at u −40 ± 1.5 m).
   const HALL_GLASS = { eclss: { id: 'glass.window.eclss_hall', d: 8, h0: 0.12, h1: 3.15 } };
@@ -1371,7 +1372,8 @@ window.__halcyonFile = "92-ops-damage.js";
     BLD = Object.entries(DECK).map(([key, b]) => {
       const yF = b.side * YF, yB = b.side * (YF + b.D);
       const yH = b.side * (YF + PEN.halls[1]);
-      return { key, b, th: b.s / C.R_FLOOR, ya: Math.min(yF, yB), yb: Math.max(yF, yB), ceils: [{ h: 3.3, y0: Math.min(yF, yH), y1: Math.max(yF, yH) }, { h: b.h - 0.7, y0: Math.min(yH, yB), y1: Math.max(yH, yB) }], walls: [0, PEN.halls[0], PEN.halls[1], b.D].map((d) => ({ d, y: b.side * (YF + d) })), win: TG.has('glass.window.' + key) ? 'glass.window.' + key : null };
+      const yA = b.side * (YF + PEN.halls[0]);
+      return { key, b, th: b.s / C.R_FLOOR, ya: Math.min(yF, yB), yb: Math.max(yF, yB), ceils: [{ h: 3.3, y0: Math.min(yF, yA), y1: Math.max(yF, yA) }, { h: key === 'ops' ? 3.3 : Math.min(4.2, b.h - 0.65), y0: Math.min(yA, yH), y1: Math.max(yA, yH) }, { h: b.h - 0.7, y0: Math.min(yH, yB), y1: Math.max(yH, yB) }], walls: [0, PEN.halls[0], PEN.halls[1], b.D].map((d) => ({ d, y: b.side * (YF + d) })), win: TG.has('glass.window.' + key) ? 'glass.window.' + key : null };
     });
     return BLD;
   }
@@ -3196,7 +3198,7 @@ window.__halcyonFile = "92-ops-damage.js";
       S_(4, 'Leak response', 'Glazing: a single cracked pressure ply is a caution — the partner ply holds the load. Cap the cell with the sector vault gantry (GLS_SVC.cap_cells) before the crack grows or the second ply cracks. A leaking cell within reach of the deck (side glass up to 2.5 m) takes an interior patch kit from a safety station (holes ≤ 150 mm). Blown-out cells can only be capped.\nPipes (PIPE_SEG): the segment controller closes both isolation valves on a flow imbalance (5 s balance window, 10 s valve stroke) when auto_isolate is set and the valves have supply; the trapped volume still drains to the room floor and the utility-level sump. isolate / restore by hand. Small cracks (≤ 5 cm²) take a pipe clamp from a patch kit.\nCoolant loops: a pump running with less than 30 % of its fill seizes within about 10 min.'),
       S_(5, 'Pressure vessels', 'Cryogenic day tanks (LOX, LN2), the liquid CO2 bank and the propulsion tank modules are held cold by cryocoolers or refrigeration. Without cooling they warm and their pressure follows the liquid’s saturation pressure; the relief valve then vents boil-off (into the room for the ECLSS tanks — local oxygen enrichment near LOX vents — overboard for propulsion). A cryogenic relief that lifts for hours with its vent-stack heater unpowered ices shut. A vessel whose reliefs have all failed keeps rising to its burst pressure (4 × MAWP for the day tanks). VSL_MON.vent opens the remote vent valve, which bypasses a failed relief while its supply lasts.\nRupture: blast (TNT equivalence from the expansion energy) and 8–40 shell fragments; toughened glass breaks above ~9 kPa, doors deform above ~50 kPa; a person within tens of metres is at risk from fragments.'),
       S_(6, 'Repair limits', 'Each sector gantry carries 12 caps and its garage store holds 2 spare cells; replacement takes 6 h. There is no fabrication job for glazing cells, so further replacement is not possible until stock is added. Garden caps, spoke glazing and hull perforations have no robotic repair in this installation. Seized pumps, bent relief valves and burst vessels need parts the stores do not hold. Jammed leaves need hands-on work in the track (no robotic repair). Service robots with failed obstacle sensors keep working but strike what they cannot see. Restoring a configuration never repairs hardware.'),
-      S_(7, 'Error codes', 'ERROR CODES\n' + O.diag.defs().filter((d) => d.owner === 'damage').map((d) => [d.code, d.semantics || d.title, d.causes && d.causes.length ? 'Inspect for ' + d.causes.join('; ') + '.' : 'Inspect the reported device and its service prerequisites.'].join('\n')).join('\n\n'), true),
+      Object.assign(S_(7, 'Error codes', ''), { errors: O.diag.defs().filter((d) => d.owner === 'damage').map((d) => d.code).sort() }),
     ] });
     const damageManual = O.docs.get(REF);
     if (damageManual) for (const s of damageManual.sections) if (!s.mono) s.body = String(s.body).split('\n').map((x) => x.trim().replace(/\s+/g, ' ')).filter(Boolean).join('\n');
@@ -3232,10 +3234,6 @@ window.__halcyonFile = "92-ops-damage.js";
     const ifDoc = (code, terminal, lines) => {
       const decl = O.catalog.get(code, 1);
       const errors = Object.values(decl.members || {}).flatMap((m) => m.errors || []);
-      const errorText = 'ERROR CODES\n' + ([...new Set(errors)].sort().map((c) => {
-        const d = O.diag.get(c);
-        return [c, d && (d.semantics || d.title) || 'No diagnostic description is registered.', d && d.causes && d.causes.length ? 'Inspect for ' + d.causes.join('; ') + '.' : 'Inspect the reported device and its service prerequisites.'].join('\n');
-      }).join('\n\n') || 'No error codes are assigned to this interface.');
       const noteIsExample = /(?:^|\n)\s*\d{3}\s+(?:LET|READ|WAIT|SET|RUN)\b/.test(lines);
       return O.docs.add({
         id: 'IF-' + code.replace(/_/g, '-') + '-001', rev: 1, title: code + ' v1 · ' + decl.title, kind: 'interface', terminal,
@@ -3243,7 +3241,7 @@ window.__halcyonFile = "92-ops-damage.js";
         sections: [
           S_(1, 'Overview', decl.doc),
           S_(2, 'Methods and members', memberSheet(decl), true),
-          S_(3, 'Error codes', errorText, true),
+          Object.assign(S_(3, 'Error codes', ''), { errors }),
           S_(4, 'Notes', lines, noteIsExample),
         ],
       });

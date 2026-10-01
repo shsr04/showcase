@@ -40,7 +40,6 @@ window.__halcyonFile = "86-ops-content.js";
   const man = (d) => { MANUALS.push(d); return d; };
   // Note: interface manual ids follow IF-<CODE>-001 with underscores as hyphens (catalogue `manual` field).
   const ifId = (code) => 'IF-' + code.replace(/_/g, '-') + '-001';
-  content.ifManualId = (code) => { const d = O.catalog.get(code); return d && d.manual && O.docs.get(d.manual) ? d.manual : ifId(code); };
   // Note: builds an interface manual with the fixed section order of the ship's documentation standard DOC-STD-4.
   function ifMan(code, o) {
     const secs = [
@@ -54,69 +53,10 @@ window.__halcyonFile = "86-ops-content.js";
       S(8, 'Error references', o.errors),
     ];
     if (o.extra) for (const x of o.extra) secs.push(x);
-    return man({ id: ifId(code), code, rev: o.rev || 1, title: o.title + ' · ' + code + ' v1', kind: 'interface', terminal: o.terminal, covers: { interfaces: [code + '@1'], equipment: o.equipment || [], errors: o.errorCodes || [], ops: o.ops || [] }, sections: o.aliasOf ? [] : secs, store: o.store, aliasOf: o.aliasOf || null, aliasSection: o.aliasSection || null, aliasSections: o.aliasSections || null });
+    return man({ id: ifId(code), code, rev: o.rev || 1, title: o.title + ' · ' + code + ' v1', kind: 'interface', terminal: o.terminal, covers: { interfaces: [code + '@1'], equipment: o.equipment || [], errors: o.errorCodes || [], ops: o.ops || [] }, sections: secs, store: o.store });
   }
 
   // ============================================================ MANUALS: thermal plant (doc.thermal)
-  ifMan('THM_CTL', {
-    title: 'Thermal controller interface', terminal: 'doc.thermal',
-    equipment: ['thermal.controller_a', 'thermal.controller_b', 'thermal.controller_c', 'thermal.controller_d'], errorCodes: ['E-LINK-0217', 'E-THM-0201', 'E-THM-0204', 'E-THM-0205'], ops: ['restore_configuration', 'reset_trip'],
-    purpose: `THM_CTL is the interface of an embedded loop controller. The controller commands its loop pump, regulates the loop supply temperature with the radiator bypass valve, and holds a configurable software high-temperature trip that protects the equipment on the loop. It accepts configuration transfers from stored baseline records.\n\nInstalled: thermal.controller_a (loop A, power conversion and machinery), thermal.controller_b (loop B, Operations Centre equipment bay including comms receiver B), thermal.controller_c (loop C, habitat and life support), thermal.controller_d (loop D, garden and fabrication). All four sit in Machine Hall 1 and are supervised by the host ctl.thermal.`,
-    operation: `The controller runs its applied configuration on its own. If the host or the data path is lost it keeps regulating; it does not stop its pump and does not enter a safe state.\n\nModes: regulate (the bypass valve holds the supply temperature at setpoint while the pump runs at pump_speed), fixed (bypass full to the radiator), default (the stored factory configuration: pump 35 %, setpoint 24 degC, trip 60 degC, trip enabled). After a supply interruption the controller restarts in default and reports config_source "default" until a transfer completes. The factory default keeps coolant moving; it is not sized for full load.\n\nrestore_configuration copies a THM_CFG record into the controller and applies it. The record must name THM_CTL v1 and this controller as its target. The acknowledgement travels back over the controller link layer (CTRL-LINK). A transfer changes settings only: it does not add coolant, remove heat already in the loop or repair hardware.\n\nThe software trip: when the loop outlet temperature exceeds high_temp_trip, the controller opens the protected-equipment interlock (for loop B: the receiver B inhibit) and latches tripped. reset_trip clears the latch once the cause is gone.`,
-    params: `restore_configuration · source (THM_CFG, required). The record ID from the installation record or the baseline list (records.thermal_loop_a.baseline … records.thermal_loop_d.baseline). A record for another controller or interface is rejected (E-THM-0204).\n\npump_speed (FRACTION). Recommended 30–95 %. Below about 30 % the loop may not hold minimum flow; the drive limits the top.\nsetpoint (TEMPERATURE). Supply (inlet) temperature. Loop B baseline 16 degC.\nhigh_temp_trip (TEMPERATURE). Software protection on the outlet temperature; recommended 40–55 degC for loop B, representable 0–150 degC. Changing it changes when the interlock opens, not what the equipment can survive.\ntrip_enabled (BOOL). Disabling the software trip does not disable the mechanical relief valve or the damage limits of the equipment.\nmode (ENUM regulate/fixed/default).\nObservations: link_status (up, degraded when one of two links is lost, down; as the controller sees it), config_source, tripped, bypass.`,
-    example: `PROCEDURE restore_loop_config\n\nSETTINGS\n  controller : THM_CTL  = thermal.controller_b\n  baseline   : THM_CFG  = records.thermal_loop_b.baseline\n  ack_limit  : DURATION = 90 s\n\nSTEPS\n  010  controller.restore_configuration\n         source = baseline\n         RESULT transfer\n\n  020  WAIT  transfer.done\n         TIMEOUT ack_limit\nEND\n\nRead-only lookups at a Thermal programming terminal:\n\n  INSPECT thermal.controller_b\n  READ thermal.controller_b.link_status\n  READ thermal.loop_b.flow\n  READ thermal.loop_b.outlet_temperature`,
-    prereq: `Controller powered (Machine Hall 1 control circuit) and reachable from the issuing host or terminal. thermal.controller_b has two data links, main and backup, both through the exterior service conduit of sector 4; either one is enough (THERM-SERVICE §6, DWG-SVC-CONDUIT-S4). The source record must be readable from at least one surviving store copy.`,
-    effects: `A new configuration changes pump speed, bypass regulation and protection immediately. Pump power rises steeply with speed. Raising or disabling the trip lets protected equipment run hotter than its designers intended.`,
-    completion: `transfer.done: the controller acknowledged the applied configuration; config_source reads the record ID.\ntransfer failed: the controller rejected the record (E-THM-0204) or no acknowledgement came back (E-LINK-0217).\nWithout a path the operation stays unacknowledged; a WAIT with TIMEOUT ends with a diagnostic while the controller carries on with whatever it holds.`,
-    errors: `E-LINK-0217 acknowledgement unavailable (CTRL-LINK §4.2). E-THM-0201 software high-temperature trip. E-THM-0204 configuration rejected. E-THM-0205 controller restarted on default configuration. Plant list: THERM-SERVICE §8.`,
-  });
-
-  ifMan('THM_LOOP', {
-    title: 'Thermal loop interface', terminal: 'doc.thermal',
-    equipment: ['thermal.loop_a', 'thermal.loop_b', 'thermal.loop_c', 'thermal.loop_d'],
-    purpose: `THM_LOOP exposes the instrumented state of a pumped coolant loop: flow, supply and return temperatures, coolant inventory, heat absorbed and heat rejected. It has no settings or operations; a loop is commanded through its THM_CTL controller and its PUMP_CTL pump.`,
-    operation: `Loop sensors report over the sector plant network independently of the loop controller. A controller link failure therefore does not blind the loop readings: flow and temperatures stay current while controller readings go unanswered.\n\ninlet_temperature is the coolant supplied to the heat loads (the controlled supply). outlet_temperature is the coolant leaving the loads towards the radiator. heat_load is the heat absorbed from connected equipment; rejection is the heat leaving through the radiator path.
-
-Coolant makeup: fill(mass) runs the fill pump from the coolant reserve into the loop accumulator. It is the only operation on THM_LOOP and needs the thermal capability (Thermal programming terminal).`,
-    params: `Observations only: flow (FLOW), inlet_temperature and outlet_temperature (TEMPERATURE), coolant_mass (MASS, from the accumulator level), heat_load and rejection (POWER). Loop B at baseline: about 2.3 L/s, supply 16 degC. At the factory default pump speed: about 1.0 L/s.
-
-fill · mass (MASS, required, thermal capability): coolant to add from thermal.coolant_reserve (12 t at installation) with the fill pump at about 0.5 kg/s. Fill replaces coolant that is gone; it does not stop a leak, and coolant added to a punctured loop vents with the rest. Read coolant_mass before and after.`,
-    example: `READ thermal.loop_b.flow INTO flow
-READ thermal.loop_b.outlet_temperature INTO outlet
-READ thermal.loop_b.rejection INTO rejected
-
-IF outlet > 40 degC
-  LOG "loop B outlet high", outlet
-ENDIF
-
-Coolant makeup after a confirmed loss (Thermal programming terminal):
-
-PROCEDURE top_up_loop
-
-SETTINGS
-  loop  : THM_LOOP = thermal.loop_b
-  added : MASS     = 150 kg
-
-STEPS
-  010  READ loop.coolant_mass INTO before
-
-  020  loop.fill
-         mass = added
-         RESULT makeup
-
-  030  WAIT  makeup.done
-         TIMEOUT 10 min
-
-  040  READ loop.coolant_mass INTO after
-
-  050  LOG "coolant makeup", before, after
-END`,
-    prereq: `Loop acquisition unit and sector plant network available.`,
-    effects: `Reading a loop does not command it. fill draws down thermal.coolant_reserve; the reserve is not refilled aboard.`,
-    completion: `Observations: no completion. fill: makeup.done when the requested mass is delivered; failed (E-THM-0202) when the reserve empties or the fill pump has no supply, with the delivered mass in the detail.`,
-    errors: `E-THM-* codes (THERM-SERVICE §8). A stale sample is history, not a current reading (OPS-LANG §7). E-THM-0202 coolant makeup failed.`,
-  });
-
   ifMan('THM_RAD', {
     title: 'Radiator panel interface', terminal: 'doc.thermal',
     equipment: ['thermal.radiator_a', 'thermal.radiator_b', 'thermal.radiator_c', 'thermal.radiator_d'],
@@ -181,7 +121,6 @@ END`,
   man({
     id: 'THERM-SERVICE', rev: 10, title: 'Thermal plant service manual', kind: 'service', terminal: 'doc.thermal', canonical: true,
     covers: { equipment: ['thermal.controller_a', 'thermal.controller_b', 'thermal.controller_c', 'thermal.controller_d', 'thermal.loop_b', 'thermal.pump_b', 'thermal.radiator_b'].concat(linkSlots().map(([sid]) => sid)), interfaces: ['THM_CTL@1', 'THM_LOOP@1', 'PUMP_CTL@1'] },
-    absorbs: [{ code: 'THM_CTL' }, { code: 'THM_LOOP' }, { code: 'PUMP_CTL' }],
     legacy: { '1': 'operation', '2': 'controls', '3': 'procedure', '4': 'troubleshooting.radiator', '5': 'troubleshooting.radiator', '6': 'troubleshooting', '7': 'troubleshooting.receiver-protection', '8': 'reference' },
     sections: [
       C('operation', 'Operation', [
@@ -265,6 +204,16 @@ END`,
       ]),
       C('reference', 'Technical reference', [
         { t: 'p', text: 'E-THM codes report what was measured or done (trip opened, configuration rejected, controller restarted on default), not the cause. E-LINK-0217 is a link-layer code (CTRL-LINK §4.2).' },
+        { t: 'h', n: 'controller-settings', text: 'Controller configuration' },
+        { t: 'p', text: 'A controller runs its applied configuration on its own; if the host or the data path is lost it keeps regulating and does not enter a safe state. Modes: regulate (the bypass valve holds the supply temperature at setpoint while the pump runs at pump_speed), fixed (bypass full to the radiator) and default. After a supply interruption the controller restarts in default and reports config_source "default" until a transfer completes. The factory default is pump 35 %, setpoint 24 degC, software trip 60 degC enabled; it keeps coolant moving and is not sized for full load.' },
+        { t: 'p', text: 'restore_configuration copies a THM_CFG record into the controller and applies it. The record (records.thermal_loop_a.baseline … records.thermal_loop_d.baseline) must name THM_CTL v1 and this controller as its target; a record for another controller or interface is rejected (E-THM-0204). A transfer changes settings only: it does not add coolant, remove heat already in the loop or repair hardware. The acknowledgement travels over the controller link layer (CONTROL-LINK).' },
+        { t: 'p', text: 'Recommended pump_speed is 30 to 95 %; below about 30 % the loop may not hold minimum flow. Loop B baseline: supply setpoint 16 degC, high_temp_trip 40 to 55 degC (representable 0 to 150 degC). Changing the trip changes when the interlock opens, not what the equipment can survive; disabling it does not disable the mechanical relief valve or the damage limits of the equipment. When the loop outlet temperature exceeds high_temp_trip the controller opens the protected-equipment interlock (loop B: the receiver B inhibit) and latches tripped until reset_trip clears it.' },
+        { t: 'h', n: 'loop-readings', text: 'Loop readings and coolant makeup' },
+        { t: 'p', text: 'Loop sensors report over the sector plant network independently of the controller, so a controller link failure does not blind them. inlet_temperature is the coolant supplied to the heat loads, outlet_temperature the coolant leaving them towards the radiator, heat_load the heat absorbed and rejection the heat leaving through the radiator path. Loop B at baseline: about 2.3 L/s with a 16 degC supply; at the factory default pump speed about 1.0 L/s. A stale sample is history, not a current reading (OPS-LANG §7).' },
+        { t: 'p', text: 'fill(mass) runs the fill pump from thermal.coolant_reserve (12 t at installation) into the loop accumulator at about 0.5 kg/s; the procedure is top_up_loop. It replaces coolant that is gone, does not stop a leak, and coolant added to a punctured loop vents with the rest; read coolant_mass before and after. It completes with makeup.done and fails with E-THM-0202 when the reserve empties or the fill pump has no supply. The reserve is not refilled aboard.' },
+        { t: 'h', n: 'pumps', text: 'Pumps' },
+        { t: 'p', text: 'A pump takes its speed from its master controller (thermal.controller_<x> for loop pumps, water.controller for water pumps), which re-asserts the command every control cycle; a local speed request is superseded while the master commands, and control_source shows who does. stop() latches the drive stopped and flow ceases, so loads on a stopped loop warm; start() releases the latch and the drive ramps back. A failed program never issues either automatically. Pump power rises roughly with the cube of speed. Other pumps on this interface: the water plant pumps and fountains, the six garden spring lift pumps (work against 169 J/kg of lift and deliver nothing below about 87 % speed) and the three river boosters (a stopped booster slows the river current).' },
+        { t: 'example', text: 'INSPECT thermal.controller_b\nREAD thermal.controller_b.link_status\nREAD thermal.loop_b.flow\nREAD thermal.loop_b.outlet_temperature\nREAD thermal.pump_b.control_source' },
       ], { reference: ['THM_CTL', 'THM_LOOP', 'PUMP_CTL'], errors: ['E-LINK-0217', 'E-THM-0201', 'E-THM-0202', 'E-THM-0203', 'E-THM-0204', 'E-THM-0205', 'E-THM-0206', 'E-THM-0207'] }),
       C('background', 'Plant background', [
         { t: 'p', text: 'Endurance rejects waste heat through four pumped water-glycol loops, each with its own controller, pump, radiator bypass valve and exterior radiator panel set on the opaque lower hull. Panel faces are edge-on to the sun. Loop B is sized for the receiver at full reception power plus the equipment bay; at the factory default pump speed it carries the bay but not a receiver in continuous reception.' },
@@ -341,13 +290,6 @@ END`,
   });
 
   // ============================================================ MANUALS: robotics (doc.robotics)
-  // Note: the interface manual ROB_SVC is an alias document; its sections live under ROBOT-SERVICE (aliasSections maps the old IF-ROB-SVC-001 numbers to anchors).
-  ifMan('ROB_SVC', {
-    title: 'Robot service interface', terminal: 'doc.robotics', aliasOf: 'ROBOT-SERVICE', aliasSection: 'reference.ROB_SVC',
-    aliasSections: { '1': 'operation', '2': 'during-work', '3': 'reference.ROB_SVC', '4': 'procedure', '5': 'before-starting', '6': 'during-work', '7': 'completion', '8': 'reference' },
-    equipment: ['robots.service_unit_a'], ops: ['replace_module', 'inspect_equipment'],
-  });
-
   // Note: the effective-operand example is the installed procedure source, copied unchanged; the binding of each REPAIR control overrides slot and spare.
   const REPLACE_SOURCE = 'PROCEDURE replace_service_link\n\nSETTINGS\n  robot           : ROB_SVC         = robots.service_unit_a\n  slot            : SLOT<CTL_LINK>  = comms.service_connection_b\n  spare           : STOCK<CTL_LINK> = stores.locker_a.link_03\n  service_timeout : DURATION        = 45 min\n\nSTEPS\n  010  robot.replace_module\n         target = slot\n         replacement = spare\n         RESULT job\n\n  020  WAIT  job.done\n         TIMEOUT service_timeout\nEND';
 
@@ -711,60 +653,7 @@ The trace of every run started from a control begins with the event, the control
     ],
   });
 
-  // ============================================================ MANUALS: thermal pumps (doc.thermal)
-  ifMan('PUMP_CTL', {
-    title: 'Pump control interface', terminal: 'doc.thermal',
-    equipment: ['thermal.pump_a', 'thermal.pump_b', 'thermal.pump_c', 'thermal.pump_d', 'water.pump_irrigation', 'water.pump_transfer', 'water.fountain_0', 'water.spring_pump_0', 'water.spring_pump_1', 'water.spring_pump_2', 'water.spring_pump_3', 'water.spring_pump_4', 'water.spring_pump_5', 'water.river_booster_0', 'water.river_booster_1', 'water.river_booster_2'], ops: ['start', 'stop'],
-    purpose: `PUMP_CTL is the local interface of a variable-speed pump drive: the four thermal loop pumps, the irrigation and transfer pumps of the water plant, the six fountain pumps, the six garden spring lift pumps (water.spring_pump_0 … 5, group water.springs) and the three river circulation boosters (water.river_booster_0 … 2, group water.river).`,
-    operation: `A pump normally takes its speed from its master controller (thermal.controller_<x> for loop pumps, water.controller for water pumps), which re-asserts the command every control cycle; a local speed request is superseded while the master is commanding. control_source shows who commands the speed.\n\nstop() latches the drive stopped. The latch holds whatever the master controller requests, and flow ceases: loads on a stopped loop warm. start() releases the latch and the drive ramps back to the commanded speed. Neither is ever issued automatically by a failed program.`,
-    params: `speed (FRACTION): local speed request, effective only without an active master. Observations: flow, current, actual_speed, control_source.`,
-    example: `Read-only lookups at a Thermal programming terminal:\n\n  READ thermal.pump_b.actual_speed\n  READ thermal.pump_b.control_source\n  READ thermal.pump_b.current\n\nIn a procedure:\n\n  010  thermal.pump_b.start\n         RESULT spin\n  020  WAIT  spin.done\n         TIMEOUT 30 s`,
-    prereq: `Drive supply (thermal circuit of the bus: power.circuit.s4.thermal and neighbours). Loop filled.`,
-    effects: `Pump power rises roughly with the cube of speed. A latched stop removes cooling from every load on the loop until start() releases it. A spring lift pump works against the 169 J/kg spin-frame lift from the river to its spring basin and delivers nothing below about 87 % speed; a stopped booster's propeller slows the river current.`,
-    completion: `start.done: latch released and the drive running. stop.done: drive latched stopped.`,
-    errors: `E-THM-* pump codes (THERM-SERVICE §8), E-WTR-* for water pumps (WATER-SERVICE §3).`,
-  });
-
   // ============================================================ MANUALS: power (doc.power)
-  ifMan('PWR_BUS', {
-    title: 'Power bus interface', terminal: 'doc.power', equipment: ['power.bus.s1', 'power.bus.s4', 'power.bus.garden', 'power.bus.spokes'], ops: ['assign_circuit'],
-    purpose: `PWR_BUS represents a distribution bus: the six ring sector buses power.bus.s1 … s6, the hub bus power.bus.garden and the spoke bus power.bus.spokes. It reports voltage, load and supply, and moves circuits between buses.`,
-    operation: `Each bus feeds switchable circuits (power.circuit.<bus>.<name>: main, control, thermal, eclss, boundaries, water, lighting, garden, hull, aux as fitted). Every circuit has its own breaker (power.cb.<bus>.<name>) and a motor-operated transfer switch that ties it to its normal bus or to an adjacent bus through that bus's tie feeder (power.cb.<bus>.tie). A bus without supply reads energised FALSE; a stale reading means the meter path is lost, not that the bus is dead.`,
-    params: `assign_circuit · circuit (CIRCUIT, required): the circuit ID from the one-line drawing (PWR-DIST §2, DWG-PWR-S4), e.g. power.circuit.s4.hull.\nassign_circuit · source (PWR_BUS, required): its normal bus or an adjacent sector bus.\nObservations: voltage (VOLTAGE, 6 kV DC nominal), load (POWER), energised (BOOL).`,
-    example: `PROCEDURE feed_hull_s4_from_s3\n\nSETTINGS\n  bus : PWR_BUS = power.bus.s4\n\nSTEPS\n  010  bus.assign_circuit\n         circuit = power.circuit.s4.hull\n         source = power.bus.s3\n         RESULT move\n\n  020  WAIT  move.done\n         TIMEOUT 30 s\nEND`,
-    prereq: `Source bus energised and its tie feeder closed. Moving a circuit does not close its own breaker: a tripped breaker stays tripped on the new source.`,
-    effects: `Adds the circuit's load to the new source. An overloaded source sheds by priority (POWER-SERVICE §5).`,
-    completion: `move.done: the transfer switch reports the new position (about 8 s). failed: interlock refused (E-PWR-0104).`,
-    errors: `E-PWR-* codes at this terminal. POWER-SERVICE §3, §5.`,
-  });
-
-  ifMan('PWR_STORE', {
-    title: 'Energy storage interface', terminal: 'doc.power', equipment: ['power.store_a', 'power.store_b'],
-    purpose: `PWR_STORE covers the two battery strings in Switchgear & Storage (power.store_a, power.store_b, 6 000 kWh each; charge up to 1 600 kW, discharge up to 4 200 kW each).`,
-    operation: `In sunlight the photovoltaic drum (power.pv.s1 … s5) carries the load and charges storage up to charge_limit. In eclipse (about 49 min per orbit this season) storage discharges in priority order; the regenerative fuel cell (power.fuel_cell) starts when generation is short and the fuel-cell mode allows it (PWR_CTL). The power host ctl.power runs prepare_eclipse_power before each eclipse.`,
-    params: `charge (FRACTION), power (POWER, positive discharging), energy (ENERGY): observations.\ncharge_limit (FRACTION): upper charge target, recommended 80–95 %.\npriority (INT): discharge order, 1 first.`,
-    example: `Read-only lookups at a Power programming terminal:\n\n  READ power.store_a.charge\n  SET power.store_a.charge_limit VALUE 95 %`,
-    prereq: `String contactors closed; cell temperature within limits (the string monitor's own protection).`,
-    effects: `A higher limit draws more power in sunlight. Priority decides which string carries the eclipse.`,
-    completion: `Settings complete on acceptance; charge follows actual energy flow.`,
-    errors: `E-PWR-* storage codes. POWER-SERVICE §4.`,
-  });
-
-  ifMan('PWR_CB', {
-    title: 'Circuit breaker interface', terminal: 'doc.power', equipment: ['power.cb.s4.hull', 'power.cb.s4.tie', 'power.cb.s4.control'], ops: ['close', 'open'],
-    purpose: `PWR_CB represents a motor-operated DC breaker with a physical trip unit. Breakers are named power.cb.<bus>.<circuit> (main, tie and one per circuit).`,
-    operation: `The trip unit acts on overcurrent and fault current. It is a physical device and is not configurable. A tripped breaker stays open until closed again; hull service breakers never reclose on their own. Closing onto a persisting fault trips again and increments trip_count.\n\npower.cb.s4.hull feeds power.circuit.s4.hull: the sector 4 hull service door bnd.hull_door_4, conduit lighting and the conduit heater strip. Its conductor power.cable.s4.hull runs through the exterior conduit (PWR_CABLE).
-
-Circuit priority: the priority setting orders the circuit for load shedding by ctl.power (PWR_CTL shed_soc). Raising a circuit to 1 keeps it on longer in a shortage; it takes nothing from the trip unit.`,
-    params: `state (ENUM closed/open/tripped), trip_count (INT), current (CURRENT): observations. close(), open(): no parameters.
-priority (INT 0–4, power capability): load-shedding priority of the circuit behind this breaker. 1 essential … 4 deferrable; 0 leaves each load on its own priority. ctl.power sheds circuits from 4 upward when battery charge falls below shed_soc. Feeder breakers (main, tie) carry no circuit priority (E-PWR-0104).`,
-    example: `PROCEDURE reclose_hull_s4\n\nSETTINGS\n  breaker : PWR_CB = power.cb.s4.hull\n\nSTEPS\n  010  READ breaker.state INTO position\n\n  020  IF position = "tripped"\n  030    breaker.close\n           RESULT reclose\n  040    WAIT  reclose.done\n           TIMEOUT 10 s\n       ENDIF\nEND`,
-    prereq: `Bus energised; breaker control supply available. Check the conductor first (READ power.cable.s4.hull.fault).`,
-    effects: `Closing restores supply to every load on the circuit. Opening removes it: doors on the circuit hold position, heaters stop.`,
-    completion: `close.done: breaker closed and holding (about 0.5 s). failed: tripped again on a persisting fault.`,
-    errors: `E-PWR-0101 fault current, E-PWR-0102/0103 breaker conditions (POWER-SERVICE §3).`,
-  });
-
   ifMan('LGT_CTL', {
     title: 'Lighting control interface', terminal: 'doc.power', equipment: ['lighting.ring_s1', 'lighting.core', 'lighting.garden', 'lighting.crop_bays', 'lighting.spokes'],
     purpose: `LGT_CTL is an area lighting controller: ring sectors (lighting.ring_s1 … s6), home core, garden night lighting, crop bays and spokes.`,
@@ -787,18 +676,6 @@ priority (INT 0–4, power capability): load-shedding priority of the circuit be
     effects: `Fuel cell mode on consumes reactants whether or not the load needs them.`,
     completion: `Settings complete on acceptance.`,
     errors: `E-PWR-* codes. POWER-SERVICE §4.`,
-  });
-
-  ifMan('PWR_CABLE', {
-    title: 'Power conductor interface', terminal: 'doc.power', equipment: ['power.cable.s4.hull', 'power.cable.s6.hull'],
-    purpose: `PWR_CABLE reports the insulation monitor of an exposed feeder conductor: the hull service conductors of sectors 4 and 6 that run through the exterior conduits.`,
-    operation: `The insulation monitor measures leakage to structure. A conductor damaged by impact may show reduced insulation or a persistent fault. Reclosing a breaker onto a faulted conductor trips it again.`,
-    params: `condition (FRACTION), insulation (FRACTION of new), fault (BOOL): observations.`,
-    example: `READ power.cable.s4.hull.fault INTO faulted\nREAD power.cable.s4.hull.insulation INTO insulation`,
-    prereq: `Monitor powered from the station battery.`,
-    effects: `None.`,
-    completion: `Observations only.`,
-    errors: `E-PWR-* codes. POWER-SERVICE §3.`,
   });
 
   ifMan('PWR_CTL', {
@@ -924,7 +801,6 @@ priority (INT 0–4, power capability): load-shedding priority of the circuit be
   man({
     id: 'POWER-SERVICE', rev: 7, title: 'Power distribution service manual', kind: 'service', terminal: 'doc.power', canonical: true,
     covers: { interfaces: ['PWR_BUS@1', 'PWR_STORE@1', 'PWR_CB@1', 'PWR_CABLE@1'], equipment: ['power.cb.s4.hull', 'power.cable.s4.hull', 'bnd.hull_door_4'] },
-    absorbs: [{ code: 'PWR_CB' }, { code: 'PWR_BUS' }, { code: 'PWR_STORE' }, { code: 'PWR_CABLE' }],
     legacy: { '1': 'operation', '2': 'operation.loads', '3': 'troubleshooting.tripped-breakers', '4': 'eclipse', '5': 'load-shedding', '6': 'troubleshooting.transients' },
     sections: [
       C('operation', 'Operation', [
@@ -992,6 +868,15 @@ priority (INT 0–4, power capability): load-shedding priority of the circuit be
         { t: 'p', text: 'A fault on a hull conductor sags its sector bus for a moment. Controllers without hold-up restart on their default configurations (E-THM-0205); restore their baselines afterwards.' },
       ]),
       C('reference', 'Technical reference', [
+        { t: 'h', n: 'breakers', text: 'Breakers' },
+        { t: 'p', text: 'A breaker is a motor-operated DC breaker with a physical trip unit that acts on overcurrent and fault current; it is not configurable. A tripped breaker stays open until closed again, and hull service breakers never reclose on their own. Closing onto a persisting fault trips again and increments trip_count. close() completes in about 0.5 s (close.done) or fails when the breaker trips again. The priority setting (0 to 4) orders the circuit behind a breaker for load shedding by ctl.power: 1 essential, 4 deferrable, 0 leaves each load on its own priority; feeder breakers (main, tie) carry no circuit priority (E-PWR-0104). Opening a breaker removes supply: doors on the circuit hold position and heaters stop.' },
+        { t: 'example', text: 'PROCEDURE reclose_hull_s4\n\nSETTINGS\n  breaker : PWR_CB = power.cb.s4.hull\n\nSTEPS\n  010  READ breaker.state INTO position\n\n  020  IF position = "tripped"\n  030    breaker.close\n           RESULT reclose\n  040    WAIT  reclose.done\n           TIMEOUT 10 s\n       ENDIF\nEND' },
+        { t: 'h', n: 'buses', text: 'Buses and circuits' },
+        { t: 'p', text: 'Each bus feeds switchable circuits (power.circuit.<bus>.<name>: main, control, thermal, eclss, boundaries, water, lighting, garden, hull, aux as fitted). Every circuit has its own breaker (power.cb.<bus>.<name>) and a motor-operated transfer switch that ties it to its normal bus or an adjacent bus through that bus\'s tie feeder (power.cb.<bus>.tie). Voltage is 6 kV DC nominal. A bus without supply reads energised FALSE; a stale reading means the meter path is lost, not that the bus is dead. assign_circuit takes a circuit ID from the one-line drawing (PWR-DIST §2, DWG-PWR-S4) and a source that is its normal bus or an adjacent sector bus; the transfer takes about 8 s (move.done) and an interlock refusal reports E-PWR-0104. Moving a circuit does not close its breaker (a tripped breaker stays tripped on the new source) and adds its load to the new source, which sheds by priority if overloaded.' },
+        { t: 'h', n: 'storage', text: 'Storage' },
+        { t: 'p', text: 'Two battery strings in Switchgear & Storage (power.store_a, power.store_b) hold 6 000 kWh each; charge up to 1 600 kW, discharge up to 4 200 kW each. In sunlight the photovoltaic drum carries the load and charges storage up to charge_limit (recommended 80 to 95 %; a higher limit draws more power in sunlight). priority (1 first) decides which string carries the eclipse. Settings complete on acceptance; charge follows the actual energy flow. String contactors must be closed and cell temperature within the string monitor\'s limits.' },
+        { t: 'h', n: 'conductors', text: 'Conductors' },
+        { t: 'p', text: 'The insulation monitor of an exposed hull service conductor (power.cable.s4.hull, power.cable.s6.hull) measures leakage to structure and reports condition, insulation (fraction of new) and fault. It is powered from the station battery. A conductor damaged by impact may show reduced insulation or a persistent fault, and a breaker reclosed onto it trips again. Check READ power.cable.s4.hull.fault before closing.' },
       ], { reference: ['PWR_CB', 'PWR_BUS', 'PWR_STORE', 'PWR_CABLE'], errors: ['E-PWR-0101', 'E-PWR-0102', 'E-PWR-0103', 'E-PWR-0104', 'E-PWR-0105', 'E-PWR-0106', 'E-PWR-0107', 'E-PWR-0108'] }),
       C('eclipse', 'Storage and eclipse', [
         { t: 'p', text: 'Central eclipses last about 49 min per 7 h 24 min orbit in the current season. ctl.power runs the rule eclipse_watch: when flight.gnc reports the next umbra entry less than 25 min away, it runs prepare_eclipse_power (charge limits 95 %, fuel cell auto). The limits stay at 95 % through the season. If the flight dynamics reading is unavailable, the rule does not fire and the limits stay as they are.' },
@@ -2954,7 +2839,7 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
     for (const d of O.docs.list()) { const b = best.get(d.id); if (!b || d.rev > b.rev) best.set(d.id, d); }
     return [...best.values()].map((d) => ({ manual: d.id, rev: d.rev, title: d.title, kind: d.kind, terminal: d.terminal, terminalLabel: content.termLabel(d.terminal) })).sort((a, b) => a.manual.localeCompare(b.manual));
   };
-  // Note: reference resolution (aliases, legacy section numbers) lives in 86a-ops-docs.js as content.resolveRef.
+  // Note: reference resolution (legacy section numbers) lives in 86a-ops-docs.js as content.resolveRef.
 
   // ------------------------------------------------------------ registration
   const done = { docs: false, baselines: false, records: false, routines: new Set() };
@@ -3120,7 +3005,7 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
     const byDoc = new Map();
     for (const decl of O.catalog.list()) {
       const m = O.docs.get(decl.manual || ifId(decl.code));
-      if (!m || m.generated || m.aliasOf || !(mine.has(decl.code) || (m.code && mine.has(m.code)))) continue;
+      if (!m || m.generated || !(mine.has(decl.code) || (m.code && mine.has(m.code)))) continue;
       if (!byDoc.has(m)) byDoc.set(m, []);
       byDoc.get(m).push(decl);
     }
@@ -3150,6 +3035,8 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
     completeMemberText();
     let n = 0;
     for (const decl of O.catalog.list()) {
+      // Note: a code with no manual field whose reference sits on a canonical page gets no generated IF- page (A55).
+      if (!decl.manual && content.docs && content.docs.interfaceHome(decl.code)) continue;
       const id = decl.manual || ifId(decl.code);
       if (O.docs.get(id)) continue;
       O.docs.add(autoManualFor(decl));

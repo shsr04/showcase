@@ -39,6 +39,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
   const viewPending = new Set();
   // Note: a view key that carries a coordinate with four or more decimals follows the player's position and is volatile (see the worker's volatileWatches).
   const VOLATILE_KEY = /\d\.\d{4,}/;
+  const INTERVAL_VIEW = { 'diag.log': 0.5 };
   const physiology = {};
   const restore = [];
   let mirrorInstalled = false;
@@ -224,6 +225,8 @@ window.__halcyonFile = "96-ops-sim-host.js";
       fab: ['jobs', 'library'],
       comms: ['receiver', 'packages'],
       content: ['docIndex', 'packageFor', 'packageCount'],
+      // Note: the diagnostics log is read-only here and re-read by the worker at most twice a second (INTERVAL_VIEW).
+      diag: ['log'],
     };
     for (const [root, methods] of Object.entries(views)) {
       const api = O[root];
@@ -240,7 +243,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
           const initial = original.apply(this, args);
           if (!viewPending.has(key)) {
             viewPending.add(key);
-            request('watch', { key, path, args, volatile: VOLATILE_KEY.test(key) }).catch((error) => H.warn('simulation view ' + path + ': ' + error.message)).finally(() => viewPending.delete(key));
+            request('watch', { key, path, args, volatile: VOLATILE_KEY.test(key), every: INTERVAL_VIEW[path] || 0 }).catch((error) => H.warn('simulation view ' + path + ': ' + error.message)).finally(() => viewPending.delete(key));
           }
           return initial;
         };
@@ -248,7 +251,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
     }
     const commands = {
       controls: ['press', 'release', 'set', 'toggle', 'select'],
-      panelControls: ['operate'],
+      panelControls: ['operate', 'acknowledgeView'],
       prog: ['save', 'saveDraft', 'create', 'discardDraft'],
       cw: ['acknowledge'],
       dispatch: ['call', 'set', 'write'],
