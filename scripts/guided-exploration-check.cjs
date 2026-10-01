@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { INCIDENT_T, EPOCH_HOUR, IMPACT_CLOCK } = require('./lib/opening.cjs');
 
-const html = fs.readFileSync('public/endurance/index.html', 'utf8');
+const graph = require('./lib/source-graph.cjs').sourceGraph('public/endurance/index.html');
+const html = graph.map(asset => asset.source).join('\n');
 
 const required = [
   ['Operations address', 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE'],
@@ -109,7 +110,7 @@ assert.match(html, /gpu: H\.gl\.gpuTime\.results\(\)/);
 assert.match(html, /R\.stats\.frames % 120/);
 assert.match(html, /if \(ms > 16\)/);
 assert.match(html, /Math\.max\(0\.3, \+\(R\.renderScale - 0\.1\)\.toFixed\(2\)\)/);
-const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).filter((s) => s.trim());
-assert.ok(scripts.length, 'bundled JavaScript is missing');
-for (const [index, source] of scripts.entries()) new vm.Script(source, { filename: `inline-script-${index + 1}.js` });
+const scripts = graph.filter(asset => asset.name.endsWith('.js'));
+assert.ok(scripts.length, 'external JavaScript is missing');
+for (const asset of scripts) new vm.Script(asset.source, { filename: asset.file });
 console.log(`guided exploration checks passed (${required.length} content assertions, ${scripts.length} script parse checks)`);

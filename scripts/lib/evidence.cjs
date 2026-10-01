@@ -1,7 +1,6 @@
 // Note: evidence output for the fast harness: header (date, git HEAD, bundle SHA-256, command, mode, label), a log sink teed to the ledger and the screenshot placement rules.
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const os = require('os');
 const { execSync } = require('child_process');
 
@@ -15,14 +14,11 @@ exports.REPO = REPO;
 exports.LEDGER = LEDGER;
 exports.bundlePath = () => process.env.GUIDED_BUNDLE || path.join(REPO, 'public/endurance/index.html');
 
-// Note: the bundle hash is cached by path, size and mtime so repeated calls in one run stay cheap.
-const shaCache = new Map();
+// Candidate identity includes every referenced script and shared worker dependency.
 exports.bundleSha = (file) => {
   file = file || exports.bundlePath();
   if (!fs.existsSync(file)) return 'missing';
-  const st = fs.statSync(file), k = file + ':' + st.size + ':' + st.mtimeMs;
-  if (!shaCache.has(k)) shaCache.set(k, crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'));
-  return shaCache.get(k);
+  return require('./source-graph.cjs').assetSha(file);
 };
 
 const sh = (cmd) => { try { return execSync(cmd, { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (e) { return 'unavailable'; } };

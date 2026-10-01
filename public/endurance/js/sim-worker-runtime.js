@@ -1,0 +1,151 @@
+'use strict';
+/* ==== sim-worker-runtime.js ==== */
+(() => {
+  const boot = self.__HALCYON_BOOT || {};
+  const O = H.ops;
+  const forwarded = new Set(['ops-ev', 'ops-event', 'ops-op', 'ops-run', 'ops-diag', 'ops-control', 'ops-save', 'ops-save-compat', 'ops-fire', 'ops-damage', 'ops-injury', 'ops-cw', 'ops-stores', 'ops-record-lost', 'door-cue', 'lift-cue', 'impact']);
+  let initialized = false;
+  let inbox = Promise.resolve();
+  let bulk = false;
+  const watches = new Map();
+  // Note: watches keyed by the player's exact position change every frame; they live in their own small table so they can never evict the stable views (gate leaves) the world still reads.
+  const volatileWatches = new Map();
+  const liftFields = ['x', 'v', 'a', 'tq', 'brake', 'door', 'hatch', 'ring', 'hub', 'time', 'trips', 'supply', 'gear'];
+  let lastLift = [];
+
+  function liftDelta() {
+    const rows = H.opsBind && H.opsBind.lifts || [];
+    const indices = [], values = [];
+    for (let i = 0; i < rows.length; i++) {
+      for (let j = 0; j < liftFields.length; j++) {
+        const v = +rows[i].m[liftFields[j]] || 0;
+        const k = i * liftFields.length + j;
+        if (lastLift[k] !== v) { indices.push(k); values.push(v); lastLift[k] = v; }
+      }
+    }
+    return {
+      indices: new Uint16Array(indices), values: new Float64Array(values),
+      target: rows.map((L) => L.target), service: rows.map((L) => L.service),
+      pending: H.opsBind && H.opsBind.pending ? H.opsBind.pending.map((p) => Object.assign({}, p)) : [],
+    };
+  }
+
+  function state() {
+    const c = O.clock, r = O.run;
+    const views = [];
+    for (const table of [watches, volatileWatches]) {
+      for (const [key, w] of table) {
+        try {
+          const value = JSON.parse(JSON.stringify(read(w.path, w.args)));
+          const serial = JSON.stringify(value);
+          if (serial !== w.last) { views.push({ key, value }); w.last = serial; }
+        } catch (error) { table.delete(key); }
+      }
+    }
+    return {
+      clock: { t: c.t, acc: c.acc, tick: c.tick, DT: c.DT, epochHour: c.epochHour, epochDay: c.epochDay },
+      run: { id: r.id, status: r.status, outcome: r.outcome, cause: r.cause, endedAt: r.endedAt },
+      suspended: !!O.suspended,
+      worldRunning: !!O.worldRunning(),
+      save: O.save ? Object.assign({}, O.save.status) : null,
+      lifts: liftDelta(),
+      views,
+      physiology: O.player ? Object.fromEntries(['health', 'dose', 'alive', 'cause', 'radiation', 'mask', 'carry', 'cohb', 'extinguisher'].map((key) => [key, O.player[key]])) : null,
+    };
+  }
+
+  function send(type, data, requestId) {
+    const transfer = data && data.lifts ? [data.lifts.indices.buffer, data.lifts.values.buffer] : [];
+    self.postMessage({ type, data, requestId: requestId || null }, transfer);
+  }
+
+  function replyError(requestId, error) {
+    send('error', { message: String(error && error.message || error), stack: String(error && error.stack || '') }, requestId);
+  }
+
+  async function initialize(m) {
+    if (initialized) { send('ready', state(), m.requestId); return; }
+    H.app.started = true;
+    H.app.ready = true;
+    H.app.paused = false;
+    const mods = H.modules.filter((x) => x.headless).sort((a, b) => a.order - b.order);
+    const ctx = { gl: null, Q: H.Q, progress() {}, headless: true };
+    for (const mod of mods) if (mod.init) await mod.init(ctx);
+    for (const mod of mods) if (mod.lateInit) await mod.lateInit(ctx);
+    H.events.on('ops-tick', () => { if (!bulk) send('snapshot', state()); });
+    for (const name of forwarded) H.events.on(name, (payload) => { if (!bulk) send('event', { name, payload }); });
+    initialized = true;
+    send('ready', state(), m.requestId);
+  }
+
+  function read(path, args) {
+    const [root, method] = String(path || '').split('.');
+    const api = O[root];
+    if (!api || typeof api[method] !== 'function') throw new Error('unknown simulation view ' + path);
+    if (!['list', 'get', 'observe', 'status', 'summary', 'reading', 'gate', 'lighting', 'lamp', 'misting', 'fountain', 'trace', 'docIndex', 'catalogue', 'sources', 'draft', 'meta', 'snapshot', 'line', 'active', 'history', 'state', 'stateOf', 'condition', 'exposure', 'compartmentAt', 'boundary', 'areaPowered', 'hum', 'pumpRpm', 'springFlow', 'streamFlow', 'fallFlow', 'riverSpeed', 'irrigation', 'waterDesign', 'flux', 'orbitPhase', 'eclipse', 'sunFrac', 'windows', 'link', 'targets', 'at', 'risk', 'mistZones', 'detections', 'marks', 'glass', 'damage', 'breach', 'doseRate', 'pressure', 'item', 'jobs', 'search', 'record', 'readable', 'controlRecord', 'guardOpen', 'power', 'lastChange', 'chain', 'chainLines', 'alarm', 'docking', 'health', 'mask', 'carry', 'source', 'solar', 'zones', 'bus', 'breaker', 'circuit', 'load', 'pipes', 'vessels', 'revInfo', 'library', 'receiver', 'packages', 'packageFor', 'packageCount', 'gateEmergency', 'geo', 'pipeGeo', 'pipeState'].includes(method)) throw new Error('simulation view is not readable: ' + path);
+    return api[method](...(args || []));
+  }
+
+  function command(path, args) {
+    const [root, method] = String(path || '').split('.');
+    const api = O[root];
+    if (!api || typeof api[method] !== 'function') throw new Error('unknown simulation command ' + path);
+    if (!['press', 'release', 'set', 'toggle', 'select', 'operate', 'save', 'saveDraft', 'create', 'discardDraft', 'acknowledge', 'debugFire', 'debugVessel', 'debugSetPhase', 'call', 'write', 'presence', 'extinguish', 'patch', 'wearMask', 'removeMask', 'take', 'now', 'request', 'retry', 'debugIgnite', 'debugExposure', 'debugPlayerPos', 'inject', 'setState'].includes(method)) throw new Error('simulation command is not writable: ' + path);
+    return api[method](...(args || []));
+  }
+
+  async function receive(m) {
+    if (!m || typeof m.type !== 'string') return;
+    try {
+      if (m.type === 'init') return await initialize(m);
+      if (!initialized) throw new Error('simulation worker is not ready');
+      if (m.type === 'advance') {
+        const ticks = O.advance(m.dt, m.maxTicks || 16);
+        if (m.requestId) send('advanced', { ticks, state: state() }, m.requestId);
+      } else if (m.type === 'frame-advance') {
+        const ticks = H.app.paused ? 0 : O.advance(m.dt, m.maxTicks || 16);
+        send('frame-done', { ticks });
+      } else if (m.type === 'pause') {
+        H.app.paused = !!m.paused;
+        if (m.requestId) send('state', state(), m.requestId);
+      } else if (m.type === 'jump') {
+        bulk = true;
+        if (O.save) O.save.hold = true;
+        let ticks;
+        try { ticks = O.advance(m.seconds, Math.ceil(m.seconds / O.clock.DT) + 2); }
+        finally { bulk = false; if (O.save) { O.save.hold = false; O.save.now('worker jump'); } }
+        send('advanced', { ticks, state: state() }, m.requestId);
+      } else if (m.type === 'watch') {
+        const value = JSON.parse(JSON.stringify(read(m.path, m.args)));
+        const table = m.volatile ? volatileWatches : watches, cap = m.volatile ? 256 : 2048;
+        if (table.size >= cap && !table.has(m.key)) table.delete(table.keys().next().value);
+        table.set(m.key, { path: m.path, args: m.args, last: JSON.stringify(value) });
+        send('response', { key: m.key, value }, m.requestId);
+      } else if (m.type === 'read') send('response', { value: read(m.path, m.args), sampledAt: O.clock.t }, m.requestId);
+      else if (m.type === 'command') send('response', { value: command(m.path, m.args) }, m.requestId);
+      else if (m.type === 'serialize') send('response', { value: O.persist.snapshot() }, m.requestId);
+      else if (m.type === 'sense') {
+        if (H.opsBind && H.opsBind.lift) H.opsBind.lift.sense(m.key, m.value);
+      } else if (m.type === 'storage-failure') {
+        if (O.save) { O.save.status.ok = false; O.save.status.error = m.error || 'storage write failed'; }
+        O.suspended = true;
+        H.events.emit('ops-save', { ok: false, error: m.error || 'storage write failed' });
+      } else if (m.type === 'player') {
+        H.player = Object.assign(H.player || {}, m.value || {});
+        H.camera = H.camera || { mode: 'walk' };
+        if (m.value && m.value.view) H.app.viewState = () => m.value.view;
+        if (m.value && m.value.playerState) H.app.playerState = () => m.value.playerState;
+        if (m.requestId) send('state', state(), m.requestId);
+      } else if (m.type === 'event') {
+        H.events.emit(m.name, m.payload);
+        if (m.requestId) send('state', state(), m.requestId);
+      }
+    } catch (error) { replyError(m.requestId, error); }
+  }
+
+  self.addEventListener('message', (event) => {
+    inbox = inbox.then(() => receive(event.data)).catch((error) => replyError(event.data && event.data.requestId, error));
+  });
+  if (boot.autoStart) initialize({ requestId: null }).catch((error) => replyError(null, error));
+})();
+

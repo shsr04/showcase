@@ -1,0 +1,2980 @@
+'use strict';
+/* ==== 86-ops-content.js ==== */
+window.__halcyonFile = "86-ops-content.js";
+{ try {
+// Note: ops content: manuals, drawings, documentation index, installed routines, configuration baselines, narrative records, comms packages, observation texts and the opening-incident scenario (OPS-CONTRACT.md §1 CONTENT).
+(() => {
+  const O = H.ops;
+  const content = (O.content = O.content || {});
+
+  // ------------------------------------------------------------ time stamps
+  // Note: record times are world seconds relative to the live run epoch (default D214 10:04:59), rounded to whole seconds; negative means before the run began.
+  const at = (day, h, m = 0, s = 0) => (day - O.clock.epochDay) * 86400 + h * 3600 + m * 60 + s - Math.round(O.clock.epochHour * 3600);
+  const stamp = (day, h, m = 0) => 'D' + day + ' ' + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+  content.at = at;
+
+  // Note: fallback labels when a terminal is not registered yet (UI registers the roster).
+  const TERM_LABEL = {
+    'doc.ops': 'Operations documentation terminal · Operations Centre · BRIEFING',
+    'doc.thermal': 'Thermal plant documentation terminal · Machine Hall 1',
+    'doc.power': 'Power documentation terminal · Power Conditioning',
+    'doc.lifesupport': 'Life support documentation terminal · ECLSS-A · Air Revitalization',
+    'doc.water': 'Water documentation terminal · Water Recovery',
+    'doc.garden': 'Garden documentation terminal · Grow Hall A · LED CONTROL',
+    'doc.robotics': 'Robotics documentation terminal · Fabrication Hall',
+    'doc.science': 'Science documentation terminal · Observatory · CONTROL ROOM',
+    'doc.docking': 'Docking documentation terminal · Hull Access',
+  };
+  content.DOC_TERMINALS = Object.keys(TERM_LABEL);
+  content.termLabel = (id) => { const t = O.term && O.term.get(id); return (t && t.label && t.label !== id ? t.label : null) || TERM_LABEL[id] || id; };
+
+  // ------------------------------------------------------------ manual builders
+  // Note: a section is {n, h, body, mono?}; `n` is the reference number used by diagnostics and routines ("CTRL-LINK §4.2").
+  // Note: headings carry their number ("§4.2 E-LINK-0217 …") so a reference is findable on the page; `n` stays machine-readable.
+  const S = (n, h, body, mono) => (mono ? { n: String(n), h: '§' + n + '  ' + h, body, mono: true } : { n: String(n), h: '§' + n + '  ' + h, body });
+  const SDocTable = (n, h, columns, rows) => ({ n: String(n), h: '§' + n + '  ' + h, body: '', table: { columns, rows } });
+  const SDocSteps = (n, h, steps) => ({ n: String(n), h: '§' + n + '  ' + h, body: '', steps });
+  const MANUALS = [];
+  const man = (d) => { MANUALS.push(d); return d; };
+  // Note: interface manual ids follow IF-<CODE>-001 with underscores as hyphens (catalogue `manual` field).
+  const ifId = (code) => 'IF-' + code.replace(/_/g, '-') + '-001';
+  content.ifManualId = (code) => { const d = O.catalog.get(code); return d && d.manual && O.docs.get(d.manual) ? d.manual : ifId(code); };
+  // Note: builds an interface manual with the fixed section order of the ship's documentation standard DOC-STD-4.
+  function ifMan(code, o) {
+    const secs = [
+      S(1, 'Purpose', o.purpose),
+      S(2, 'Operating description', o.operation),
+      S(3, 'Parameter guidance', o.params + '\n\nThe authoritative member list (kind, types, units, defaults, enum values, result type) is printed from the interface catalogue in the reference block of this manual. Where this text and the reference block differ, the reference block governs.'),
+      S(4, 'Worked example', o.example, true),
+      S(5, 'Physical prerequisites', o.prereq),
+      S(6, 'Side effects', o.effects),
+      S(7, 'Completion semantics', o.completion),
+      S(8, 'Error references', o.errors),
+    ];
+    if (o.extra) for (const x of o.extra) secs.push(x);
+    return man({ id: ifId(code), code, rev: o.rev || 1, title: o.title + ' · ' + code + ' v1', kind: 'interface', terminal: o.terminal, covers: { interfaces: [code + '@1'], equipment: o.equipment || [], errors: o.errorCodes || [], ops: o.ops || [] }, sections: secs, store: o.store, aliasOf: o.aliasOf || null, aliasSection: o.aliasSection || null });
+  }
+
+  // ============================================================ MANUALS: thermal plant (doc.thermal)
+  ifMan('THM_CTL', {
+    title: 'Thermal controller interface', terminal: 'doc.thermal',
+    equipment: ['thermal.controller_a', 'thermal.controller_b', 'thermal.controller_c', 'thermal.controller_d'], errorCodes: ['E-LINK-0217', 'E-THM-0201', 'E-THM-0204', 'E-THM-0205'], ops: ['restore_configuration', 'reset_trip'],
+    purpose: `THM_CTL is the interface of an embedded loop controller. The controller commands its loop pump, regulates the loop supply temperature with the radiator bypass valve, and holds a configurable software high-temperature trip that protects the equipment on the loop. It accepts configuration transfers from stored baseline records.\n\nInstalled: thermal.controller_a (loop A, power conversion and machinery), thermal.controller_b (loop B, Operations Centre equipment bay including comms receiver B), thermal.controller_c (loop C, habitat and life support), thermal.controller_d (loop D, garden and fabrication). All four sit in Machine Hall 1 and are supervised by the host ctl.thermal.`,
+    operation: `The controller runs its applied configuration on its own. If the host or the data path is lost it keeps regulating; it does not stop its pump and does not enter a safe state.\n\nModes: regulate (the bypass valve holds the supply temperature at setpoint while the pump runs at pump_speed), fixed (bypass full to the radiator), default (the stored factory configuration: pump 35 %, setpoint 24 degC, trip 60 degC, trip enabled). After a supply interruption the controller restarts in default and reports config_source "default" until a transfer completes. The factory default keeps coolant moving; it is not sized for full load.\n\nrestore_configuration copies a THM_CFG record into the controller and applies it. The record must name THM_CTL v1 and this controller as its target. The acknowledgement travels back over the controller link layer (CTRL-LINK). A transfer changes settings only: it does not add coolant, remove heat already in the loop or repair hardware.\n\nThe software trip: when the loop outlet temperature exceeds high_temp_trip, the controller opens the protected-equipment interlock (for loop B: the receiver B inhibit) and latches tripped. reset_trip clears the latch once the cause is gone.`,
+    params: `restore_configuration · source (THM_CFG, required). The record ID from the installation record or the baseline list (records.thermal_loop_a.baseline … records.thermal_loop_d.baseline). A record for another controller or interface is rejected (E-THM-0204).\n\npump_speed (FRACTION). Recommended 30–95 %. Below about 30 % the loop may not hold minimum flow; the drive limits the top.\nsetpoint (TEMPERATURE). Supply (inlet) temperature. Loop B baseline 16 degC.\nhigh_temp_trip (TEMPERATURE). Software protection on the outlet temperature; recommended 40–55 degC for loop B, representable 0–150 degC. Changing it changes when the interlock opens, not what the equipment can survive.\ntrip_enabled (BOOL). Disabling the software trip does not disable the mechanical relief valve or the damage limits of the equipment.\nmode (ENUM regulate/fixed/default).\nObservations: link_status (up, degraded when one of two links is lost, down; as the controller sees it), config_source, tripped, bypass.`,
+    example: `PROCEDURE restore_loop_config\n\nSETTINGS\n  controller : THM_CTL  = thermal.controller_b\n  baseline   : THM_CFG  = records.thermal_loop_b.baseline\n  ack_limit  : DURATION = 90 s\n\nSTEPS\n  010  controller.restore_configuration\n         source = baseline\n         RESULT transfer\n\n  020  WAIT  transfer.done\n         TIMEOUT ack_limit\nEND\n\nRead-only lookups at a Thermal programming terminal:\n\n  INSPECT thermal.controller_b\n  READ thermal.controller_b.link_status\n  READ thermal.loop_b.flow\n  READ thermal.loop_b.outlet_temperature`,
+    prereq: `Controller powered (Machine Hall 1 control circuit) and reachable from the issuing host or terminal. thermal.controller_b has two data links, main and backup, both through the exterior service conduit of sector 4; either one is enough (THERM-SERVICE §6, DWG-SVC-CONDUIT-S4). The source record must be readable from at least one surviving store copy.`,
+    effects: `A new configuration changes pump speed, bypass regulation and protection immediately. Pump power rises steeply with speed. Raising or disabling the trip lets protected equipment run hotter than its designers intended.`,
+    completion: `transfer.done: the controller acknowledged the applied configuration; config_source reads the record ID.\ntransfer failed: the controller rejected the record (E-THM-0204) or no acknowledgement came back (E-LINK-0217).\nWithout a path the operation stays unacknowledged; a WAIT with TIMEOUT ends with a diagnostic while the controller carries on with whatever it holds.`,
+    errors: `E-LINK-0217 acknowledgement unavailable (CTRL-LINK §4.2). E-THM-0201 software high-temperature trip. E-THM-0204 configuration rejected. E-THM-0205 controller restarted on default configuration. Plant list: THERM-SERVICE §8.`,
+  });
+
+  ifMan('THM_LOOP', {
+    title: 'Thermal loop interface', terminal: 'doc.thermal',
+    equipment: ['thermal.loop_a', 'thermal.loop_b', 'thermal.loop_c', 'thermal.loop_d'],
+    purpose: `THM_LOOP exposes the instrumented state of a pumped coolant loop: flow, supply and return temperatures, coolant inventory, heat absorbed and heat rejected. It has no settings or operations; a loop is commanded through its THM_CTL controller and its PUMP_CTL pump.`,
+    operation: `Loop sensors report over the sector plant network independently of the loop controller. A controller link failure therefore does not blind the loop readings: flow and temperatures stay current while controller readings go unanswered.\n\ninlet_temperature is the coolant supplied to the heat loads (the controlled supply). outlet_temperature is the coolant leaving the loads towards the radiator. heat_load is the heat absorbed from connected equipment; rejection is the heat leaving through the radiator path.
+
+Coolant makeup: fill(mass) runs the fill pump from the coolant reserve into the loop accumulator. It is the only operation on THM_LOOP and needs the thermal capability (Thermal programming terminal).`,
+    params: `Observations only: flow (FLOW), inlet_temperature and outlet_temperature (TEMPERATURE), coolant_mass (MASS, from the accumulator level), heat_load and rejection (POWER). Loop B at baseline: about 2.3 L/s, supply 16 degC. At the factory default pump speed: about 1.0 L/s.
+
+fill · mass (MASS, required, thermal capability): coolant to add from thermal.coolant_reserve (12 t at installation) with the fill pump at about 0.5 kg/s. Fill replaces coolant that is gone; it does not stop a leak, and coolant added to a punctured loop vents with the rest. Read coolant_mass before and after.`,
+    example: `READ thermal.loop_b.flow INTO flow
+READ thermal.loop_b.outlet_temperature INTO outlet
+READ thermal.loop_b.rejection INTO rejected
+
+IF outlet > 40 degC
+  LOG "loop B outlet high", outlet
+ENDIF
+
+Coolant makeup after a confirmed loss (Thermal programming terminal):
+
+PROCEDURE top_up_loop
+
+SETTINGS
+  loop  : THM_LOOP = thermal.loop_b
+  added : MASS     = 150 kg
+
+STEPS
+  010  READ loop.coolant_mass INTO before
+
+  020  loop.fill
+         mass = added
+         RESULT makeup
+
+  030  WAIT  makeup.done
+         TIMEOUT 10 min
+
+  040  READ loop.coolant_mass INTO after
+
+  050  LOG "coolant makeup", before, after
+END`,
+    prereq: `Loop acquisition unit and sector plant network available.`,
+    effects: `Reading a loop does not command it. fill draws down thermal.coolant_reserve; the reserve is not refilled aboard.`,
+    completion: `Observations: no completion. fill: makeup.done when the requested mass is delivered; failed (E-THM-0202) when the reserve empties or the fill pump has no supply, with the delivered mass in the detail.`,
+    errors: `E-THM-* codes (THERM-SERVICE §8). A stale sample is history, not a current reading (OPS-LANG §7). E-THM-0202 coolant makeup failed.`,
+  });
+
+  ifMan('THM_RAD', {
+    title: 'Radiator panel interface', terminal: 'doc.thermal',
+    equipment: ['thermal.radiator_a', 'thermal.radiator_b', 'thermal.radiator_c', 'thermal.radiator_d'],
+    purpose: `THM_RAD reports the condition of an exterior radiator panel set on the opaque lower hull.`,
+    operation: `Each set is divided into sections. A punctured section isolates itself through a mechanical excess-flow fuse; coolant escapes until the fuse closes, then the section stays out of service. The set keeps working with the remaining sections at reduced rejection. Panel faces are edge-on to the sun; rejection rises with panel temperature.`,
+    params: `condition (FRACTION): sections in service. area: active radiating area (m2). rejection (POWER). panel_temperature (TEMPERATURE). Radiator B: 8 panel sections, about 160 m2, exposure ext.ring.s4.`,
+    example: `READ thermal.radiator_b.condition INTO sections\nREAD thermal.radiator_b.rejection INTO rejected`,
+    prereq: `Panel instrumentation on the sector plant network.`,
+    effects: `None.`,
+    completion: `Observations only. Restoring isolated sections is exterior repair work (THERM-SERVICE §5).`,
+    errors: `E-THM-* codes (THERM-SERVICE §8).`,
+  });
+
+  // Note: INTEGRATOR fix: PLANT declared THM_HX (manual IF-THM-HX-001) after CONTENT finished; minimal manual in the DOC-STD-4 order.
+  ifMan('THM_HX', {
+    title: 'Heat exchanger interface', terminal: 'doc.thermal',
+    equipment: ['thermal.exchanger_a', 'thermal.exchanger_b', 'thermal.exchanger_c', 'thermal.exchanger_d'],
+    purpose: `THM_HX reports the interface heat exchanger between a loop's internal water side (cold plates, HVAC coils) and its exterior glycol side.`,
+    operation: `The exchanger is passive. Its effectiveness follows loop flow (pump speed) and its condition; fouling lowers condition slowly. It has no settings or operations; flow is commanded through the loop's THM_CTL controller and PUMP_CTL pump.`,
+    params: `Observations only: effectiveness (FRACTION) at the present flow, condition (FRACTION, 100 % clean), approach (TEMPERATURE) between equipment side and coolant supply.`,
+    example: `READ thermal.exchanger_b.effectiveness INTO hx\nREAD thermal.exchanger_b.approach INTO approach`,
+    prereq: `Loop acquisition unit powered (loop instrumentation circuit).`,
+    effects: `None. Reading an exchanger does not command it.`,
+    completion: `Observations only.`,
+    errors: `E-THM-* codes (THERM-SERVICE §8); loop B service notes THERM-SERVICE §6.`,
+  });
+
+  man({
+    id: 'CTRL-LINK', rev: 4, title: 'Controller link layer · acknowledgement and control paths', kind: 'service', terminal: 'doc.thermal',
+    covers: { errors: ['E-LINK-0217'], interfaces: ['NET_CTL@1'] },
+    sections: [
+      S(1, 'Scope', 'This manual describes how supervisory controllers (ctl.*) reach field controllers over the ship data network, how operations are acknowledged, and how to read acknowledgement failures. It applies to every subsystem; this copy is held at the Thermal plant documentation terminal because the thermal field controllers were the first equipment converted to the link layer.'),
+      S(2, 'Control paths', 'A field controller is reachable when an unbroken chain of powered links exists between the issuing node and the controller. Links include sector network switches (net.sector.1 … net.sector.6), controller link modules (CTL_LINK, installed in SLOT<CTL_LINK> service connections) and terminal attachments.\n\nMost field controllers have two paths (a primary trunk and a secondary sector link). Two paths protect only against faults that do not reach both: where both links of a controller run through the same conduit or penetration, one event there can take out both. The installation record of each controller lists its paths; the equipment drawings show where each path runs.'),
+      S(3, 'Acknowledgement', 'Every operation issued to a field controller is answered by an acknowledgement from the controller link module at the far end. An operation handle reports done only after the controller reports completion over the same path. A missing acknowledgement is recorded by the issuing controller; it does not cause the issuing controller or the field controller to stop what they were doing.'),
+      S('4.1', 'Reading a failed acknowledgement', 'The issuing controller cannot see why an acknowledgement is missing. It knows only that nothing arrived. Before acting, establish which of the following applies, using observations that do not depend on the failed path:\n\n  a. Field controller unpowered: check its supply (breaker and bus state at the Power terminals).\n  b. Field controller running but unreachable: local loop readings continue to change while controller readings over the network go stale.\n  c. Link hardware damaged: the service connection or link module on the path is reported absent or failed by INSPECT or by a robot inspection.\n  d. Sector network down: other equipment on the same sector switch is also unreachable.'),
+      S('4.2', 'E-LINK-0217 · acknowledgement unavailable', 'Reported by: the controller link layer of the issuing controller or terminal.\n\nMeaning: no acknowledgement was received over any available control path within the time allowed by the waiting instruction, or no path existed when the operation was issued.\n\nThe code does not say which part of the path failed and does not say that the target device failed. The same code is reported for an unpowered target, a destroyed link module, a severed conduit and a sector switch outage. Each occurrence has its own diagnostic ID and time.\n\nWhat the code does not do: it does not stop the target, cancel the operation at the target, or undo steps already completed. A transfer may even have been applied at the target with only the acknowledgement lost.\n\nRecovery: restore a path (power, network, or replace the link module through a supported service procedure, see CONTROL-LINK §4.2 at the Robotics documentation terminal), then reissue the operation. Where a controller has a main and a backup link, restoring either one restores control; the second restores the redundancy. Changing a timeout does not create a path.'),
+      S(5, 'Link status values', 'link_status on a field controller reads: "up" (acknowledgements current), "degraded" (one of two paths lost), "down" (no path), "unknown" (reading itself is stale). A field controller reporting "down" through a local panel may still be regulating normally.'),
+      S(6, 'Replacement link modules', 'Link modules are type CTL_LINK, variants CL-1 (legacy, 2 Mbit/s, not accepted by retrofitted slots) and CL-2 (current). A replacement module takes the network identity of its slot, not of the module removed. No configuration of the module itself is required after a supported installation; the field controller must still be given its configuration if it restarted.'),
+    ],
+  });
+
+  man({
+    id: 'THERM-SERVICE', rev: 9, title: 'Thermal plant service manual · loops A, B, C', kind: 'service', terminal: 'doc.thermal',
+    covers: { equipment: ['thermal.controller_b', 'thermal.loop_b', 'thermal.pump_b', 'thermal.radiator_b', 'comms.service_connection_b', 'comms.service_connection_b2'], interfaces: ['THM_CTL@1', 'THM_LOOP@1', 'PUMP_CTL@1'] },
+    sections: [
+      S(1, 'Plant overview', 'Endurance rejects waste heat through four pumped water-glycol loops, each with its own controller, pump, radiator bypass valve and exterior radiator panel set on the opaque lower hull. Panel faces are edge-on to the sun. Loop A: power conversion and machinery (radiator A, exposure ext.ring.s3). Loop B: Operations Centre equipment bay including comms receiver B (radiator B, ext.ring.s4). Loop C: habitat and life support (radiator C, ext.ring.s5). Loop D: garden and fabrication (radiator D, ext.ring.s6). All four controllers sit in Machine Hall 1. Gravity thermosiphons move bulk heat from the ring interior independently of these loops and are not controllable.'),
+      S(2, 'Loop B equipment', 'thermal.controller_b    THM_CTL v1   Machine Hall 1, rack T-2\nthermal.pump_b          PUMP_CTL v1  Machine Hall 1, pump skid B\nthermal.loop_b          THM_LOOP v1  lower-hull trunk sector 4 → Operations Centre\nthermal.radiator_b      THM_RAD v1   8 sections, about 160 m2, exterior zone ext.ring.s4\ncomms.receiver_b        COM_RX v1    load, Operations Centre COMMS equipment bay\n\nBaseline (records.thermal_loop_b.baseline): regulate, pump 80 %, supply setpoint 16 degC, trip 48 degC.\nLoop B is sized for the receiver at full reception power plus the equipment bay. At the factory default (pump 35 %) it carries the bay but not a receiver in continuous reception.', true),
+      S(3, 'Normal operation', 'ctl.thermal runs the installed rule thermal_watch. Loop sensors report on the sector plant network independently of the loop controller, so the rule watches loop B flow: flow held below its regulated minimum (1.6 L/s) for 20 s means the controller is not running its baseline, typically after it restarted on its default configuration. The rule then runs restore_loop_config with loop B\'s controller and baseline record (operands in the rule), which transfers the baseline record to the controller. Under normal conditions this completes within a minute of the restart and needs no attention. The rule is a LEVEL rule that rearms only when flow is back above the minimum: it fires once per low-flow episode and does not retry by itself.\n\nOther entry points to the same procedure: the LOOP B · RESTORE CONFIG button beside the Thermal programming terminal (binding loop_b_restore_button), and verify_controller_link, which runs when a robot link-module replacement reports DONE and the controller answers again. A failed transfer of controller B (restore_configuration FAILED) starts the robotics procedure link_recovery with loop B\'s main slot and its recorded spare, which requests one replacement of that link module; a completed replacement rearms it (ROBOT-SERVICE §8.3).\n\nThe service column beside the Thermal programming terminal has the same buttons for every loop: each LOOP x · RESTORE CONFIG starts restore_loop_config with that controller and its baseline record, and each COOLANT TOP-UP starts top_up_loop with that loop (operands in the binding). Loop B\'s rule and buttons use the same procedures as loops A, C and D; the run numbers (RESTORE-n) are shared by all four loops. Pressing one loop\'s button never blocks another loop\'s.'),
+      S(4, 'Radiator damage and coolant loss', 'A punctured panel section loses coolant until its mechanical excess-flow fuse closes and isolates it. The loop then runs on the remaining sections: rejection falls with the area lost, and coolant_mass shows the inventory lost before the fuse closed. A reduced-rejection loop warms under load. A higher pump speed moves heat faster to the remaining area but cannot exceed what that area can reject. The fuse is a mechanical device; no command opens or closes it.'),
+      S(5, 'Panel repair', 'Isolated sections return to service only after exterior repair: a radiator patch kit (fab job fab.jobs.radiator_patch) applied at the panel. The installed robot profiles do not declare panel repair (ROBOT-SERVICE §8); survey the damage with the radiator_survey_b mission (DOCK-SERVICE §2) to know what was lost.'),
+      S(6, 'Loss of controller path · loop B', 'thermal.controller_b was relocated to rack T-2 during the D140 radiator retrofit (work order WO-3317). Its data harness now leaves Machine Hall 1 through the radiator-root penetration of sector 4, the only hull pass for loop B control cabling, and joins net.sector.4 through two service connections (SLOT<CTL_LINK>) side by side in the exterior service conduit, about 1 m apart:\n\n  comms.service_connection_b    main link     module mod.link_b\n  comms.service_connection_b2   backup link   module mod.link_b2\n\nEither link carries control. Route separation of the two links was waived for the retrofit (design waiver DW-0317-04, D137): an event in the conduit can take out both (common-mode loss).\n\nIf restore_loop_config fails with E-LINK-0217 for controller B:\n\n  6.1  Confirm the controller has supply (Machine Hall 1 control circuit on power.bus.s4). A supply dip restarts it on its default configuration (E-THM-0205).\n  6.2  Read the loop. Loop sensors report over the plant network, not through the controller links: flow near 1.0 L/s (factory default pump speed) while controller readings fail means the controller is running but unreachable.\n  6.3  Inspect both service connections, comms.service_connection_b and comms.service_connection_b2. The slots and their modules sit in the exterior conduit, exposure zone ext.ring.s4.\n  6.4  A damaged link module is replaced by robot service procedure (source at the Robotics terminal; started by the REPAIR buttons on the receiver B service panel beside the Robotics programming terminal, Fabrication Hall): both run replace_service_link, REPAIR · SERVICE LINK B with slot = comms.service_connection_b, REPAIR · SERVICE LINK B2 with slot = comms.service_connection_b2, each with the CL-2 spare named in its binding (spare = …). Restoring either link restores control; replace both to restore redundancy. See CONTROL-LINK §4.2 for compatible modules and ROBOT-SERVICE §8.3 for route and access requirements.\n  6.5  After a path is restored, verify_controller_link restores the baseline by itself; otherwise press LOOP B · RESTORE CONFIG. The baseline record records.thermal_loop_b.baseline is held in three stores (data hall A, Ops servers, Haven D).\n\nThe controller keeps regulating on whatever configuration it holds throughout. Do not expect the receiver bay to cool until the full configuration is back.'),
+      S(7, 'Receiver thermal protection', 'comms.receiver_b is protected twice. The software trip is the high_temp_trip of thermal.controller_b: when loop B outlet temperature exceeds it, the controller opens the protected-equipment interlock and the receiver stops receiving (receiver mode inhibited, E-COM-0603) until reset_trip after cooling. It can be changed or disabled at the Thermal programming terminal. The front-end also has a fixed hardware cut-out at 58 degC, resetting at 50 degC (mode cut-out, E-COM-0607), which no setting changes. Loop B flow and radiator condition decide how fast the receiver warms while receiving: at the factory default pump speed with radiator set B damaged it heats within minutes of active reception; at baseline it stays cool.'),
+      S(8, 'Plant error references', 'E-THM-* codes are reported by thermal controllers and loop instrumentation. They report what was measured or done (trip opened, configuration rejected, controller restarted on default), not the cause. This terminal prints the catalogue entries with their causes and references beside this manual.\n\n  E-THM-0201  software high-temperature trip opened the protected-equipment interlock. For loop B this stops receiver B. Cool the loop (restore flow and configuration) before reset_trip; raising the trip only moves the point at which it opens.\n  E-THM-0204  configuration record rejected: target interface or device does not match.\n  E-THM-0205  controller restarted on its stored default configuration after a supply interruption. The restart itself repairs nothing; restore the baseline (§6).\n\nE-LINK-0217 is a link-layer code, see CTRL-LINK §4.2.'),
+    ],
+  });
+
+  man({
+    id: 'DWG-THM-LOOP-B', rev: 3, title: 'Drawing · thermal loop B', kind: 'drawing', terminal: 'doc.thermal',
+    covers: { equipment: ['thermal.loop_b', 'thermal.controller_b', 'thermal.pump_b', 'thermal.radiator_b', 'comms.receiver_b', 'comms.service_connection_b', 'comms.service_connection_b2'] },
+    sections: [
+      S(1, 'Loop B schematic (rev 3, after WO-3317)', [
+        '  MACHINE HALL 1                    hull pass RP-4    EXTERIOR · ext.ring.s4',
+        '  ┌──────────────────────────────┐       │          ┌───────────────────────────────────────────┐',
+        '  │ rack T-2                     │       │          │ conduit S4 slot bay (1 m pitch)           │',
+        '  │ [thermal.controller_b] ···main········═══════>  │ comms.service_connection_b   mod.link_b   │',
+        '  │  THM_CTL v1            ···backup······═══════>  │ comms.service_connection_b2  mod.link_b2  │',
+        '  │                              │       │          │ both CL-2, both → net.sector.4            │',
+        '  │                              │       │          ├───────────────────────────────────────────┤',
+        '  │ pump skid B                  │       │          │ radiator set B · thermal.radiator_b       │',
+        '  │ [thermal.pump_b] ──► [bypass valve] ══ supply ═>│ 8 sections, excess-flow fuse on each      │',
+        '  │   PUMP_CTL v1          │  ▲   <═════ return ═══ │ supply manifold → B1…B8 → return          │',
+        '  └────────────────────────┼──┼───┘                 └───────────────────────────────────────────┘',
+        '                           │  │ bypass',
+        '        supply (inlet) ────▼──┴──── lower-hull trunk s3 → s0',
+        '                           │                         ▲',
+        '             OPERATIONS CENTRE · COMMS equipment bay │',
+        '             [comms.receiver_b] COM_RX v1 ── outlet ─┘',
+        '',
+        '  ─── coolant    ··· data    Loop B control cabling: one hull pass (RP-4), links not separated (DW-0317-04)',
+      ].join('\n'), true),
+      S(2, 'Notes', 'Drawing reflects installation as of D141. The controller has two data links, main (comms.service_connection_b) and backup (comms.service_connection_b2), and either one carries control. Both run through the radiator-root penetration RP-4 and the sector 4 exterior conduit, side by side; the design note and waiver DW-0317-04 record why they are not separated. Loop sensors (flow, temperatures) report over the sector plant network, not over the controller links.'),
+    ],
+  });
+
+  man({
+    id: 'DWG-SVC-CONDUIT-S4', rev: 2, title: 'Drawing · exterior service conduit, sector 4', kind: 'drawing', terminal: 'doc.thermal',
+    covers: { equipment: ['comms.service_connection_b', 'mod.link_b', 'comms.service_connection_b2', 'mod.link_b2', 'bnd.hull_door_4'] },
+    sections: [
+      S(1, 'Conduit plan (lower hull, sector 4, looking inboard)', [
+        '   spinward ◄──────────────────────────────────────────────► antispinward',
+        '',
+        '   hull service door               service conduit S4 (unpressurised)',
+        '   bnd.hull_door_4                 ┌──────────────────────────────────────────────────────┐',
+        '   BND_CTL v1 ══╗                  │  cable s4.hull     slot bay (1 m pitch)              │',
+        '   power.cb.s4. ║  robot rail ═════╪══════════════╦═ [SLOT] comms.service_connection_b   │',
+        '   hull         ║                  │  heater strip ║    main   · mod.link_b   CL-2        │',
+        '   (breaker)    ╚══ ring lane      │               ╚═ [SLOT] comms.service_connection_b2  │',
+        '                                   │                    backup · mod.link_b2  CL-2        │',
+        '                                   │  radiator-root penetration RP-4 ◄── controller B     │',
+        '                                   │  radiator B manifold ─► sect. B1–B8                  │',
+        '                                   └──────────────────────────────────────────────────────┘',
+        '                                     exposure: ext.ring.s4 (debris, UV, thermal)',
+      ].join('\n'), true),
+      S(2, 'Access', 'Access for service robots only, through the hull service door 4 robot airlock bnd.hull_door_4 (lock volume atm.lock.hull_4 with inner hatch, outer hatch, vent valve, equalisation valve and depress pump, bnd.hull_door_4_*). Its hatches, valves and pump are fed from breaker power.cb.s4.hull. With that breaker open they hold their last positions (closed) and the robot route is blocked. A passage request runs the full lock cycle, about 2 minutes each way (BOUNDARY-SERVICE §4). The conduit is not pressurised; human entry is not supported.'),
+      S(3, 'Design note · loop B control links', 'The radiator-root penetration RP-4 is the only hull pass for loop B control cabling. The main and backup links of thermal.controller_b therefore share this conduit and sit side by side in the slot bay, about 1 m apart. Route separation was waived for the D140 retrofit (design waiver DW-0317-04, D137, records.design.dw_0317_04); a second penetration is listed for the next refit. One event in this bay can disable both links.'),
+    ],
+  });
+
+  // ============================================================ MANUALS: robotics (doc.robotics)
+  ifMan('ROB_SVC', {
+    title: 'Robot service interface', terminal: 'doc.robotics', aliasOf: 'ROBOT-SERVICE', aliasSection: '8',
+    equipment: ['robots.service_unit_a'], ops: ['replace_module', 'inspect_equipment'],
+    purpose: 'ROB_SVC is the job interface of the general service robots. It accepts documented service jobs against identified equipment and reports their progress through an operation handle. For the installed robot profile the supported replacement is a control-link module (CTL_LINK) in a matching service slot. Additional service capabilities require explicitly declared interfaces.',
+    operation: 'A job runs on the robot, not on the issuing terminal. The robot plans its route from its dock, collects the replacement from stores (the reservation is made when the robot accepts the job, not when a procedure is written), travels, performs the work and runs the documented connection checks. The job continues if the issuing procedure times out, is edited or is reapplied; the same handle keeps reporting.\n\nReplace_module sequence (ROBOT-SERVICE §8.3): accept → reserve spare → retrieve → travel → isolate slot → remove module → install → connection check → return. Typical duration for sector 4 exterior slots from the Fabrication Hall bay: 12–20 min.',
+    params: 'replace_module · target (SLOT<CTL_LINK>, required). Installation slot whose module will be replaced. Use the slot ID from the equipment drawing or installation record (e.g. comms.service_connection_b or comms.service_connection_b2 on DWG-SVC-CONDUIT-S4).\n\nreplace_module · replacement (STOCK<CTL_LINK>, required). Compatible spare to retrieve from stores and install in that slot. Use the stock ID from the inventory record at a Stores terminal. Binding a stock ID does not reserve it; availability and condition must be established from actual observations. A stock item of another type (for example a coolant cartridge) is rejected at validation.\n\ninspect_equipment · target (equipment ID, required). Visual and electrical inspection of reachable equipment; the result is a condition report, not a repair.\n\nspeed_limit (SPEED). Travel limit on the ring service lanes (hardware 8 m/s; lanes normally run at 6 m/s). Indoor and exterior segments have lower hardware limits (1.0 and 0.5 m/s) that the setting cannot raise.\nObservations: battery (FRACTION), location (TEXT), job (TEXT), state (ENUM docked/idle/travelling/working/waiting/depleted/damaged), queue (INT, jobs waiting behind the current one). state waiting means the robot stands at a boundary or airlock that has not given passage (ROBOT-SERVICE §8.1).',
+    example: 'PROCEDURE replace_service_link\n\nSETTINGS\n  robot           : ROB_SVC         = robots.service_unit_a\n  slot            : SLOT<CTL_LINK>  = comms.service_connection_b\n  spare           : STOCK<CTL_LINK> = stores.service_link_module_b\n  service_timeout : DURATION        = 20 min\n\nSTEPS\n  010  robot.replace_module\n         target = slot\n         replacement = spare\n         RESULT job\n\n  020  WAIT  job.done\n         TIMEOUT service_timeout\nEND',
+    prereq: 'Robot battery sufficient for the round trip (see ROBOT-SERVICE §8.2). Route open: every door on the route powered and operable (for sector 4 exterior slots this includes bnd.hull_door_4). Replacement present at its recorded location and not reserved by another job. Tool head TH-3 fitted (standard).',
+    effects: 'The spare is reserved on acceptance and consumed on installation; the removed module is returned to stores as a failed item. The slot is electrically isolated during the swap; any path through it is down for the duration. Robot travel uses ring lanes and powered doors.',
+    completion: 'job.done: replacement installed and connection checks passed (the slot reports the module and a link test completed).\njob failed: the robot reported a failure (route blocked beyond its wait limit, spare absent or failed its pre-install test, tool fault). The handle keeps the reason.\nA WAIT timeout does not stop the robot; read job progress and robot location to see where it is.',
+    errors: 'E-ROB-* codes are reported by the robot (route, battery, tool, part); see ROBOT-SERVICE §9. V-* validation codes for type errors on target or replacement (OPS-LANG §4). E-LINK-0217 if the robot itself is unreachable (CTRL-LINK §4.2).',
+  });
+
+  man({
+    id: 'ROBOT-SERVICE', rev: 6, title: 'Service robots · operation and supported work', kind: 'service', terminal: 'doc.robotics',
+    covers: { equipment: ['robots.service_unit_a'], interfaces: ['ROB_SVC@1'] },
+    sections: [
+      S(1, 'Operation', 'ROBOT-SERVICE covers supported inspection and module replacement by the general service robots; ROB_SVC v1 exposes replace_module and inspect_equipment for robots.service_unit_a, with each requested job running on the robot and reporting through its operation handle.'),
+      SDocTable(2, 'Before starting', ['Condition to check', 'Where/how to check', 'Blocking indication'], [
+        ['Battery for route and return', 'ROB_SVC battery observation and the intended route/work.', 'The robot declines a job it cannot complete and return from.'],
+        ['Route access', 'Trace the route drawing and check the supply/state of doors; the sector 4 exterior route uses bnd.hull_door_4.', 'A closed or unpowered door blocks passage; the robot waits or reports a blocked route.'],
+        ['Named spare', 'At a Stores terminal, check the current record, location, reservation and condition; binding an ID does not reserve it.', 'A spare absent from its recorded location ends the job with E-STO-0303.'],
+        ['Module compatibility', 'For the retrofitted sector 4 slots, check CONTROL-LINK §4.2.', 'Use CL-2. A CL-1 module physically fits but does not come up on the link; a different stock type fails validation.'],
+      ]),
+      S(3, 'Controls', 'The physical legends are REPAIR · LINK B (MAIN) and REPAIR · LINK B2 (BACKUP), on the receiver B service panel beside the Robotics programming terminal in Fabrication Hall. Each binding starts replace_service_link with its matching slot and configured spare. The automatic link_recovery procedure can also request one replacement after a failed controller B configuration transfer; a completed replacement rearms it.\n\nA second press while the job is running is refused as busy. STOP at the robot bay stops a job; leaving a terminal does not.'),
+      SDocSteps(4, 'Procedure', [
+        'For a supported control-link module replacement, open the installed binding for the selected control at the Robotics programming terminal: bind.receiver_b_repair_button (main) or bind.receiver_b2_repair_button (backup).',
+        'Check that its slot operand matches the selected link. Check the spare operand against the current Stores record and CONTROL-LINK §4.2.',
+        'If the spare binding is outdated or unavailable, edit it to an available compatible stock ID and Save the binding. Save installs the edit; it does not start the procedure.',
+        'Leave the terminal and press the matching REPAIR · LINK B or REPAIR · LINK B2 control on the receiver B service panel.',
+      ]),
+      S(5, 'During work', 'The robot accepts the job and reserves the spare, retrieves and tests it, travels to the slot, isolates the connection, removes the installed module, installs the replacement, restores slot power and checks the connection to the sector switch. At the Robotics terminal, inspect robots.service_unit_a and follow its job, state and location observations. Leaving the terminal does not stop the job; its operation handle keeps reporting. A blocked door can leave the robot waiting or end the job as route blocked. STOP is at the robot bay.'),
+      S(6, 'Completion', 'Success means the replacement is installed and its connection check passes; the removed module is returned to stores and the robot returns to the bay. For loop B, restored link reachability and restored controller configuration are separate. After the DONE event, verify_controller_link checks that controller B answers and runs restore_loop_config with its baseline (THERM-SERVICE §6).'),
+      SDocTable(7, 'Troubleshooting', ['Observed symptom', 'Check', 'Next physical action'], [
+        ['Robot waits or reports route blocked', 'Check the route and door supply/state, including bnd.hull_door_4 for the sector 4 exterior path.', 'Restore door supply or clear the obstruction; submit a new job from the matching REPAIR control after the failed job ends.'],
+        ['E-STO-0303 or spare absent at its recorded location', 'Compare the physical locker contents with the current Stores record and the binding spare operand.', 'Correct the stock record and bind an available compatible spare before pressing REPAIR again.'],
+        ['Replacement installed but link stays down', 'Check the sector switch and field-controller supply (CTRL-LINK §4.1).', 'Restore a path, then let verify_controller_link check the controller; use LOOP B · RESTORE CONFIG if the baseline remains unrestored (THERM-SERVICE §6).'],
+        ['CL-1 installed in a retrofitted slot', 'Confirm the slot variant in CONTROL-LINK §4.2.', 'Use a compatible CL-2 spare and the matching REPAIR control.'],
+      ]),
+      S(8, 'Technical reference', 'Interface definition for the installed robot service interface. Member names, types and parameters below are generated from ROB_SVC v1.'),
+    ],
+  });
+
+  man({
+    id: 'CONTROL-LINK', rev: 3, title: 'Control-link modules · installation and compatibility', kind: 'service', terminal: 'doc.robotics',
+    covers: { equipment: ['comms.service_connection_b', 'mod.link_b', 'comms.service_connection_b2', 'mod.link_b2'] },
+    sections: [
+      S(1, 'Module types', 'CTL_LINK   control-link module, plug-in, slot-powered\n  CL-1     legacy, 2 Mbit/s, keyed for pre-retrofit slots\n  CL-2     current, 10 Mbit/s, keyed for all slots fitted after D120\n\nStock appears under category "control link" at the Stores terminals. The stock record gives variant, locker, reservation and last test result with its source and date.', true),
+      S(2, 'Service connections', 'A service connection (SLOT<CTL_LINK>) is a sealed plug-in bay on a data harness. The slot takes its network identity from the harness, so a replacement module needs no addressing.'),
+      S(4, 'Replacement', 'Replacement is a supported robot job (ROBOT-SERVICE §8.3). Human replacement of exterior slots is not supported.'),
+      S('4.1', 'Choosing a spare', 'Use a module whose variant matches the slot keying. A recorded passing test shows the module passed when it was tested; it does not prove its condition now. Storage in a powered, pressurised locker is preferred to units kept in exterior caches.'),
+      S('4.2', 'Compatible modules for retrofitted slots', 'Retrofitted slots, including comms.service_connection_b and comms.service_connection_b2 (main and backup link of loop B, sector 4 exterior conduit, fitted D140 under WO-3317), accept CL-2 only.\n\nControl-link stock at the last audit (Stores terminal records govern):\n  stores.service_link_module_b   CL-2   locker B   bench test passed D188 (WO-3350)\n  stores.locker_c.link_09        CL-2   locker C   recorded pass D97 (pre-retrofit batch)\n  stores.locker_a.link_03        CL-2   locker A   recorded pass D90\n  stores.locker_d.link_11        CL-2   locker D   recorded pass D102, connector reseated D172\n  stores.link_module_cl1_04      CL-1   locker D   legacy, not accepted by retrofitted slots\n\nCL-1 modules physically fit a CL-2 slot but do not come up on its link. Items in other categories (coolant cartridges, filters) are not control-link modules and cannot be named as a replacement.\n\nAfter replacement the slot reports link up once its sector switch answers. If the path still fails, check the sector switch and the field controller supply (CTRL-LINK §4.1).'),
+    ],
+  });
+
+  man({
+    id: 'DWG-ROBOT-ROUTE-S4', rev: 3, title: 'Drawing · robot route, Fabrication Hall bay to sector 4 exterior conduit', kind: 'drawing', terminal: 'doc.robotics',
+    covers: { equipment: ['robots.service_unit_a', 'bnd.hull_door_4', 'comms.service_connection_b', 'comms.service_connection_b2'] },
+    sections: [
+      SDocTable(1, 'Route', ['From', 'Via / condition', 'To'], [
+        ['Fabrication Hall robot bay', 'Service lift R-5 to the Spares Vault.', 'Locker A, B, C or D for the named stock item; check its current record.'],
+        ['Fabrication Hall robot bay', 'Ring lanes 5 → 4 → 3, antispinward (about 2.8 km at 7 m/s); cross gates F1, E2 and E1 via each pedestrian leaf −Y.', 'Hull Service Door 4 near the sector 4/5 boundary.'],
+        ['Hull Service Door 4 · bnd.hull_door_4', 'Supply from power.cb.s4.hull; with that breaker open the door stays closed. Exterior conduit rail is limited to 0.5 m/s and requires the unit A tether.', 'comms.service_connection_b (main), then comms.service_connection_b2 (backup, about 1 m farther).'],
+        ['Gate E1, E2 or F1 held closed', 'The robot can take the other way around the ring (about 7.8 km) if those gates are open.', 'Sector 4 exterior route; otherwise it waits or reports the route blocked.'],
+        ['Service unit B', 'No exterior tether is fitted.', 'It cannot work in the exterior conduit; service unit A is tethered.'],
+      ]),
+    ],
+  });
+
+  // ============================================================ MANUALS: operations (doc.ops)
+  man({
+    id: 'OPS-LANG', rev: 7, title: 'Ops language reference', kind: 'language', terminal: 'doc.ops',
+    covers: { errors: ['R-REF-0001', 'R-IF-0002', 'R-CAP-0003'] },
+    sections: [
+      S(1, 'Source layout', `Ops is the station programming language. Everything the station's software decides is written in it: what a button does, queues and dispatch, sequencing, regulation, retries, recovery and software protections. A source holds one program and ends with END.
+
+  PROCEDURE name              sequence started by a binding, a rule or another program
+  RULE name                   automatic trigger: condition, event, schedule (§8)
+  BINDING name                what a physical control's event starts (§11)
+  CONTROLLER name             program executed at a fixed rate (§12)
+  SETTINGS                    typed settings     name : TYPE = value
+  STATE                       persistent program state (§10)
+  TRIGGER                     rule trigger (§8)
+  STEPS                       numbered instructions
+  END
+
+Instruction words are upper case. Step numbers (010, 020 …) are supplied by the editor, increase through a revision and never repeat; they identify instructions, they are not jump targets. Continuation lines under an instruction hold one operand each (parameter = value, RESULT, INTO, TIMEOUT). IF … ELSE … ENDIF and EACH … ENDEACH blocks end explicitly. Text after -- or # is a comment.
+
+Every program, binding and controller has a stable identity (for example bind.receiver_b_repair) that does not change when its local name or its source changes. Traces and equipment records use that identity.`, true),
+      S(2, 'Declarations and names', `SETTINGS declares named values with a type:
+
+  controller : THM_CTL  = thermal.controller_b
+  ack_limit  : DURATION = 90 s
+
+A setting binds a local alias; the alias is not a documentation key. Local names are created by READ … INTO name, by RESULT name on an operation and by LET name = expression. A name must be declared before use and cannot be declared twice. A name set only inside a branch that did not run has no value.`, true),
+      S(3, 'References', `Equipment, slots, stock, records, stops, groups and physical controls are named by stable IDs (thermal.controller_b, comms.service_connection_b, stores.locker_c.link_09, records.thermal_loop_b.baseline, transport.spoke_a.stops.garden, comms.receiver_b.repair_button). A reference must be registered aboard and must explicitly declare the type the setting or parameter requires (interface code, SLOT<X>, STOCK<X>, record type, STOP, GROUP, EQUIP, CTL_BUTTON, CTL_SWITCH …). Similar names are not accepted in place of a declared type.
+
+If equipment behind a setting is replaced by a unit that does not declare the setting's interface, the step reports R-TYPE-0002 and nothing is sent.`, true),
+      S(4, 'Interfaces, members and arguments', `Each equipment registration declares the interfaces and versions it implements. Only declared members can be used: observations (READ), settings (SET … VALUE), operations and events (§13):
+
+  PROCEDURE swap_service_link
+
+  SETTINGS
+    robot         : ROB_SVC         = robots.service_unit_a
+    repair_target : SLOT<CTL_LINK>  = comms.service_connection_b
+    spare         : STOCK<CTL_LINK> = stores.service_link_module_b
+
+  STEPS
+    010  robot.replace_module
+           target = repair_target
+           replacement = spare
+           RESULT job
+  END
+
+Arguments use the parameter names of the operation signature, each exactly once. Validation reports undeclared members, members of the wrong kind, unknown, duplicate or missing arguments, incompatible types and invalid enum values, with the step and the manual reference. It does not suggest alternatives. Parameter definitions are read at the documentation terminal that holds the interface manual.
+
+High-level interfaces (THM_CTL, LIFT_CTL, WTR_CTL …) are themselves installed programs built on low-level drive and sensor interfaces (PUMP_DRV, VLV_DRV, LIFT_DRV, TEMP_SENSOR …). Their equipment records name the program that implements them, so a call can be followed down to the actuator command.`, true),
+      S(5, 'Quantities and expressions', `Quantities carry a dimension and a unit: 90 s, 20 min, 12 degC, 3.5 L/s, 80 %, 88 kPa, 0.4 m/s. The editor shows them as annotated fields. A value of one dimension is never accepted for another (V-DIM-0140). Units: s min h d · Hz · kPa Pa bar · degC K · L/s L/min m3/h · W kW MW · kWh MWh · g kg t · L m3 · mm m km · m/s · deg · % · uSv/h mSv/h · mSv · lx klx · MB GB · kbit/s Mbit/s · A · V.
+
+Expressions in VALUE, LET, IF and WHEN use + - * /, comparisons, AND OR NOT and four functions: clamp(x, low, high), min(a, b), max(a, b), abs(x). They take plain numbers or quantities of one dimension; a quantity divided by one of the same dimension is a plain number. Dimensions are checked through every expression (V-FN-0145 for a function, V-DIM-0140 otherwise). There are no other functions.`),
+      S(6, 'Terminals, capability and physical controls', `A programming terminal shows installed source, unsaved edits and invalid drafts, diagnostics and execution traces for the programs of its subsystem. Its one editing action is Save (§10). It has no Run, Execute, Validate or Apply action, no procedure launcher and no command prompt; lists of programs select source for reading and editing.
+
+Work starts in only two ways: a physical control (button, switch, selector, key switch) fires an event that an installed BINDING routes to a program (§11), or an automatic trigger fires: a condition, a schedule, an operation completion or a controller's startup (§8). Programs may start other programs with RUN inside either chain.
+
+A program issues only the members its host and subsystem are authorised for (V-CAP-0160 at Save, R-CAP-0003 at dispatch). Operations and Alternate Operations consoles monitor, show records, traces and contact windows and edit nothing. Operating equipment by hand means using its control panel.`, true),
+      S(7, 'Execution, waits and traces', `A run executes on the program's host controller (ctl.*), not on a terminal. Each run has its own ID and trace (step, time, instruction, result, diagnostic) and records its origin: the event, the control or equipment it came from, the binding or trigger, and the revision of every program in the chain. A dead host stops its runs (R-HOST-0001); operations already issued and their physical effects continue.
+
+WAIT handle.flag waits for a reported flag (done, open …). WAIT UNTIL condition waits for an expression. TIMEOUT duration ends the wait with R-WAIT-0001 if nothing was reported in time. A timeout sends nothing to the equipment: the operation keeps its own status and can still complete. A WAIT on an operation that fails ends with the operation's own code (for example E-LINK-0217).
+
+READ returns a sample with source, time and quality. A condition on a stale required reading reports R-SMP-0101; a missing reading R-SMP-0102. The run stops at that step; it does not guess.
+
+RUN name runs another installed procedure with an active revision and waits for it; the child run keeps the parent's origin. LOG text, value writes a line to the trace.
+
+REPORT code with operands device = … and detail = … raises a catalogued diagnostic carrying the run's origin; the run continues. This is how software protections and sequencers written in Ops report their E-codes. In a CONTROLLER a condition that persists is reported once.
+
+The STATE of another program is written program.name (for example link_recovery.attempts): readable in expressions and READ … INTO, writable with SET by a program whose editor has authority over that program. It is program data, not equipment: no operation handle results.`),
+      S(8, 'Rules and triggers', `A RULE holds one trigger in its TRIGGER block:
+
+  WHEN condition            condition
+    FOR duration            … that has stayed true for the duration
+  ON source EVENT           an event of a control, an operation or equipment (§13)
+  EVERY duration            periodic
+  AT hh:mm                  daily at ship time
+  EDGE | LEVEL              EDGE needs a seen change false → true; LEVEL (default) fires while true
+  REARM condition           may fire again once the condition holds
+  REARM AFTER duration      may fire again the duration after its last start
+  REPEAT IGNORE|BUSY|QUEUE|CANCEL   what a firing does while the rule's run is active (§14)
+
+Without REARM a LEVEL rule rearms when its condition is false again, so it fires once per episode and a condition that stays true does not start a job every evaluation; REARM AFTER counts from the rule's last start. Without REPEAT a rule is not evaluated while its own run is active; a LEVEL rule with REPEAT IGNORE stays armed while its run is active, so it fires again once the run has ended and the condition still holds. Top-level lines ON source EVENT RUN procedure [REPEAT policy], before a program's header or after its END, are the short form of an event trigger. Rules track elapsed world time; there are no busy loops. Stale or missing required readings produce a diagnostic, not a confident evaluation.
+
+A rule that only starts one procedure may be written short: its trigger lines, then RUN procedure with operand lines name = expression, then END, without a STEPS section:
+
+  RULE evening_fountains
+    AT 19:30
+    REPEAT IGNORE
+    RUN pump_group_service
+      pumps = water.fountains
+      running = TRUE
+  END
+
+The canonical text shows it as STEPS 010 RUN …; a rule with both RUN and STEPS is rejected (V-RULE-0190).
+
+A rule installed or saved while its condition is already true is evaluated at its next scheduled evaluation: a LEVEL rule may then fire at once; an EDGE rule waits for the condition to become false and true again. Saving never counts as the event itself (§10).`, true),
+      S(9, 'Interpreter limits', `Limits protect the console software, not the ship:
+  source text        20 000 characters      steps per source     200
+  block nesting      6                      EACH group members   64
+  RUN call depth     4                      settings             40
+  state values       16                     instructions per run per tick 32
+  trace lines kept   240                    runs kept            60
+  controller rate    up to 4 Hz             controller steps per period  32
+  queued starts      8 per binding or rule
+A run that exceeds a limit stops with a diagnostic. Its already issued operations continue.`, true),
+      S(10, 'Saving revisions and program state', `Save checks the draft (syntax, quantities, references, interfaces, capability, limits, live-state compatibility) and, if it passes, installs it on the host controller at the next interpreter boundary. Nothing else is needed. If it fails, the installed revision keeps running and the draft is kept with its diagnostic reference; leaving the terminal keeps unfinished drafts too.
+
+Installation retires the old revision's unissued instructions. Issued operations keep their IDs and continue; controller STATE, operation handles, trigger history and event subscriptions of compatible programs carry over. Saving again never repeats an operation already running.
+
+Saving is not an invocation. It does not run a procedure, does not replay a past button press, does not count as a controller startup and does not restart finished work. A new binding waits for the next press. A running CONTROLLER uses the new revision from its next period, so saving a regulation change can change physical outputs within a second: the editor says so before you save.
+
+STATE holds small persistent values that survive across runs (for example a counter, an integral term or the time of the last action). If a new revision changes a STATE declaration so that the stored value cannot carry over, the source must say so in a MIGRATION section:
+
+  MIGRATION
+    INITIALISE attempts       re-initialise this value once, for this change
+    END RUNS                  end executions that cannot continue (issued work continues)
+
+Save checks it (V-STATE-0195, V-STATE-0196 otherwise) and records the initialisation in the trace; saving the same text again never resets it again, and saving unchanged text changes nothing. Initialising program state does not reset any equipment. Resuming a saved session restores revisions, drafts, state and trigger history without firing anything.`, true),
+      S(11, 'Bindings and physical controls', `A BINDING connects one event of one physical control to a program entry point:
+
+  BINDING receiver_b_repair_button
+    ON      comms.receiver_b.repair_button PRESSED
+    RUN     replace_service_link
+              slot = comms.service_connection_b
+              spare = stores.service_link_module_b
+    REPEAT  BUSY
+  END
+
+ON names the control's stable ID and one of its declared events (PRESSED, RELEASED, ON, OFF, SELECTED); ON GROUP group EVENT listens to every member. RUN names the receiving procedure; operand lines under it (name = value) set that procedure's settings of the same name for this binding only (its entry-point contract, V-ARG-0125). event.source, event.name, event.time and the payload fields (event.value of a selector) may be used as operand values. A text ID may be given for a reference, GROUP or handle setting (for example job : OP<MOD_SWAP> = NONE); it is checked when the run starts:
+
+  RUN     lift_landing_request
+            lift = transport.spoke_a
+            stop = transport.spoke_a.stops.deck
+
+REPEAT says what a press does while the program is still running (§14; default BUSY). Bindings are installed source like any program: edited, saved and traced at the programming terminal of their subsystem. A binding runs on its host controller with that subsystem's authority (V-CAP-0160); its host must operate and reach the receiver's host (V-BIND-0201), and it does nothing while its host, the control's supply or the connection is down. An event the control does not declare is refused (V-EVT-0200). Rebinding a control changes what the control does, not what it is: it cannot give the control new capabilities.
+
+Each control's equipment record (information terminals, INSPECT) lists its events, the bindings installed on it with their revisions, its host controller, the receiving programs and the programming and documentation terminals concerned.`, true),
+      S(12, 'Controllers and regulation', `A CONTROLLER is executed by its host at a fixed rate:
+
+  CONTROLLER pump_regulation
+    RATE    4 Hz
+    SETTINGS
+      pump      : PUMP_DRV    = thermal.pump_b.drive
+      outlet    : TEMP_SENSOR = thermal.loop_b.outlet_sensor
+      setpoint  : TEMPERATURE = 16 degC
+      gain      : NUM         = 0.08
+    STEPS
+      010  READ outlet.value INTO t
+      020  SET  pump.drive_request
+             VALUE clamp(0.35 + gain * ((t - setpoint) / 1 K), 0, 1) * 100 %
+  END
+
+A quantity enters arithmetic with plain numbers only after division by its unit ((t - setpoint) / 1 K is a NUM); a FRACTION setting takes a percentage (V-QTY-0010).
+
+RATE (n Hz, at most 4 Hz, or a period such as RATE 5 s) stands right after the header (V-CTL-0211). Each period runs STEPS once from the top while the host operates; WAIT, RUN and INSPECT are not allowed (V-CTL-0210). A cycle that fails raises one diagnostic and holds the outputs it last wrote. The drive request is what the software asks for: the motor still accelerates with its real torque and inertia, a valve still travels at its real stroke speed, and a relief valve or fuse still acts on its own. Changing a gain, a limit or a software trip changes the ship's behaviour immediately after Save. The installed revision is the one executed: the host may compile it for speed, but a Save always changes what it executes.`, true),
+      S(13, 'Events and origins', `Events are catalogue members of kind event with a typed payload:
+  PRESSED, RELEASED             push buttons
+  ON, OFF                       switches and key switches
+  SELECTED(value)               selectors
+  DONE, FAILED                  operation completion (payload: operation ID, result)
+  STARTUP                       controller start after a supply interruption
+  sensor edges and schedules    as declared by each interface manual
+
+Operation completion is fired by the host as <device>.<operation> DONE|FAILED and <device> DONE|FAILED (any operation). <equipment> STARTUP marks an actual start after a loss of supply or host; it is never fired by a Save, a resumed session or the first sight of a running controller.
+
+An event reaches only the bindings and ON triggers installed for its source. Each run it starts records its origin: event, name, source, binding or trigger, revision, program and parent run. The trace shows the whole chain: event, binding, program, controller, actuator command.`, true),
+      S(14, 'Repetition and interruption', `A binding or rule declares what happens when its event repeats while the work it started is still active:
+  IGNORE    the new event is dropped (logged in the binding's history)
+  BUSY      the new event is refused and the trace reports busy (default for bindings)
+  QUEUE     the new event waits and starts when the active run ends (up to 8 waiting; then busy, R-RUN-0006)
+  CANCEL    the new event ends the active run (R-RUN-0005) and starts nothing
+
+Only an execution with the same operands counts as a repeat: two lifts may request at once, the same button pressed twice meets the policy. CANCEL ends the program, not the machinery: operations already issued continue.
+
+Stopping physical work always has its own path: a program bound to a stop control, or an automatic condition, which issues the equipment's own stop or cancel operation. Closing the editor, a WAIT timeout, saving new source or losing a terminal connection stops nothing. Software protections are editable; mechanical protections and physical limits keep acting as built.`),
+    ],
+  });
+
+  man({
+    id: 'ERR-GUIDE', rev: 3, title: 'Diagnostic codes · how to read the failure catalogue', kind: 'errors', terminal: 'doc.ops',
+    covers: { errors: ['E-LINK-0217', 'R-REF-0001', 'R-IF-0002', 'R-CAP-0003', 'R-DEV-0009'] },
+    sections: [
+      S(1, 'Code structure', 'V-xxx-nnnn   validation (source representation, references, types)\nR-xxx-nnnn   runtime (interpreter, dispatch)\nE-xxx-nnnn   equipment or link layer report\n\nxxx names the reporting subsystem: LINK controller link layer, THM thermal, PWR power, ATM atmosphere, BND boundaries, WTR water, LGT lighting, BIO biosphere, RAD radiation, ROB robots, STO stores, FAB fabrication, COM comms, NET network, REC records, DCK docking, FLT flight, PLN planning, SCI science, EVT environment, LFT lifts.', true),
+      S(2, 'What a code tells you', 'A code is a catalogue entry for a reported condition, not an incident number. The same condition always carries the same code; each occurrence has its own diagnostic ID, time, run and step. The catalogue text describes what the reporting unit observed. It lists possible causes but does not choose one.'),
+      S(3, 'Following a code', 'Each entry lists manual references (e.g. CTRL-LINK §4.2). The shared index at this terminal names the documentation terminal that holds each manual. Specialist programming terminals do not show manuals.'),
+      S(4, 'E-LINK-0217', 'Acknowledgement unavailable. See CTRL-LINK §4.2 at the Thermal plant documentation terminal (Machine Hall 1). The most common single code on the ship; it is reported for unpowered targets, damaged link hardware and network outages alike.'),
+      S(5, 'R-CAP-0003', 'The program or binding lacks authority for the member: its host and subsystem do not cover that equipment. Rebinding a control to another subsystem\'s procedure does not lend it that subsystem\'s authority. Edit the program at the terminal of the subsystem that owns the equipment (OPS-LANG §6, §11).'),
+      S(6, 'Several codes from one event', `A single physical event can produce codes in several subsystems within seconds. Each is reported by a different unit and says only what that unit saw. Read them by reporter and time; do not assume they share one cause, and do not assume they do not.
+
+  E-EVT-0501  hull acoustic network: an impact signature in a hull zone, with an energy estimate. It does not list damaged equipment.
+  E-PWR-0101  breaker trip unit: fault current on a circuit. It does not say where on the circuit.
+  E-THM-0205  thermal controller: restarted on its stored default configuration after a supply interruption.
+  E-LINK-0217 link layer: no acknowledgement from the target over any path (CTRL-LINK §4.2).
+  E-ROB-0205  robot: route obstructed (a door that does not open, a blocked segment). E-ROB-0210: no route at all.
+  E-COM-0603  receiver: reception inhibited by its software temperature trip. E-COM-0607: the front-end hardware cut-out acted.
+  E-REC-0701  record service: a record store is unreachable. E-REC-0703: every copy of a record is gone.
+
+Later codes can be consequences of earlier ones, or of what was done afterwards. The trace of each run shows which instruction met which code.`),
+    ],
+  });
+
+  // Note: §12 physical controls: one manual for the four control interfaces (catalogue manual 'CTL-PANEL'); R-EV-0004/0005 refer to §2/§3.
+  man({
+    id: 'CTL-PANEL', rev: 1, title: 'Physical controls · buttons, switches, selectors and key switches', kind: 'interface', terminal: 'doc.ops',
+    covers: { interfaces: ['CTL_BUTTON@1', 'CTL_SWITCH@1', 'CTL_SELECTOR@1', 'CTL_KEY@1'], errors: ['R-EV-0004', 'R-EV-0005'] },
+    sections: [
+      S(1, 'Purpose', `Every manually started piece of station work begins at a physical control: a lift landing button, a receiver REPAIR button, a pump service switch, a scene selector, a vent key switch. A control is equipment with a stable ID, a label, a host controller and a supply. Its contacts fire events; the installed bindings decide what happens (OPS-LANG §11). The control itself decides nothing.
+
+  CTL_BUTTON v1     momentary push-button            PRESSED, RELEASED
+  CTL_SWITCH v1     two-position maintained switch   ON, OFF
+  CTL_SELECTOR v1   rotary selector with detents     SELECTED(value)
+  CTL_KEY v1        two-position keyed switch        ON, OFF`, true),
+      S(2, 'Events', `PRESSED fires when a button's contact closes, RELEASED when it opens again. A switch or key switch fires ON or OFF once per change of position; a selector fires SELECTED with the label of the detent it now rests on (payload value, TEXT). Turning a selector to the detent it is already on fires nothing.
+
+Observations: pressed (buttons), position, powered, last_event.
+
+An event reaches its bindings only if the control has supply and a working connection to its host controller. Otherwise it is recorded as undelivered and nothing runs: a dark panel is a dead panel. An event name the control does not declare is refused with R-EV-0004 and delivered to no one.`),
+      S(3, 'Bindings and cascades', `A binding names one control event and the program entry point it starts:
+
+  BINDING receiver_b_repair_button
+    ON      comms.receiver_b.repair_button PRESSED
+    RUN     replace_service_link
+              slot = comms.service_connection_b
+              spare = stores.service_link_module_b
+    REPEAT  BUSY
+  END
+
+A control may carry several bindings; each runs on its program's host with that subsystem's authority. Rebinding a control changes what it starts, never what it is or what it may reach (OPS-LANG §11, R-CAP-0003).
+
+Programs may themselves cause events (an operation completing, a controller starting). A chain of events started by events is followed up to 16 levels; deeper cascades are refused with R-EV-0005, usually a binding that re-triggers its own source.`, true),
+      S(4, 'Control records', `Each control has a consultable record at information terminals and through INSPECT at programming terminals: its ID, label and location, its events, the bindings installed on it with their revisions, the host controller and its supply and connection state, the receiving programs, the programming terminal where its bindings are edited and the documentation terminal for its equipment. The record also lists the last events with their delivery result.
+
+The trace of every run started from a control begins with the event, the control ID, the binding and its revision.`),
+      S(5, 'Repeated presses and stopping work', `What a second press does while work is still running is written in the binding (REPEAT, OPS-LANG §14): ignore it, report busy, queue one more run, or end the running program (issued work continues). A control labelled STOP is an ordinary control bound to a program that issues the equipment's own stop or cancel operation. Walking away from a panel, closing an editor or a WAIT timeout stops nothing.`),
+      S(6, 'Placement', `Controls for work that is started often sit beside the machinery or beside the programming terminal of the subsystem, so an edit can be saved and tried at the same place. The station has no generic launch panel: each control belongs to one piece of equipment or one documented service task.`),
+    ],
+  });
+
+  // ============================================================ MANUALS: thermal pumps (doc.thermal)
+  ifMan('PUMP_CTL', {
+    title: 'Pump control interface', terminal: 'doc.thermal',
+    equipment: ['thermal.pump_a', 'thermal.pump_b', 'thermal.pump_c', 'thermal.pump_d', 'water.pump_irrigation', 'water.pump_transfer', 'water.fountain_0', 'water.spring_pump_0', 'water.spring_pump_1', 'water.spring_pump_2', 'water.spring_pump_3', 'water.spring_pump_4', 'water.spring_pump_5', 'water.river_booster_0', 'water.river_booster_1', 'water.river_booster_2'], ops: ['start', 'stop'],
+    purpose: `PUMP_CTL is the local interface of a variable-speed pump drive: the four thermal loop pumps, the irrigation and transfer pumps of the water plant, the six fountain pumps, the six garden spring lift pumps (water.spring_pump_0 … 5, group water.springs) and the three river circulation boosters (water.river_booster_0 … 2, group water.river).`,
+    operation: `A pump normally takes its speed from its master controller (thermal.controller_<x> for loop pumps, water.controller for water pumps), which re-asserts the command every control cycle; a local speed request is superseded while the master is commanding. control_source shows who commands the speed.\n\nstop() latches the drive stopped. The latch holds whatever the master controller requests, and flow ceases: loads on a stopped loop warm. start() releases the latch and the drive ramps back to the commanded speed. Neither is ever issued automatically by a failed program.`,
+    params: `speed (FRACTION): local speed request, effective only without an active master. Observations: flow, current, actual_speed, control_source.`,
+    example: `Read-only lookups at a Thermal programming terminal:\n\n  READ thermal.pump_b.actual_speed\n  READ thermal.pump_b.control_source\n  READ thermal.pump_b.current\n\nIn a procedure:\n\n  010  thermal.pump_b.start\n         RESULT spin\n  020  WAIT  spin.done\n         TIMEOUT 30 s`,
+    prereq: `Drive supply (thermal circuit of the bus: power.circuit.s4.thermal and neighbours). Loop filled.`,
+    effects: `Pump power rises roughly with the cube of speed. A latched stop removes cooling from every load on the loop until start() releases it. A spring lift pump works against the 169 J/kg spin-frame lift from the river to its spring basin and delivers nothing below about 87 % speed; a stopped booster's propeller slows the river current.`,
+    completion: `start.done: latch released and the drive running. stop.done: drive latched stopped.`,
+    errors: `E-THM-* pump codes (THERM-SERVICE §8), E-WTR-* for water pumps (WATER-SERVICE §3).`,
+  });
+
+  // ============================================================ MANUALS: power (doc.power)
+  ifMan('PWR_BUS', {
+    title: 'Power bus interface', terminal: 'doc.power', equipment: ['power.bus.s1', 'power.bus.s4', 'power.bus.garden', 'power.bus.spokes'], ops: ['assign_circuit'],
+    purpose: `PWR_BUS represents a distribution bus: the six ring sector buses power.bus.s1 … s6, the hub bus power.bus.garden and the spoke bus power.bus.spokes. It reports voltage, load and supply, and moves circuits between buses.`,
+    operation: `Each bus feeds switchable circuits (power.circuit.<bus>.<name>: main, control, thermal, eclss, boundaries, water, lighting, garden, hull, aux as fitted). Every circuit has its own breaker (power.cb.<bus>.<name>) and a motor-operated transfer switch that ties it to its normal bus or to an adjacent bus through that bus's tie feeder (power.cb.<bus>.tie). A bus without supply reads energised FALSE; a stale reading means the meter path is lost, not that the bus is dead.`,
+    params: `assign_circuit · circuit (CIRCUIT, required): the circuit ID from the one-line drawing (PWR-DIST §2, DWG-PWR-S4), e.g. power.circuit.s4.hull.\nassign_circuit · source (PWR_BUS, required): its normal bus or an adjacent sector bus.\nObservations: voltage (VOLTAGE, 6 kV DC nominal), load (POWER), energised (BOOL).`,
+    example: `PROCEDURE feed_hull_s4_from_s3\n\nSETTINGS\n  bus : PWR_BUS = power.bus.s4\n\nSTEPS\n  010  bus.assign_circuit\n         circuit = power.circuit.s4.hull\n         source = power.bus.s3\n         RESULT move\n\n  020  WAIT  move.done\n         TIMEOUT 30 s\nEND`,
+    prereq: `Source bus energised and its tie feeder closed. Moving a circuit does not close its own breaker: a tripped breaker stays tripped on the new source.`,
+    effects: `Adds the circuit's load to the new source. An overloaded source sheds by priority (POWER-SERVICE §5).`,
+    completion: `move.done: the transfer switch reports the new position (about 8 s). failed: interlock refused (E-PWR-0104).`,
+    errors: `E-PWR-* codes at this terminal. POWER-SERVICE §3, §5.`,
+  });
+
+  ifMan('PWR_STORE', {
+    title: 'Energy storage interface', terminal: 'doc.power', equipment: ['power.store_a', 'power.store_b'],
+    purpose: `PWR_STORE covers the two battery strings in Switchgear & Storage (power.store_a, power.store_b, 6 000 kWh each; charge up to 1 600 kW, discharge up to 4 200 kW each).`,
+    operation: `In sunlight the photovoltaic drum (power.pv.s1 … s5) carries the load and charges storage up to charge_limit. In eclipse (about 49 min per orbit this season) storage discharges in priority order; the regenerative fuel cell (power.fuel_cell) starts when generation is short and the fuel-cell mode allows it (PWR_CTL). The power host ctl.power runs prepare_eclipse_power before each eclipse.`,
+    params: `charge (FRACTION), power (POWER, positive discharging), energy (ENERGY): observations.\ncharge_limit (FRACTION): upper charge target, recommended 80–95 %.\npriority (INT): discharge order, 1 first.`,
+    example: `Read-only lookups at a Power programming terminal:\n\n  READ power.store_a.charge\n  SET power.store_a.charge_limit VALUE 95 %`,
+    prereq: `String contactors closed; cell temperature within limits (the string monitor's own protection).`,
+    effects: `A higher limit draws more power in sunlight. Priority decides which string carries the eclipse.`,
+    completion: `Settings complete on acceptance; charge follows actual energy flow.`,
+    errors: `E-PWR-* storage codes. POWER-SERVICE §4.`,
+  });
+
+  ifMan('PWR_CB', {
+    title: 'Circuit breaker interface', terminal: 'doc.power', equipment: ['power.cb.s4.hull', 'power.cb.s4.tie', 'power.cb.s4.control'], ops: ['close', 'open'],
+    purpose: `PWR_CB represents a motor-operated DC breaker with a physical trip unit. Breakers are named power.cb.<bus>.<circuit> (main, tie and one per circuit).`,
+    operation: `The trip unit acts on overcurrent and fault current. It is a physical device and is not configurable. A tripped breaker stays open until closed again; hull service breakers never reclose on their own. Closing onto a persisting fault trips again and increments trip_count.\n\npower.cb.s4.hull feeds power.circuit.s4.hull: the sector 4 hull service door bnd.hull_door_4, conduit lighting and the conduit heater strip. Its conductor power.cable.s4.hull runs through the exterior conduit (PWR_CABLE).
+
+Circuit priority: the priority setting orders the circuit for load shedding by ctl.power (PWR_CTL shed_soc). Raising a circuit to 1 keeps it on longer in a shortage; it takes nothing from the trip unit.`,
+    params: `state (ENUM closed/open/tripped), trip_count (INT), current (CURRENT): observations. close(), open(): no parameters.
+priority (INT 0–4, power capability): load-shedding priority of the circuit behind this breaker. 1 essential … 4 deferrable; 0 leaves each load on its own priority. ctl.power sheds circuits from 4 upward when battery charge falls below shed_soc. Feeder breakers (main, tie) carry no circuit priority (E-PWR-0104).`,
+    example: `PROCEDURE reclose_hull_s4\n\nSETTINGS\n  breaker : PWR_CB = power.cb.s4.hull\n\nSTEPS\n  010  READ breaker.state INTO position\n\n  020  IF position = "tripped"\n  030    breaker.close\n           RESULT reclose\n  040    WAIT  reclose.done\n           TIMEOUT 10 s\n       ENDIF\nEND`,
+    prereq: `Bus energised; breaker control supply available. Check the conductor first (READ power.cable.s4.hull.fault).`,
+    effects: `Closing restores supply to every load on the circuit. Opening removes it: doors on the circuit hold position, heaters stop.`,
+    completion: `close.done: breaker closed and holding (about 0.5 s). failed: tripped again on a persisting fault.`,
+    errors: `E-PWR-0101 fault current, E-PWR-0102/0103 breaker conditions (POWER-SERVICE §3).`,
+  });
+
+  ifMan('LGT_CTL', {
+    title: 'Lighting control interface', terminal: 'doc.power', equipment: ['lighting.ring_s1', 'lighting.core', 'lighting.garden', 'lighting.crop_bays', 'lighting.spokes'],
+    purpose: `LGT_CTL is an area lighting controller: ring sectors (lighting.ring_s1 … s6), home core, garden night lighting, crop bays and spokes.`,
+    operation: `Ring and garden daylight arrive by mirror; artificial light makes up the rest by schedule. ship_day: daylight make-up by day, night level at ship night. always, night_only, crop_16h, crop_12h, off. Crop schedules: CROP-LIGHT at the Garden documentation terminal.`,
+    params: `level (FRACTION): output at full schedule demand. schedule (ENUM ship_day/always/night_only/crop_16h/crop_12h/off). illuminance (ILLUMINANCE, natural plus artificial at the reference sensor), power (POWER): observations.`,
+    example: `SET lighting.crop_bays.schedule VALUE crop_12h\nREAD lighting.crop_bays.power INTO lamps`,
+    prereq: `Lighting circuit energised.`,
+    effects: `Lighting is a real electrical and heat load: the crop bays draw about 420 kW at full schedule.`,
+    completion: `Settings complete on acceptance.`,
+    errors: `E-LGT-0601, E-LGT-0602 (POWER-SERVICE §3, GARDEN-CARE §2).`,
+  });
+
+  ifMan('PWR_GEN', {
+    title: 'Generation interface', terminal: 'doc.power', equipment: ['power.pv.s1', 'power.pv.s4', 'power.fuel_cell'],
+    purpose: `PWR_GEN covers the photovoltaic drum sections on the outer hull (power.pv.s1 … s5, about 2 MW each in full sun) and the regenerative fuel cell (power.fuel_cell, 2.4 MW, 24 MWh of reactants).`,
+    operation: `PV output follows illumination: zero in eclipse, reduced where sections are damaged. The fuel cell runs in auto when generation falls short of load, or on/off as set; reactants are regenerated by electrolysis from surplus sunlight power.`,
+    params: `output (POWER), condition (FRACTION), reactant (FRACTION, fuel cell only): observations. mode (ENUM auto/on/off): fuel cell only; ignored by PV sections.`,
+    example: `Read-only lookups at a Power programming terminal:\n\n  READ power.pv.s4.output\n  READ power.fuel_cell.reactant\n  SET power.fuel_cell.mode VALUE auto`,
+    prereq: `None for reading.`,
+    effects: `Fuel cell mode on consumes reactants whether or not the load needs them.`,
+    completion: `Settings complete on acceptance.`,
+    errors: `E-PWR-* codes. POWER-SERVICE §4.`,
+  });
+
+  ifMan('PWR_CABLE', {
+    title: 'Power conductor interface', terminal: 'doc.power', equipment: ['power.cable.s4.hull', 'power.cable.s6.hull'],
+    purpose: `PWR_CABLE reports the insulation monitor of an exposed feeder conductor: the hull service conductors of sectors 4 and 6 that run through the exterior conduits.`,
+    operation: `The insulation monitor measures leakage to structure. A conductor damaged by impact may show reduced insulation or a persistent fault. Reclosing a breaker onto a faulted conductor trips it again.`,
+    params: `condition (FRACTION), insulation (FRACTION of new), fault (BOOL): observations.`,
+    example: `READ power.cable.s4.hull.fault INTO faulted\nREAD power.cable.s4.hull.insulation INTO insulation`,
+    prereq: `Monitor powered from the station battery.`,
+    effects: `None.`,
+    completion: `Observations only.`,
+    errors: `E-PWR-* codes. POWER-SERVICE §3.`,
+  });
+
+  ifMan('PWR_CTL', {
+    title: 'Power management interface', terminal: 'doc.power', equipment: ['ctl.power'],
+    purpose: `PWR_CTL is the source-selection and load-shedding function of the power host ctl.power.`,
+    operation: `mode reports SUN (generation carries the load), ECLIPSE (storage and fuel cell carry it), SHED (priority loads shed) or COLLAPSE (buses cannot be held). Shedding removes priority 4 first, then 3 and 2; priority 1 (life support, thermal pumps, Ops consoles, record stores) is shed last.`,
+    params: `mode, generation, load, shed_level (lowest priority still supplied; 4 = nothing shed): observations.\nshed_soc (FRACTION): storage charge below which priority-4 loads are shed.\nfc_mode (ENUM auto/on/off): fuel-cell source selection.`,
+    example: `READ ctl.power.mode INTO mode\nREAD ctl.power.shed_level INTO shed`,
+    prereq: `ctl.power running.`,
+    effects: `A higher shed_soc sheds habitat and convenience loads earlier and saves storage for priority loads.`,
+    completion: `Settings complete on acceptance.`,
+    errors: `E-PWR-0104 … E-PWR-0107 (POWER-SERVICE §5).`,
+  });
+
+  ifMan('CTL_HOST', {
+    title: 'Controller host interface', terminal: 'doc.ops', equipment: ['ctl.thermal', 'ctl.power', 'ctl.lifesupport', 'ctl.water', 'ctl.garden', 'ctl.lighting'],
+    purpose: `CTL_HOST is the supervisory computer that hosts installed routines and rules for a subsystem (ctl.thermal, ctl.power, ctl.lifesupport, ctl.water, ctl.garden, ctl.lighting and others).`,
+    operation: `A host has a UPS hold-up battery. On supply loss it runs on the UPS (status ups) until the battery is exhausted, then stops (down): its programs stop with R-HOST-0001; operations already issued continue at the field equipment. When supply returns the host restarts and its rules resume from their stored state.`,
+    params: `status (ENUM running/ups/down), ups (FRACTION): observations.`,
+    example: `READ ctl.thermal.status INTO host\nREAD ctl.thermal.ups INTO holdup`,
+    prereq: `None for reading.`,
+    effects: `None.`,
+    completion: `Observations only.`,
+    errors: `R-HOST-0001 (OPS-LANG §7). CTRL-LINK §4.2 for paths from a host to its equipment.`,
+  });
+
+  ifMan('ATM_MON', {
+    title: 'Atmosphere monitor interface', terminal: 'doc.lifesupport', equipment: ['atm.ring.s1', 'atm.ring.s4', 'atm.garden', 'atm.home_core', 'atm.lock.hull_4'],
+    purpose: `ATM_MON is a compartment sensor post: one per isolatable compartment (ring sectors atm.ring.s1 … s6, spoke lobbies, spokes, garden, home core, spindle, hull locks).`,
+    operation: `Posts measure continuously and report with source and time. dose_rate on a sensor post is an area estimate; the radiation monitors (RAD_MON) are the reference instruments.`,
+    params: `pressure, o2, ppo2, co2, humidity, temperature, dose_rate: observations.\nTrace contaminants: co (carbon monoxide, ppm), nh3 (ammonia, ppm), smoke (optical density per metre; 0 clear, 0.1 hazy, above 0.5 dense). Exposure limits: FIRE-SAFETY §4.`,
+    example: `READ atm.ring.s4.pressure INTO p\nREAD atm.home_core.co2 INTO co2\nREAD atm.garden.ppo2 INTO ppo2`,
+    prereq: `Post powered.`,
+    effects: `None.`,
+    completion: `Observations only.`,
+    errors: `E-ATM-* (ECLSS-SERVICE §4).`,
+  });
+
+  ifMan('ATM_STORE', {
+    title: 'Gas store interface', terminal: 'doc.lifesupport', equipment: ['lss.n2_store', 'lss.o2_store', 'lss.co2_bank'],
+    purpose: `ATM_STORE reports makeup gas stores (lss.n2_store, lss.o2_store) and the carbon bank (lss.co2_bank) that returns CO2 to the garden.`,
+    operation: `Nitrogen is lost through seal leakage (about 4 t of air per day for the whole envelope) and airlock cycles; it is not regenerated aboard. Oxygen comes from the garden and electrolysis.`,
+    params: `inventory (MASS), level (FRACTION): observations.`,
+    example: `READ lss.n2_store.inventory INTO n2`,
+    prereq: `None.`,
+    effects: `None.`,
+    completion: `Observations only.`,
+    errors: `E-ATM-* (ECLSS-SERVICE §4).`,
+  });
+
+  ifMan('RAD_REF', {
+    title: 'Refuge control interface', terminal: 'doc.lifesupport', equipment: ['rad.refuge.home_core'], 
+    purpose: `RAD_REF controls the Home Core refuge services (Haven A): shield door, local air on backup ECLSS, lighting.`,
+    operation: `mode shelter closes the shield door, moves local air to the backup unit and switches refuge lighting on. mode normal returns them. The routine storm_shelter_prep sets shelter when env.solar_monitor reports a proton event.`,
+    params: `mode (ENUM normal/shelter). sealed (BOOL), dose_rate (DOSE_RATE): observations.`,
+    example: `SET rad.refuge.home_core.mode VALUE shelter\nREAD rad.refuge.home_core.sealed INTO sealed`,
+    prereq: `Shield door drive powered.`,
+    effects: `The closed shield door blocks the route into Haven A until opened.`,
+    completion: `Settings complete on acceptance; sealed follows when the door has closed.`,
+    errors: `E-RAD-* (RAD-REFUGE §2).`,
+  });
+
+  ifMan('WTR_TANK', {
+    title: 'Water tank interface', terminal: 'doc.water', equipment: ['water.potable', 'water.grey', 'water.condensate', 'water.reservoir', 'water.reserve'],
+    purpose: `WTR_TANK reports a water tank level: potable, grey, condensate, the garden reservoir and the reserve.`,
+    operation: `Levels change only with real flows: irrigation draw, return, condensation, treatment and transfers.`,
+    params: `level (VOLUME), fill (FRACTION): observations.`,
+    example: `READ water.reservoir.level INTO reservoir\nREAD water.reserve.fill INTO reserve`,
+    prereq: `Level sensor powered.`,
+    effects: `None.`,
+    completion: `Observations only.`,
+    errors: `E-WTR-* (WATER-SERVICE §3).`,
+  });
+
+  ifMan('WTR_VLV', {
+    title: 'Water valve interface', terminal: 'doc.water', equipment: ['water.treatment', 'water.mast_00'],
+    purpose: `WTR_VLV covers the misting mast valves (water.mast_00 … 11) and the treatment unit (water.treatment).`,
+    operation: `A mast delivers mist when its valve is enabled and the misting schedule calls for it. Disabling the treatment unit stops water recovery; grey water accumulates.`,
+    params: `enabled (BOOL). flow (FLOW): observation.`,
+    example: `SET water.mast_03.enabled VALUE FALSE\nREAD water.treatment.flow INTO treated`,
+    prereq: `Water circuit supply.`,
+    effects: `Masts wet paths and foliage in their sector of the garden.`,
+    completion: `Settings complete on acceptance.`,
+    errors: `E-WTR-* (WATER-SERVICE §3).`,
+  });
+
+  ifMan('OPT_CTL', {
+    title: 'Motorised optics interface', terminal: 'doc.power', equipment: ['optics.primary_mirror', 'optics.ring_mirror', 'optics.shutters_s4'],
+    purpose: `OPT_CTL covers motorised optics: the despun primary mirror above the +Y pole, the ring solar mirror strip and the debris shutters of each sector (optics.shutters_s1 … s6).`,
+    operation: `Mirrors track in mode schedule, deliver full light in open and turn edge-on in park. Shutters deploy over the glazing in deploy. The fixed sun louvers have no drive and do not implement this interface (OPT_FIXED).`,
+    params: `mode (ENUM schedule/open/park/deploy). delivered (FRACTION: sunlight delivered, or glazing covered for shutters), pointing_error (ANGLE), condition (FRACTION): observations.`,
+    example: `SET optics.shutters_s4.mode VALUE deploy\nREAD optics.ring_mirror.delivered INTO light`,
+    prereq: `Drive supply on the lighting circuit.`,
+    effects: `Parking mirrors darkens the ring and garden and cools them; deploying shutters blocks the view and some debris.`,
+    completion: `Settings complete on acceptance; position follows the drive.`,
+    errors: `E-LGT-* (GARDEN-CARE §2).`,
+  });
+
+  ifMan('OPT_FIXED', {
+    title: 'Fixed optics record', terminal: 'doc.power', equipment: ['optics.louvers'],
+    purpose: `OPT_FIXED records passive optics without actuators: the angular-selective sun louvers over the vault and the +Y side glass (optics.louvers).`,
+    operation: `The louvers pass the mirror light arriving from −Y and block direct sun from +Y. They cannot be moved by any command. Their condition is surveyed, not controlled.`,
+    params: `condition (FRACTION): surveyed condition.`,
+    example: `READ optics.louvers.condition INTO louvers`,
+    prereq: `None.`,
+    effects: `None.`,
+    completion: `Observations only.`,
+    errors: `None specific.`,
+  });
+
+  ifMan('GRD_CTL', {
+    title: 'Garden care interface', terminal: 'doc.garden', equipment: ['garden.biome', 'garden.crop_bays'],
+    purpose: `GRD_CTL reports biosphere condition and selects the care routine for the garden (garden.biome) and the crop bays (garden.crop_bays).`,
+    operation: `health is an aggregate plant health index. stress names the dominant stress factor: none, light, water, air, temperature or care. Biological effects accumulate over days, not minutes. Care robots follow care_routine.`,
+    params: `health, soil_moisture, dli (daily light integral, mol/m2/d), stress: observations. care_routine (ENUM standard/reduced/off).`,
+    example: `READ garden.biome.stress INTO stress\nREAD garden.crop_bays.dli INTO dli`,
+    prereq: `Garden sensors and care robots powered.`,
+    effects: `reduced or off care lets weeds, pests and pruning debts accumulate.`,
+    completion: `Settings complete on acceptance.`,
+    errors: `E-BIO-0701, E-BIO-0702 (GARDEN-CARE §2).`,
+  });
+
+  man({
+    id: 'POWER-SERVICE', rev: 6, title: 'Power distribution service manual', kind: 'service', terminal: 'doc.power',
+    covers: { interfaces: ['PWR_BUS@1', 'PWR_STORE@1', 'PWR_CB@1'], equipment: ['power.cb.s4.hull'] },
+    sections: [
+      S(1, 'Architecture', `Supply: the photovoltaic drum on the outer hull (six sections power.pv.s1 … s5, about 2 MW each in full sun), two battery strings (power.store_a, power.store_b, 6 000 kWh each) and the regenerative fuel cell (power.fuel_cell, 2.4 MW). The reactor on the spindle boom is held at standby and does not feed the ring buses in this configuration. Distribution: 6 kV DC sector buses power.bus.s1 … s6 in the lower hull, the hub bus power.bus.garden and the spoke bus power.bus.spokes. Each bus has a main breaker (power.cb.<bus>.main) and a tie feeder to its neighbour (power.cb.<bus>.tie), so any fault is limited to one 60° sector.`),
+      S(2, 'Loads', `Largest continuous loads: ECLSS and water recovery, grow and crop lighting, thermal loop pumps, data halls, lift machines. The ship was sized for 30 crew; habitat loads (galley, hygiene, cabin circuits) now draw only what their still-running schedules switch on.`),
+      S(3, 'Tripped breakers', `A tripped sector breaker isolates one circuit. Before reclosing:\n  3.1  Read the breaker state and trip_count at a Power programming terminal (Switchgear & Storage).\n  3.2  A single trip after a transient (supply dip, lightning-like discharge on the hull, debris strike on a conductor) is normally cleared by one reclose.\n  3.3  If the breaker trips again, the fault persists. Move the loads to another circuit with PWR_BUS.assign_circuit only if the faulted conductor is outside the moved section.\n\nHull service circuits (power.cb.s<k>.hull) do not reclose automatically: a hull fault may involve exterior damage, and the designers required a deliberate reclose. The circuit feeds the sector hull service door; while it is open, robots cannot pass that door.`),
+      S(4, 'Storage and eclipse', `Central eclipses last about 49 min per 7 h 24 min orbit in the current season. ctl.power runs the rule eclipse_watch: when flight.gnc reports the next umbra entry less than 25 min away, it runs prepare_eclipse_power (charge limits 95 %, fuel cell auto). Limits stay at 95 % through the season. If the flight dynamics reading is unavailable, the rule does not fire and the limits stay as they are.`),
+      S(5, 'Load shedding', `When a bus cannot carry its load, circuits are shed in priority order 4 → 1. Priority 1: life support, thermal pumps, Ops and Alt Ops consoles, record stores. Priority 2: lifts, robot charging, doors. Priority 3: lighting, fabrication. Priority 4: habitat and convenience circuits. Shed circuits return automatically when capacity allows.`),
+      S(6, 'Transients', `A fault on a hull conductor produces a short voltage sag on its sector bus. Controllers on that bus without their own hold-up capacitors brown out and restart on their stored default configurations (e.g. thermal.controller_b, THERM-SERVICE §6).`),
+    ],
+  });
+
+  man({
+    id: 'PWR-DIST', rev: 2, title: 'Distribution schedule · sector circuits and buses', kind: 'service', terminal: 'doc.power',
+    covers: { equipment: ['power.bus.s1', 'power.bus.s4', 'power.bus.garden', 'power.cb.s4.hull'] },
+    sections: [
+      S(1, 'Bus list', `power.bus.s1   sector 1 · Spoke A · home core, Ops Centre, clinic, data hall A\npower.bus.s2   sector 2 · Spoke B · labs, observatory, containment\npower.bus.s3   sector 3 · Spoke C · grow halls, crop bays, aquaponics & stores\npower.bus.s4   sector 4 · Spoke D · machine halls, power conditioning, switchgear, Haven D\npower.bus.s5   sector 5 · Spoke E · ECLSS-A/B, water recovery\npower.bus.s6   sector 6 · Spoke F · fabrication, spares vault, hull access\npower.bus.garden hub feeders · garden pumps, lighting, central lift\npower.bus.spokes spoke feeders · spoke lifts, spoke lighting`, true),
+      S(2, 'Circuits by function', `Circuits are named power.circuit.<bus>.<function>, each with its breaker power.cb.<bus>.<function>:\n  control      controller hosts and field controllers (priority 1)\n  thermal      loop pumps (1)\n  eclss        life support (1)\n  boundaries   gate doors, membranes, ducts (2)\n  water        water plant pumps and masts (2)\n  garden       garden care and crop bay services (2)\n  lighting     area lighting (3)\n  hull         hull service door, conduit lights and heaters (2; sectors 4 and 6)\n  aux          habitat and convenience (4)\nNot every bus has every circuit. Spoke lift machines are on power.bus.spokes (about 40 kW each while travelling) and keep a battery rescue drive that finishes a trip at reduced speed if supply is lost (LIFT-OPS §5). Circuit assignment and reclose are done at the Power programming terminal in Switchgear & Storage.`, true),
+    ],
+  });
+
+  man({
+    id: 'DWG-PWR-S4', rev: 1, title: 'Drawing · sector 4 substation and hull service circuit', kind: 'drawing', terminal: 'doc.power',
+    covers: { equipment: ['power.bus.s4', 'power.cb.s4.hull', 'bnd.hull_door_4'] },
+    sections: [
+      S(1, 'Single-line', [
+        '   power.bus.s3 ══[cb s3.tie]══╗                      ╔══[cb s5.tie]══ power.bus.s5',
+        '                               ║                      ║',
+        '   power.bus.s4 (6 kV DC) ═════╩══[cb s4.main]════════╩═════════════════════',
+        '        │            │            │            │             │',
+        '    [cb s4.      [cb s4.      [cb s4.      [cb s4.       [cb s4.hull]',
+        '     control]     thermal]     eclss]       lighting]        │',
+        '        │            │            │            │             ├── bnd.hull_door_4 actuator',
+        '    ctl hosts,   pumps A/B    ECLSS         ring s4        ├── conduit lighting',
+        '    thermal.     (MH1 skids)  services      lamps          └── conduit heater strip',
+        '    controller_*                                              conductor power.cable.s4.hull',
+        '                                                              (exterior conduit, ext.ring.s4)',
+        '',
+        '   Each circuit can be moved to power.bus.s3 or power.bus.s5 through its transfer switch.',
+      ].join('\n'), true),
+    ],
+  });
+
+  // ============================================================ MANUALS: life support (doc.lifesupport)
+  ifMan('ATM_CTL', {
+    title: 'Atmosphere control interface', terminal: 'doc.lifesupport', equipment: ['lss.eclss_a', 'lss.eclss_b'], ops: ['isolate_sector', 'restore_sector'],
+    purpose: `ATM_CTL is the interface of an ECLSS treatment unit: ECLSS-A (lss.eclss_a, Air Revitalization, sector 5) and ECLSS-B (lss.eclss_b, backup). It handles pressure and O2 makeup, CO2 removal and return to the garden carbon bank, humidity condensation and ventilation fans, and isolates sectors through their gate boundaries.`,
+    operation: `Deck atmosphere: 88 kPa at 24 % O2, humidity 40–45 %. Garden: 80 kPa, ppO2 near 19 kPa, humidity 65–75 %. The garden is the primary O2 source and CO2 sink; ECLSS trims. In unit_mode auto the backup unit takes over when the primary is not processing.\n\nThe load is what is actually aboard: plants, machinery, one person. No routine assumes a crew of 30.\n\nisolate_sector closes the membranes, pedestrian leaves and ducts of both gates bounding a sector; restore_sector returns them to auto.
+
+Individual gas-processing stages can be switched off and on (n2_makeup, o2_makeup, co2_removal, humidity_control), for example to save stores or to take a stage out for service. Nothing takes over a stage that is switched off: with co2_removal FALSE, CO2 rises at the rate the occupants and machinery produce it.`,
+    params: `o2_setpoint (FRACTION): recommended 23–25 % on deck; higher raises fire risk.\npressure_setpoint (PRESSURE): ring total pressure target for N2 makeup (88 kPa).\nfan_speed (FRACTION). unit_mode (ENUM auto/on/standby/off).\nisolate_sector / restore_sector · sector (ENUM, required): the sector names printed in the reference block.\nObservations: pressure, o2, co2 (partial pressure), humidity, temperature, processing. Compartment readings come from ATM_MON sensor posts.
+Gas-processing stages (BOOL, lifesupport capability): n2_makeup (nitrogen makeup valve), o2_makeup (oxygen makeup from LOX or electrolysis), co2_removal (CO2 capture and carbon-bank return), humidity_control (condensing heat exchangers). A stage switched FALSE stops that process only; the others continue.
+vent_module · module (ENUM, required): open a sealed fire zone's hull vent valve to space (fire or ammonia response, FIRE-SAFETY §5); refused unless the zone door and damper report sealed while vent_interlock (BOOL, software) is TRUE. repress_module · module (ENUM, required): close the vent valve and equalise the zone from its parent volume.`,
+    example: `PROCEDURE isolate_s4\n\nSETTINGS\n  eclss : ATM_CTL = lss.eclss_a\n\nSTEPS\n  010  eclss.isolate_sector\n         sector = s4\n         RESULT iso\n\n  020  WAIT  iso.done\n         TIMEOUT 5 min\nEND`,
+    prereq: `Boundary actuators powered (power.circuit.<bus>.boundaries). Isolation completes only if every boundary of both gates closes and seals; a blocked leaf or an unpowered membrane keeps the sector connected.`,
+    effects: `Isolation stops airflow across the gates and blocks routes for people and robots. Switching a stage off stops that treatment at once; its effect on the air follows over hours in the large ring volumes.`,
+    completion: `iso.done: all boundaries report sealed. failed: a boundary blocked or unpowered; the others stay as commanded.`,
+    errors: `E-ATM-* (ECLSS-SERVICE §4), E-BND-* (BOUNDARY-SERVICE §3).`,
+  });
+
+  ifMan('BND_CTL', {
+    title: 'Boundary control interface', terminal: 'doc.lifesupport', equipment: ['bnd.hull_door_4', 'bnd.gate_a1_membrane', 'bnd.gate_a1_door_0'], ops: ['open', 'close'],
+    purpose: `BND_CTL covers individual pressure boundaries: gate door leaves (bnd.gate_<n>_door_<k>), gate membranes (bnd.gate_<n>_membrane), gate ducts (bnd.gate_<n>_duct), hatches, hull service doors and airlocks.`,
+    operation: `In mode auto the boundary follows the installed programs on ctl.lifesupport: boundary_part moves a door at once on a presence event or a card change (CHANGED), boundary_control checks every part every 15 s against its auto_policy, leak_response closes membranes, and each airlock's own program sequences its parts (airlock_hull_4 on ctl.lifesupport; airlock_hull_6, airlock_port_a and airlock_port_b on docking.sequencer). open and closed hold it. A boundary without supply holds its last position. Closing pedestrian leaves does not seal an arch whose membrane is stowed.\n\nAirlocks (bnd.hull_door_4, bnd.hull_door_6, bnd.port_a, bnd.port_b) are aggregates of separate parts around their lock volume (atm.lock.*): <lock>_inner (hatch to the cabin), <lock>_outer (hatch to space or the docking interface), <lock>_vent (valve to space), <lock>_equal (equalisation valve from the cabin) and <lock>_pump (depress pump, PUMP_CTL, returns lock air to the cabin). Each part can be read, commanded and damaged on its own. Both hatches are pressure-seated: their drives cannot open them against more than about 3 kPa, whatever the software allows.\n\nopen on an airlock runs the passage cycle in order: equalisation and vent valves closed; if the lock is pressurised, inner hatch open for 5 s and closed; depress pump down to 10 kPa (about 90 % of the lock air goes back to the cabin); vent valve open to below 0.3 kPa and closed; 10 s vacuum hold; outer hatch open. close runs it back: outer hatch closed; equalisation valve open until the lock matches the cabin within 0.5 kPa and its air has cooled to within 3 K of the cabin; inner hatch open for 5 s and closed; equalisation valve closed. Starting a cycle returns parts in mode open or closed to the sequencer; a part switched to a manual mode during a cycle stops it. The robot requests passage locally; every part needs supply to move.`,
+    params: `mode (ENUM auto/open/closed). On an airlock aggregate open/closed start the passage cycle.\ndp_limit (PRESSURE): software interlock; the boundary refuses to open above this pressure difference (not on airlock vent and equalisation valves, which open against pressure by design).\ninterlock_enabled (BOOL): disabling the software interlock leaves the drive's force limit in place. On airlock parts the same software interlock also refuses: inner hatch while the outer hatch or vent valve is open; outer hatch while the inner hatch or equalisation valve is open; vent valve while the inner hatch or equalisation valve is open; equalisation valve while the outer hatch or vent valve is open. With it disabled nothing prevents both hatches, or a valve and the opposite hatch, from standing open together once the pressures allow the drive to move them.\nObservations: position (0 closed; on an airlock aggregate the outer hatch), sealed (airlock aggregate: both hatches), blocked (stalled, jammed or unpowered), dp (side A minus side B; airlock aggregate: cabin minus lock volume).`,
+    example: `Read-only lookups at a Life Support programming terminal:\n\n  READ bnd.hull_door_4.blocked\n  READ bnd.hull_door_4_outer.sealed\n  READ atm.lock.hull_4.pressure\n  READ bnd.gate_a1_membrane.sealed`,
+    prereq: `Actuator supply: power.circuit.<bus>.boundaries for gates and the spindle port parts; power.circuit.s4.hull for the bnd.hull_door_4 parts (DWG-PWR-S4), power.circuit.s6.hull for the bnd.hull_door_6 parts. Airlock cycles also need their sequencer: ctl.lifesupport for hull door 4, docking.sequencer for hull access 6 and the spindle ports.`,
+    effects: `Opening connects the volumes on both sides. Closing can strand people and robots. Each airlock cycle loses the residual lock air vented below 10 kPa (about 1.5 kg for hull door 4, 9 kg for hull access 6) to space; the depress pump draws up to 25 kW (hull door 4) or 40 kW (hull access 6).`,
+    completion: `open.done / close.done: end position reached (and sealed, for close); on an airlock, the whole cycle completed. failed: blocked, unpowered, refused by an interlock, seal not holding (E-BND-0404, also when a hold finds the lock pressure drifting) or a part taken to manual mode.`,
+    errors: `E-BND-0401 … E-BND-0404 (BOUNDARY-SERVICE §3).`,
+  });
+
+  ifMan('RAD_MON', {
+    title: 'Radiation monitor interface', terminal: 'doc.lifesupport', equipment: ['rad.mon.core', 'rad.mon.hull', 'rad.mon.s4'],
+    purpose: `RAD_MON is an area dose-rate monitor (rad.mon.core, rad.mon.garden, rad.mon.hull, rad.mon.s1 … s6).`,
+    operation: `Typical readings: ring hall about 29 uSv/h, home core and havens about 2 uSv/h. The detector under-responds to heavy-ion cosmic rays (reads about 80 % of the true rate) and saturates at 10 mSv/h: in a severe event the true rate can exceed the reading. Monitors do not forecast; event warnings come from env.solar_monitor (RAD-REFUGE §2).`,
+    params: `dose_rate (DOSE_RATE), accumulated (DOSE), alarm (BOOL): observations.\nalarm_threshold (DOSE_RATE): terminal indication only; it changes nothing in the environment.`,
+    example: `READ rad.mon.s4.dose_rate INTO rate\nREAD rad.mon.core.dose_rate INTO shelter`,
+    prereq: `Monitor powered.`,
+    effects: `None.`,
+    completion: `Observations only.`,
+    errors: `E-RAD-0801 … E-RAD-0803 (RAD-REFUGE §2).`,
+  });
+
+  ifMan('HAB_CTL', {
+    title: 'Habitat utility interface', terminal: 'doc.lifesupport', equipment: ['habitat.galley', 'habitat.hygiene', 'habitat.laundry', 'habitat.cabin_climate'],
+    purpose: `HAB_CTL covers habitat utilities: galley (habitat.galley), hygiene (habitat.hygiene), laundry (habitat.laundry) and cabin climate (habitat.cabin_climate).`,
+    operation: `Equipment in standby draws standby power only; on runs it at its working load. Nothing runs for occupants who are not there: demand comes from what is switched on. The galley has drawn nothing from the cold room since D210 (records.log.cold_room).`,
+    params: `mode (ENUM off/standby/on). power (POWER), water_use (FLOW): observations.
+mode needs the lifesupport capability (Life Support programming terminal). power reads the present electrical demand, water_use the potable draw (grey water returns through Water Recovery).`,
+    example: `READ habitat.galley.power INTO galley_kw\nSET habitat.laundry.mode VALUE standby`,
+    prereq: `Habitat circuit supply (power.circuit.<bus>.aux, priority 4: shed first).`,
+    effects: `on draws power and potable water; hygiene and laundry return grey water to Water Recovery.`,
+    completion: `Settings complete on acceptance.`,
+    errors: `E-PWR-0106 when the aux circuit is shed (POWER-SERVICE §5).`,
+  });
+
+  man({
+    id: 'ECLSS-SERVICE', rev: 9, title: 'ECLSS service manual · air revitalization', kind: 'service', terminal: 'doc.lifesupport',
+    covers: { interfaces: ['ATM_CTL@1'] },
+    sections: [
+      S(1, 'Plant', `ECLSS-A (Air Revitalization, sector 5): water electrolysis O2 generation, amine-swing CO2 removal, Sabatier reactor, trace contaminant control, humidity condensers. ECLSS-B (backup, Science Wing): electrolysis and CO2 removal at half capacity. The garden supplies most O2 and removes most CO2; ECLSS trims composition.`),
+      S(2, 'Normal routines', `ctl.lifesupport runs eclss_daily_check at 06:30 ship time (rule eclss_daily_0630): reads ECLSS-A and the home core, raises fan speed if CO2 exceeds 0.7 kPa, and requests sign-off from the duty ECLSS engineer named in its settings. It still runs. The sign-off has not been given since D210 (records.log.eclss_daily).`),
+      S(3, 'Sensor cross-check', `Each compartment has two independent sensor racks. A disagreement beyond 0.5 % O2 or 0.1 kPa CO2 marks both readings suspect until a manual calibration.`),
+      S(4, 'Sector isolation', `Isolation closes every boundary of a sector group (BOUNDARY-SERVICE §3). Use it for a pressure loss or contamination. An isolated sector keeps its own air handling. The ECLSS supply to an isolated sector continues through its own ducts only if that sector's dampers are part of the group.`),
+      S(5, 'Leak response', `A pressure decay above 0.1 kPa/h in a sector is logged. Glazing cell leaks are handled by vault gantries (ROBOT-SERVICE §2). A fast decay isolates the sector automatically only through the gate membranes' local pressure-differential trigger (a mechanical function of the cassette).`),
+    ],
+  });
+
+  man({
+    id: 'BOUNDARY-SERVICE', rev: 5, title: 'Pressure boundaries · doors, gates, seals, ducts', kind: 'service', terminal: 'doc.lifesupport',
+    covers: { interfaces: ['BND_CTL@1'] },
+    sections: [
+      S(1, 'Boundary types', `Pedestrian door pairs (auto-sliding leaves), gate arch membranes (12 portal arches, cassette-stowed), stack doors at spoke ends, duct dampers, hull service doors (robot airlocks), containment pressure-step doors.`),
+      S(2, 'Gate arches', `A gate arch isolates only when its membrane is deployed and sealed. Door leaves in the arch are a separate boundary. The membrane deploys by gravity from its cassette on the local pressure-differential trigger or on command.`),
+      S(3, 'Commanded isolation', `Commands go to each boundary's controller. A boundary without supply holds position. A leaf reporting blocked has stopped against an obstruction or a mechanical fault and must be cleared locally or by robot. Isolation is complete only when every boundary in the group reports sealed; partial isolation is reported as such.`),
+      S(4, 'Airlocks', `Hull service door 4 (robot airlock, atm.lock.hull_4, 12 m³), hull access 6 (robots and cargo, atm.lock.hull_6, 80 m³) and the spindle docking ports A and B (vestibules atm.lock.port_a / port_b, 15 m³) each have an inner hatch, an outer hatch, a vent valve, an equalisation valve and a depress pump as separate devices (bnd.<airlock>_inner, _outer, _vent, _equal, _pump). The lock sequencer runs them in order and checks the seals by pressure holds; its cycle and the per-part software interlocks are described in the BND_CTL manual. The hatches are pressure-seated and their drives stall above about 3 kPa. A hatch whose seal is damaged leaks: the outer seal to space, the inner seal from the cabin into the lock. Hull door 4 is sequenced by ctl.lifesupport, hull access 6 and the ports by docking.sequencer (DOCK-SERVICE §4).`),
+    ],
+  });
+
+  man({
+    id: 'RAD-REFUGE', rev: 4, title: 'Radiation environment and refuges', kind: 'service', terminal: 'doc.lifesupport',
+    covers: { interfaces: ['RAD_MON@1', 'ENV_MON@1'] },
+    sections: [
+      S(1, 'Environment', `Galactic cosmic rays give the ring hall about 29 uSv/h. Solar particle events can raise exposed-area dose rates by orders of magnitude for hours. Shielded areas: home core (Haven A), Haven D, twelve sector shelters, garden refuges.`),
+      S(2, 'Storm warnings', `env.solar_monitor (ENV_MON) sees a flare in X-rays at once; energetic protons follow within tens of minutes and peak later. A warning is shown at Ops, Alt Ops and the Flight Director console only. The rule storm_shelter_prep (ctl.lifesupport) runs shelter_refuge with refuge = rad.refuge.home_core when env.solar_monitor has reported a proton event for 60 s: Haven A goes to shelter mode. The mode is a register: the installed rules refuge_shelter and refuge_normal (ctl.lifesupport, EDGE on the mode) do the work. refuge_shelter closes the shield door (bnd.home_core_portal), runs the Home Core air on the backup unit ECLSS-B and sets the refuge lighting to full output; refuge_normal returns the shield door and ECLSS-B to auto and leaves the lighting as it is. The HAVEN A · SHELTER and RELEASE buttons in the shelter commons start the watch procedures that set the mode. Nothing moves anyone, and a closed shield door blocks the way in until opened (RAD_REF, Flight Director console).`),
+      S(3, 'Refuge services', `Havens have independent air handling for 72 h, water reserve, sealed food reserve and dosimeter chargers. Haven A check-in board and Haven D check-in board still show the last crew check-in of D209.`),
+    ],
+  });
+
+  // ============================================================ MANUALS: water (doc.water)
+  ifMan('WTR_CTL', {
+    title: 'Water plant control interface', terminal: 'doc.water', equipment: ['water.controller'], ops: ['transfer'],
+    purpose: `WTR_CTL is the water plant controller (water.controller): garden irrigation, misting masts and transfers between tanks.`,
+    operation: `Irrigation in auto trims the base rate by soil moisture; manual holds the rate; off stops it. Misting schedules drive the twelve masts (water.mast_00 … 11). Fountains recirculate and consume only evaporation. transfer moves water between tanks with the transfer pump at 5 L/s.
+
+losses totals what has left the closed loop; it rises slowly in normal running (brine, leaked air). soil_moisture is the root-zone reading the auto trim acts on.`,
+    params: `irrigation_rate (FLOW): base drip rate for the whole terrace garden, recommended 18–40 L/s (baseline 26 L/s); auto mode trims it between 0 and 2.5 × by root-zone moisture.\nmisting_schedule (ENUM standard/dawn/continuous/off).\nfountain_schedule (ENUM on/off/evening/dawn): fountain recirculation pumps; evening 17:30–20:00, dawn 05:00–07:00 ship time (default on).\nirrigation_mode (ENUM auto/manual/off).\ntransfer · from, to (WTR_TANK, required): water.potable, water.grey, water.condensate, water.reservoir, water.reserve. transfer · volume (VOLUME, required).\nObservations: level (garden reservoir), flow (irrigation delivery).
+losses (VOLUME): water lost from the closed loop since the installation reset (treatment brine, vapour carried out in leaked air, overflow). soil_moisture (FRACTION): garden root-zone moisture used by the auto irrigation trim (about 55 % is the auto target).`,
+    example: `PROCEDURE top_up_reservoir\n\nSETTINGS\n  plant : WTR_CTL = water.controller\n\nSTEPS\n  010  plant.transfer\n         from = water.reserve\n         to = water.reservoir\n         volume = 5 m3\n         RESULT top_up\n\n  020  WAIT  top_up.done\n         TIMEOUT 30 min\nEND`,
+    prereq: `Transfer pump water.pump_transfer powered; source tank above its reserve.`,
+    effects: `A transfer moves real water; the reserve returns only through treatment.`,
+    completion: `top_up.done: the metered volume delivered. failed: pump fault or source empty; the handle reports what moved.`,
+    errors: `E-WTR-0501 … E-WTR-0504 (WATER-SERVICE §3).`,
+  });
+
+  man({
+    id: 'WATER-SERVICE', rev: 6, title: 'Water recovery and garden water service manual', kind: 'service', terminal: 'doc.water',
+    covers: { interfaces: ['WTR_CTL@1'] },
+    sections: [
+      S(1, 'Stores and the garden water cycle', `Potable stores A and B (home core water jacket doubles as shielding and is not drawn), grey water, brine, fountain sumps, and the garden supply storage: the river loop above its intake sills (water.reservoir; the dead pool below the sills stays in the bed).
+
+The garden water is a pumped cycle (DWG-WTR-GARDEN). Cap condensers drain into two dew gutters, the gutters into six spring basins. Each spring feeds its big fall, the terrace falls and the valley run into the river. Six spring lift pumps (water.spring_pump_0 … 5, PUMP_CTL, 30 kW each) lift river water from each stream mouth through a DN300 riser back to its spring basin: design 0.1 m3/s against 169 J/kg of spin-frame lift; below about 87 % speed a lift pump delivers nothing. Three axial river boosters (water.river_booster_0 … 2, PUMP_CTL, 17 kW each) keep the 0.68 m/s river current; a level loop has no gravity head of its own. A stopped lift pump dries its stream over minutes; the pools below each crest stay full. Open water evaporates about 2.3 kg/s into the garden air, which the condensers return.`),
+      S(2, 'Routines', `ctl.water runs garden_irrigation at 05:30 (rule irrigation_0530: irrigation auto, base rate 26 L/s) and keeps the misting masts on the dawn schedule (garden_misting, applied again whenever ctl.water starts up). The spring lift pumps and river boosters run continuously on the garden water circuit under ctl.water; the fountain pumps recirculate. The RESERVOIR TOP-UP button beside the Water Recovery programming terminal runs water_transfer from water.reserve to water.reservoir (5000 L, operands in its binding). The FOUNTAIN PUMPS switch at the same panel holds (OFF) or releases (RUN) the fountain pumps through pump_group_service (pumps = water.fountains, running = FALSE or TRUE). The dawn misting was lengthened on D162 at D. Mensah's request for the fern terraces.`),
+      S(3, 'Low supply and transfers', `If the garden supply tank falls below 40 m3, irrigation continues at a reduced rate set by the float switch. Top up with a transfer from potable store A (WTR_CTL.transfer). Transfers draw real inventory; the recovery plant returns it over hours.`),
+    ],
+  });
+
+  man({
+    id: 'DWG-WTR-GARDEN', rev: 2, title: 'Drawing · garden water loop', kind: 'drawing', terminal: 'doc.water',
+    covers: {},
+    sections: [
+      S(1, 'Loop', [
+        '   +Y CAP CONDENSERS ──► dew gutters (2) ──► spring basins (6) ◄───────────────┐',
+        '                                               │                               │',
+        '                                               ▼                               │',
+        '                                          big falls (6)                        │',
+        '                                               │                               │',
+        '                                               ▼                               │',
+        '                                     terrace falls (7 per stream)              │',
+        '                                               │                               │',
+        '                                               ▼                               │',
+        '                                          valley runs                          │',
+        '                                               │                               │',
+        '                                               ▼                               │',
+        '   river loop = garden supply storage (water.reservoir, above the intake sills)│',
+        '        │   river boosters (3) water.river_booster_0…2 keep the current        │',
+        '        │                                                                      │',
+        '        ├──► spring lift pumps (6) water.spring_pump_0…5 · DN300 risers ───────┘',
+        '        ├──► irrigation manifold (terraces) ──► soil drainage ──► river',
+        '        ├──► misting masts (12) ──► garden air ──► cap condensers',
+        '        └──► fountain sumps (recirculate)',
+        '',
+        '   open water evaporates into the garden air ──► cap condensers',
+        '   Water Recovery (sector 5) ⇄ garden supply storage via spoke E riser',
+      ].join('\n'), true),
+    ],
+  });
+
+  // ============================================================ MANUALS: garden (doc.garden)
+  man({
+    id: 'CROP-LIGHT', rev: 3, title: 'Crop lighting schedules', kind: 'service', terminal: 'doc.garden',
+    covers: { interfaces: ['LGT_CTL@1'] },
+    sections: [
+      S(1, 'Principle', `The orbit gives eclipses of up to 55 min every 7–8 h, which crops do not tolerate as a photoperiod. Grow halls and crop bays therefore run on artificial light schedules tied to the 24 h ship day.`),
+      S(2, 'Schedules', `crop_16_8     16 h light / 8 h dark, lettuce, herbs, microgreens (Grow Hall A)\ncrop_12_12    12 / 12, flowering and fruiting crops (Crop Bays 2, 3)\ncrop_14_10    14 / 10, wheat and potato (Crop Bays 1, 4)\nseedling_18_6 seedling racks, LED CONTROL · SEEDLINGS\nnight_low     garden night glow\n\nLights ramp over 20 min at schedule edges.`, true),
+      S(3, 'Harvest cycle', `Harvest gantries in the crop bays run on the crop calendar. Harvests since D210 go to cold storage; the galley draws nothing and the cold room is filling. Compost intake from the galley has stopped.`),
+    ],
+  });
+
+  man({
+    id: 'GARDEN-CARE', rev: 4, title: 'Garden care routines and robots', kind: 'service', terminal: 'doc.garden',
+    covers: {},
+    sections: [
+      S(1, 'Care units', `Garden care robots (wheeled and legged units) patrol the terraces for pruning, weeding, pollination support and sensor rounds. They dock at the kiosks.`),
+      S(2, 'Routines', `ctl.garden runs garden_care_rounds at 07:00 (rule garden_care_0700: care routine standard for garden.biome and garden.crop_bays, stress readings logged). ctl.lighting holds the crop bays on crop_16h (crop_light_schedule) and lowers the home core lights for quiet hours at 22:30, raising them at 06:30. Local timers run the hen coop door (06:30 / 20:30) and the specimen dome checks. Allotment plots are still watered per plot owner; they are watered regardless of who signs.`),
+      S(3, 'Specimen domes', `Alien species grow only inside the sealed negative-pressure domes. Dome pressure below −50 Pa relative to the garden is normal. A dome at or above garden pressure is logged; the vestibule interlock keeps both doors from opening together (mechanical).`),
+    ],
+  });
+
+  // ============================================================ MANUALS: robotics extra (doc.robotics)
+  ifMan('FAB_CTL', {
+    title: 'Fabricator interface', terminal: 'doc.robotics', equipment: ['fab.printer_a'], ops: ['fabricate'],
+    purpose: `FAB_CTL runs documented fabrication jobs on the Fabrication Hall machines (wire-laser metal printers, polymer printers, electronics assembly). A job produces stock items that enter the stores inventory once.`,
+    operation: `A job reserves feedstock on acceptance, runs for its documented time, then passes an acceptance test before its item enters stock. Jobs continue if the issuing procedure ends. Saving the procedure again, or pressing its START button while it runs, does not duplicate a job already accepted.`,
+    params: `fabricate · job (FAB_JOB, required): a job record ID from the job catalogue (FAB-SERVICE §2), e.g. fab.jobs.link_module_cl2. fabricate · quantity (INT, required).\nfeedstock (MASS, observation), queue (observation).
+Observations: state (ENUM idle/running/paused/stalled/waiting), temperature (build chamber, TEMPERATURE), progress (FRACTION of the current unit).`,
+    example: `fab.printer_a.fabricate\n  job = fab.jobs.link_module_cl2\n  quantity = 1\n  RESULT build\nWAIT build.done\n  TIMEOUT 3 h`,
+    prereq: `Feedstock for the job; machine power and cooling (loop A); job record readable.`,
+    effects: `Consumes feedstock and energy; adds heat to loop A; produces stock with a recorded acceptance test.`,
+    completion: `done: item accepted and added to stock (the stock ID is in the handle result). failed: acceptance test failed or feedstock exhausted; consumed material is not returned.`,
+    errors: `E-FAB-* codes at this terminal. FAB-SERVICE §2.`,
+  });
+
+  ifMan('STORES', {
+    title: 'Stores inventory interface', terminal: 'doc.robotics', equipment: [],
+    purpose: `STORES exposes inventory observations of the stores system. Inventory is normally read at the Stores terminals (Aquaponics & Stores, Spares Vault) without code: search by stock ID, name, model or category and open the item record.`,
+    operation: `Each item record shows identity and specification, recorded quantity, location, reservation, and the condition history (test results with their source and date). Browsing reserves nothing. Robot and fabrication jobs update reservations, quantities and locations.`,
+    params: `Observations only. Stock IDs (stores.*) are used as STOCK<X> values in service procedures; the declared type of the item decides where it can be used.
+Observations: items (INT, number of stock records), last_update (TEXT, ship time of the last inventory change).`,
+    example: `Stores terminal search: "link"\n\n  stores.service_link_module_b   CL-2   locker B   qty 1   test passed D188 (bench, T. Varga)\n  stores.locker_c.link_09        CL-2   locker C   qty 1   recorded pass D97\n\nIn a procedure:\n  spare : STOCK<CTL_LINK> = stores.service_link_module_b`,
+    prereq: `None for reading at a Stores terminal.`,
+    effects: `None.`,
+    completion: `Observations only.`,
+    errors: `E-STO-* codes at this terminal. STORES-GUIDE §2.`,
+  });
+
+  man({
+    id: 'FAB-SERVICE', rev: 3, title: 'Fabrication Hall · job catalogue', kind: 'service', terminal: 'doc.robotics',
+    covers: { interfaces: ['FAB_CTL@1'] },
+    sections: [
+      S(1, 'Machines', `fab.printer_a  wire-laser metal / electronics cell (loop A cooling)\nPolymer recyclers and printers, CNC, electronics bench, glass-cell laminating line, suit shop. Only documented jobs run unattended.`, true),
+      S(2, 'Job catalogue', `fab.jobs.link_module_cl2   CL-2 control-link module · about 2 h 40 min · 0.4 kg feedstock · acceptance: link test\nfab.jobs.coolant_cartridge  coolant cartridge · 50 min\nfab.jobs.bracket_m6         M6 bracket set · 20 min\nfab.jobs.radiator_patch     radiator panel patch kit · 1 h 30 min · for robot application under THERM-SERVICE §5\nfab.jobs.seal_kit           door seal kit · 40 min\n\nDurations assume a free machine and feedstock in the hopper.`, true),
+    ],
+  });
+
+  man({
+    id: 'STORES-GUIDE', rev: 2, title: 'Stores · reading item records', kind: 'service', terminal: 'doc.robotics',
+    covers: { interfaces: ['STORES@1'] },
+    sections: [
+      S(1, 'Locations', `Spares Vault · Deck −2 (sector 6, service lift R-5 from the Fabrication Hall): lockers A–D (electronics, link modules), cages (bulk spares, harnesses, robot parts) and the returns bin. Aquaponics & Stores (sector 3): consumables (stores.aqua.*: filters, sorbent, garden supplies). Fabrication output rack: Fabrication Hall.`),
+      S(2, 'Condition history', `Each test result keeps its source and date. "Recorded pass" means a pass entered in the record, not a fresh test. Lockers A–D were last audited on D172 (O. Walsh); anything moved since without a job record may not be where the record says. A robot's pre-install test is the only fresh test in a service job.`),
+    ],
+  });
+
+  // ============================================================ MANUALS: science (doc.science)
+  // Note: IF-SCI-OBS-001 also documents the SCI_DET detector primitives (catalogue manual field of both codes).
+  ifMan('SCI_OBS', {
+    title: 'Science observation interface', terminal: 'doc.science', equipment: ['science.telescope', 'science.survey_imager'], ops: ['observe', 'finish_job'],
+    purpose: `SCI_OBS runs an observation with the observatory telescope on the spindle despun platform (science.telescope, host ctl.science) and stores the result in a record archive (RX_STORE).`,
+    operation: `The telescope rides the despun platform (PNT_CTL) and sees within 110° of −Y. observe() registers one observing job on the instrument (a new job supersedes the old one); it does not open anything. The installed controller observation_control (ctl.science, 1 Hz) does the rest through the primitives: it asks the platform drive to track the job target, opens the shutter only while the target is visible, pointing has settled below 0.05° and the detector is below −40 degC, and calls finish_job when the job has collected its duration or passed its allowance (three times the duration divided by the duty cycle, plus 30 min). finish_job reads out and stores the record with source and time; an integration cut short stores a partial record (E-SCI-0304).`,
+    params: `observe · target (ENUM, required): declared targets in the reference block (calliope_day, calliope_night, aurora, rings, thalia, relay_a, deep_field, solar_corona).\nobserve · duration (DURATION, required). 20–120 s typical; longer exposures blur with pointing drift.\nobserve · destination (RX_STORE, required): archive record for the result.
+Observations: detector_temperature (TEMPERATURE; the telescope needs its cryocooler below −40 degC), state (ENUM idle/waiting/integrating).`,
+    example: `PROCEDURE observe_once\n\nSETTINGS\n  scope   : SCI_OBS  = science.telescope\n  target  : ENUM     = thalia\n  archive : RX_STORE = records.incoming\n\nSTEPS\n  010  scope.observe\n         target = target\n         duration = 40 s\n         destination = archive\n         RESULT plate\n\n  020  WAIT  plate.done\n         TIMEOUT 5 min\nEND`,
+    prereq: `Target observable (READ science.telescope.observable); platform pointed; detector cold; destination archive writable.`,
+    effects: `Uses archive space. Slewing the despun platform shares pointing time with the comms mast.`,
+    completion: `done: frames stored in the destination when the job is finished. failed: target out of field, archive full or unreachable, or nothing integrated before the allowance ran out (E-SCI-0303).`,
+    errors: `E-SCI-* codes at this terminal. OBS-OPS §2.`,
+    extra: [
+      S(9, 'SCI_DET · detector, shutter and job register', `science.telescope and science.survey_imager declare SCI_DET v1:\n\n  shutter_request     BOOL       open (TRUE) or close the shutter\n  shutter             BOOL       shutter open\n  job_state           ENUM       none | waiting | integrating\n  job_target          ENUM       target of the registered job, or none\n  job_integrated      DURATION   valid integration collected\n  job_duration        DURATION   integration requested\n  job_age             DURATION   time since the job was registered\n  job_allowance       DURATION   3 × duration ÷ duty cycle + 30 min\n  target_visible      BOOL       field of regard, sun keep-out, illumination, occultation\n  detector_temperature TEMPERATURE (telescope only)\n  finish_job()        closes the shutter, reads out, stores the record, ends the job\n\nThe detector integrates only while the shutter is open and light from the target reaches it. Whether it opens is decided by observation_control, an installed program: edit it at the Science programming terminal to change the cold limit or the settle criterion.`, true),
+      S(10, 'Starting and stopping', `The EXPOSE · THALIA LIMB button on the telescope exposure panel beside the Science programming terminal starts observe_target with target = thalia through its binding (REPEAT BUSY); the survey imager\'s own EXPOSE button starts the same procedure with scope = science.survey_imager. EXPOSE · BRACKET 2 PLATES and EXPOSE · BRACKET 4 PLATES start bracketed_series with target = thalia and plates = 2 or 4 (OBS-PLATES §4). EXPOSURE STOP runs observation_abort, which finishes the registered job at once (partial record). Closing a terminal or a WAIT timeout stops no exposure.`),
+    ],
+  }).covers.interfaces.push('SCI_DET@1');
+
+  man({
+    id: 'OBS-OPS', rev: 6, title: 'Observatory operations', kind: 'service', terminal: 'doc.science', store: 'store.observatory',
+    covers: { interfaces: ['SCI_OBS@1'] },
+    sections: [
+      S(1, 'Instrument', `Main telescope science.telescope on the spindle despun platform science.despun_mount, looking within 110° of −Y; visible and near-IR cameras. Controlled from Observatory · CONTROL ROOM; the Telescope Hall derotator console is its local panel. Plates are archived in the PLATE ARCHIVE room and on store.observatory (exposed zone ext.ring.s2).`),
+      S(2, 'Planning observations', `Targets pass through the field as the orbit and Thalia's orbit move. The Flight Director console shows geometry; the observatory control room keeps the observing log. A result records exposure, pointing error, instrument and quality. A plate is compared with archive plates of the same target; an apparent change must be checked against instrument artefacts first (derotator ghost, hot pixels, reflections).\n\nAn exposure is started by a physical control bound to an observing procedure (EXPOSE · THALIA LIMB → observe_target, target = thalia) or by an installed schedule. The procedure only registers the job (SCI_OBS.observe); the installed controller observation_control opens the shutter once the target is visible, the platform has settled and the detector is cold, and ends the job (IF-SCI-OBS-001 §9).`),
+      S(3, 'Standing requests', `Standing request R-0931 (P. Ionescu, D203): Thalia south limb at every opportunity, 40 s exposures, same filter. Still in the queue.`),
+    ],
+  });
+
+  // ============================================================ MANUALS: docking (doc.docking)
+  ifMan('DCK_CTL', {
+    title: 'Docking and hull access sequencer interface', terminal: 'doc.docking', equipment: ['docking.sequencer'], ops: ['cycle', 'mission'],
+    purpose: `DCK_CTL runs port and airlock sequences on the despun spindle and the ring hull access, and launches documented exterior robot missions.`,
+    operation: `A port cycle operates the lock's own parts in the documented order (BND_CTL): hull_airlock is bnd.hull_door_6_* around atm.lock.hull_6, port_a and port_b are bnd.port_a_* / bnd.port_b_* around their vestibules atm.lock.port_a / port_b. It does not move craft. A mission sends an exterior robot or drone along a documented route (hull surveys, radiator survey, spindle survey) and returns imagery and condition reports; the crawler leaves and re-enters the vented hull airlock through its outer hatch.`,
+    params: `cycle · port (ENUM, required): port_a, port_b, hull_airlock. From pressurised: both hatches and the valves closed, depress pump returns the lock air to the cabin down to 10 kPa, vent valve dumps the rest to below 0.3 kPa, 10 s vacuum hold; the hatches stay closed (hull_airlock about 6 min, a spindle vestibule about 5 min once the collar is synchronised). From vented or partial: outer hatch closed, equalisation valve from the cabin until the lock matches it and its fill-heated air has cooled (hull_airlock about 4 min). Spindle ports need the transfer collar synchronised.\nmission · route (ENUM, required): hull_survey_s6, hull_survey_s4, radiator_survey_b, spindle_survey.
+Observations: port_a, port_b, hull_airlock (ENUM pressurised/vented/cycling/partial, from the measured lock pressure), collar_sync (BOOL, spindle transfer collar synchronised with the ring; spindle ports cycle only when true).`,
+    example: `docking.sequencer.cycle\n  port = hull_airlock\n  RESULT vent\nWAIT vent.done\n  TIMEOUT 10 min\n\ndocking.sequencer.mission\n  route = radiator_survey_b\n  RESULT survey\nWAIT survey.done\n  TIMEOUT 45 min`,
+    prereq: `Sequencer, hatch, valve and pump supply; cabin side pressurised for repressurisation; for missions a charged unit in the hangar or hull access bay and an open route.`,
+    effects: `A vent cycle loses the air left below 10 kPa to space (about 9 kg for hull_airlock); a repressurisation draws cabin air, which the ECLSS makes up from the nitrogen and oxygen stores. Missions use robot energy and route access.`,
+    completion: `done: sequence completed / robot returned with its report. failed: E-DCK-0801 lock did not hold (seal, hold check), E-DCK-0802 cabin side cannot repressurise, E-DCK-0806 a hatch, valve or the pump did not complete its step (interlock, stall, manual mode), route or unit fault.`,
+    errors: `E-DCK-* codes at this terminal. DOCK-SERVICE §2.`,
+  });
+
+  man({
+    id: 'DOCK-SERVICE', rev: 4, title: 'Spindle ports and hull access', kind: 'service', terminal: 'doc.docking',
+    covers: { interfaces: ['DCK_CTL@1'] },
+    sections: [
+      S(1, 'Ports', `Despun spindle (−Y): hangar with the docked shuttle, four docking ports (A and B on the sequencer; C and D manual, capped), transfer collar synchronised with the ring, EVA base with suitports. Ring: HULL ACCESS · ROBOTS / CARGO airlock (hull_airlock) for robots and cargo only.`),
+      S(2, 'Sequences and missions', `Port sequences run on docking.sequencer (ctl.docking). Every cycle is logged with its requesting console. Missions send robots.hull_crawler_c out through the vented hull airlock: hull_survey_s6, hull_survey_s4 (lower hull sector 4), radiator_survey_b (radiator group B panels), spindle_survey. Vent the airlock first (cycle hull_airlock); the crawler opens and closes the outer hatch bnd.hull_door_6_outer as it passes, and the mission repressurises the airlock when it is back. A survey observes and reports; it does not repair.`),
+      S(3, 'Port log', `The port log is held on store.ops_servers with a copy in store.havend. See the log record at Operations for the most recent entries.`),
+      S(4, 'Airlock parts', `Each port and the hull airlock is a lock volume between two pressure-seated hatches: inner (cabin side) and outer (space or docking interface), a vent valve to space, an equalisation valve from the cabin and a depress pump that returns lock air to the cabin. The parts are separate BND_CTL / PUMP_CTL devices at the Life Support and docking terminals; their software interlocks (interlock_enabled, dp_limit) belong to each part (BND_CTL manual). The sequence checks itself: a hatch that closes without its seal, a vacuum hold that sees the pressure rise more than 1 kPa or a lock that cannot be matched to the cabin stops the cycle with the valves closed. A damaged outer seal leaks the lock to space; with the inner hatch closed the cabin keeps its pressure.`),
+    ],
+  });
+
+  // ============================================================ MANUALS: operations (doc.ops) comms, flight, network, lifts
+  ifMan('COM_RX', {
+    title: 'Communications receiver interface', terminal: 'doc.ops', equipment: ['comms.receiver_b'], ops: ['receive'],
+    purpose: `COM_RX is the interface of a comms receiver chain: antenna pointing, low-noise front-end, demodulator and the archive writer. receive() records one contact opportunity into an RX_STORE archive.`,
+    operation: `The receiver powers its front-end about two minutes before the opportunity opens, locks to the carrier when geometry allows, and writes received frames to the destination as they arrive. The front-end dissipates heat into its cooling loop (receiver B: thermal loop B). If loop B outlet temperature passes the software trip on thermal.controller_b the receiver is inhibited; the fixed front-end cut-out acts at 58 degC and resets at 50 degC (THERM-SERVICE §7).\n\nWhat is recorded is what actually arrived. An interrupted reception leaves a partial record; nothing is filled in.`,
+    params: `receive · contact (OP<OPPORTUNITY>, required): the handle returned by COM_PLAN.next_window. Use the RESULT name from that step.\nreceive · destination (RX_STORE, required): archive record, e.g. records.incoming.\nband (ENUM S/X/Ka-1/Ka-2): receive band. Receiver B front-end rates S 0.016, X 0.1, Ka-1 0.25, Ka-2 0.6 Mbit/s, never above the relay link capacity; Ka bands need pointing within 0.2 deg. Relay A forward traffic uses Ka-2 in acknowledged 0.5 MB blocks: essential bundles (text, headers, reduced previews, at most 8 MB) take a few minutes; an interrupted package is stored as a partial and resumes from its last block on a later pass.\nbulk (ENUM off/after_essential, default off): optional full-resolution plates held at relay A. after_essential requests them only when no essential bundle is queued; an essential bundle queued meanwhile takes over at the next block boundary and the plate resumes later.\nmode (ENUM standby/warming/active/inhibited/cut-out/unpowered/damaged), link_rate, received: observations.\ntemperature, lock, pointing_error, ready: observations.`,
+    example: `READ comms.receiver_b.temperature INTO rx_t\nREAD comms.receiver_b.ready INTO ready\n\n(see receive_next_package at the Comms programming terminal)`,
+    prereq: `Opportunity open; antenna pointing available; receiver powered from power.bus.s1; front-end cooled by loop B (supply at baseline); archive writable.`,
+    effects: `Front-end heat load of several kilowatts on loop B while receiving. Archive space used.`,
+    completion: `done: the contact closed and every frame received was written; the result lists frames and size. failed: inhibited (thermal trip), lost lock, archive unavailable; frames received before the failure remain stored.`,
+    errors: `E-COM-* codes at this terminal. COMMS-SERVICE §5.`,
+  });
+
+  ifMan('COM_PLAN', {
+    title: 'Contact planning interface', terminal: 'doc.ops', equipment: ['comms.relay_a'], ops: ['next_window'],
+    purpose: `COM_PLAN (comms.relay_a, host ctl.comms) predicts contact opportunities with moored buoy gateway G-2 on Calliope-3 through relay A (COMMS-ENDPOINTS §1), from the current trajectory, the relay ephemeris and the comms mast field of regard. next_window() returns a handle that follows one physical opportunity.`,
+    operation: `The handle state runs forecast → open → closed, or unreachable if a trajectory change removes the contact. Estimated open and close times are recomputed from the current trajectory; they are estimates, not timers. A missed opportunity is followed by the next one while geometry permits; request a new handle for it.`,
+    params: `next_window: no parameters. Result OP<OPPORTUNITY> with flags open (only while open), opened and closed.\nrange (LENGTH): ship to relay A. elevation (ANGLE): relay A above the buoy gateway horizon; the buoy links only above 15 deg. Also window_open, next_open, delay, link_rate, mast_angle (the ring blocks beyond 110 deg from −Y), line_of_sight (Calliope-3 not occulting).`,
+    example: `comms.relay_a.next_window\n  RESULT opportunity\nWAIT opportunity.open`,
+    prereq: `Flight dynamics state available.`,
+    effects: `None. Planning does not point antennas or power receivers.`,
+    completion: `open flag set while the contact is open. done when it closes. failed (unreachable) if the geometry no longer permits contact.`,
+    errors: `E-PLN-* codes at this terminal. COMMS-SERVICE §5.`,
+  });
+
+  // Note: IF-FLT-CTL-001 also documents the ENG_DRV valve drives (catalogue manual field of both codes).
+  ifMan('FLT_CTL', {
+    title: 'Flight control interface', terminal: 'doc.ops', equipment: ['flight.gnc', 'flight.engines'], ops: ['plan_burn', 'execute', 'disarm'],
+    purpose: `FLT_CTL is the guidance, navigation and main propulsion interface (flight.gnc, host ctl.flight). It plans and executes translational burns with the two LOX/LH2 clusters on the spin axis and holds the ballast mode.`,
+    operation: `Thrust acts only along the spin axis: the aft cluster pushes +Y, the fore cluster on the spindle pushes −Y, 250 kN each. A spinning ship of about 1.75 Mt cannot be turned to point its engines; instead a burn is placed in the orbit where the fixed axis best matches the requested direction. A plan is computed on the current trajectory estimate: start time, duration, cluster, propellant and the predicted period. execute() arms the plan: while the present time lies inside its window, burn_cluster names the cluster (aft or fore). FLT_CTL fires nothing itself. The installed controller burn_control (ctl.flight, 1 Hz) reads burn_cluster and thrust_limit and writes the ENG_DRV valve requests of flight.engines; outside a window it closes both. disarm() ends every armed or running window at once (E-FLT-0104); the Δv already delivered stays.\n\nA burn changes the orbit, and with it every later eclipse, contact window, observation geometry and exposure. Forecast handles follow the new trajectory.`,
+    params: `plan_burn · direction (ENUM, required): prograde, retrograde, radial_out, radial_in.\nplan_burn · delta_v (SPEED, required): requested effective velocity change. Burns of a few tenths of a metre per second already move relay windows by minutes within a day.\nexecute · plan (OP<PLAN>, required): a completed plan on the current trajectory. A plan made before another burn is stale.\nthrust_limit (FRACTION): software throttle for both clusters; lower thrust lengthens the burn inside its window.\nballast_mode (ENUM auto/hold): see TRM_CTL. disarm: no parameters.
+burn_cluster (ENUM none/aft/fore): cluster of the armed window containing the present time.
+Further observations: attitude_error (ANGLE, spin-axis wobble from the centre-of-mass offset), periapsis and apoapsis (LENGTH, altitudes), mass (MASS, current ship mass estimate), eclipse_in (DURATION to the next umbra entry, 0 in eclipse), burn_state (ENUM idle/armed/burning).`,
+    example: `PROCEDURE execute_burn\n\nSETTINGS\n  gnc       : FLT_CTL = flight.gnc\n  arm_key   : CTL_KEY = flight.gnc.burn_arm_key\n  direction : ENUM    = prograde\n  delta_v   : SPEED   = 0.4 m/s\n\nSTEPS\n  010  READ arm_key.position INTO key\n  020  IF key = on\n  030    gnc.plan_burn\n           direction = direction\n           delta_v = delta_v\n           RESULT plan\n  040    WAIT  plan.done\n           TIMEOUT 60 s\n  050    gnc.execute\n           plan = plan\n           RESULT burn\n  060    WAIT  burn.done\n           TIMEOUT 12 h\n  070  ELSE\n  080    LOG "burn arm key at SAFE: no burn planned"\n  090  ENDIF\nEND\n\nBINDING bind_burn_execute\n  ON      flight.gnc.burn_execute_button PRESSED\n  RUN     execute_burn\n            direction = prograde\n            delta_v = 0.4 m/s\n  REPEAT  BUSY\nEND\n\nThe installed revision is started by the guarded BURN EXECUTE button at the Flight Director burn controls with the BURN ARM key at ARM. Turning the key to SAFE runs burn_safe (gnc.disarm). Read-only lookup before and after: READ flight.gnc.period.`,
+    prereq: `Propellant in the tank farm; feed power for the clusters (about 2.4 MW while burning); attitude error (wobble) within limits; ctl.flight operating (the engine valves close while it is not).`,
+    effects: `Consumes propellant permanently (Isp 450 s). Changes the orbit period and all forecasts derived from it. Feed-power loss during a burn ends it short; the delta-v achieved remains.`,
+    completion: `plan.done: plan computed (nothing fired). burn.done: the burn window ended with the planned thrust delivered. failed: thrust interrupted, the plan was stale or the burn was disarmed (E-FLT-0104); read delta_v_used.`,
+    errors: `E-FLT-*, E-PLN-* at this terminal. E-FLT-0101 is reported by flight.engines: a valve is commanded open and no thrust follows (feed, supply). FLIGHT-OPS §3.`,
+    extra: [
+      S(9, 'ENG_DRV · main engine valve drives', `flight.engines declares ENG_DRV v1, the propellant valve drives of both clusters (250 kN each at 100 %).\n\n  aft_request, fore_request   FRACTION 0–100 %   valve request; holds until changed\n  aft_thrust, fore_thrust     FORCE kN           measured thrust\n  feed                        ENUM ready | unpowered | empty\n\nThrust follows the request while the feed has power and propellant; the valves close by themselves while ctl.flight is not operating. Only burn_control writes the requests. Editing it changes when and how hard the engines fire: the next Save takes effect within one second.`, true),
+    ],
+  }).covers.interfaces.push('ENG_DRV@1');
+
+  ifMan('NET_CTL', {
+    title: 'Network controller interface', terminal: 'doc.ops', equipment: [], ops: ['reconnect'],
+    purpose: `NET_CTL is the interface of sector network switches and controller hosts: link status and path, and reconnection over an alternate path where one is installed.`,
+    operation: `Sector switches net.sector.1 … net.sector.6 form a ring with a hub link. A lost segment is bypassed the other way round the ring automatically. reconnect(via) moves a controller to another installed path; it cannot create a path that is not installed.`,
+    params: `link_status, path: observations.\nreconnect · via (required): an installed switch or link ID listed in the controller's installation record.
+uplink (TEXT): the neighbour the node currently uses as its uplink (primary or the pre-cabled alternate). Controller hosts: ctl.thermal, ctl.power and ctl.lighting on net.sector.4 (alternate net.spoke.D); ctl.lifesupport and ctl.water on net.sector.5 (alternate net.spoke.E); ctl.garden on net.sector.3 (alternate net.garden); ctl.flight on net.sector.1 (alternate net.core); ctl.science on net.sector.2 (alternate net.spoke.B); ctl.robotics, ctl.fabrication and ctl.docking on net.sector.6 (alternate net.spoke.F); ctl.comms on net.sector.1 (alternate net.core).`,
+    example: `READ net.sector.4.link_status INTO s4\nREAD ctl.thermal.path INTO route`,
+    prereq: `Alternate path installed and powered.`,
+    effects: `Traffic moves to the new path.`,
+    completion: `done: controller reports the new path up.`,
+    errors: `E-NET-* codes at this terminal. NET-SERVICE §2, CTRL-LINK §4.2.`,
+    extra: [
+      S(9, 'REC_STORE · record stores', `Record stores (store.datahall_a, store.ops_servers, store.havend, store.observatory, store.medical, store.labs, store.haven_a, and the archives records.incoming and records.observatory_plates) declare REC_STORE v1 and are documented in this manual.\n\nObservations: status (online/unpowered/degraded/destroyed), used, capacity, records.\ncopy_record(record: RECORD, destination: REC_STORE) copies a record held by this store to another store over the network (cap computers, Sector Computers terminal); it takes time proportional to size. Replication policy: RECORDS §2.\n\n  PROCEDURE copy_record\n  SETTINGS\n    source_store : REC_STORE = store.ops_servers\n    item         : RECORD    = records.log.comms_rx\n    destination  : REC_STORE = store.havend\n  STEPS\n    010  source_store.copy_record\n           record = item\n           destination = destination\n           RESULT copy\n    020  WAIT  copy.done\n           TIMEOUT 10 min\n  END`, true),
+    ],
+  });
+
+  ifMan('LIFT_CTL', {
+    title: 'Lift control interface', terminal: 'doc.ops', equipment: ['transport.spoke_a', 'transport.central', 'transport.pod'], ops: ['call', 'cancel'], errorCodes: ['E-LFT-0101', 'E-LFT-0102', 'E-LFT-0104', 'E-LFT-0106'],
+    purpose: `LIFT_CTL is the controller register set of a station lift: the six spoke lifts (transport.spoke_a … transport.spoke_f), the garden central lift (transport.central) and the spindle transfer pod (transport.pod). It holds the call register, the dispatcher's target and the car sensors. It moves nothing: the lift's installed dispatch, door and motion programs on ctl.transport read these registers and drive the machine through LIFT_DRV (IF-LIFT-DRV-001, LIFT-OPS §2).`,
+    operation: `call(stop) registers a call for a landing in the call register and returns a handle that completes when the car is docked there: in the door zone, stopped and with the brake applied. Which registered call is served when is decided by the lift's dispatch program, which writes target. A second call for a landing already registered joins the existing call. cancel(stop) removes the registered calls of a landing; their handles fail with E-LFT-0106. A car already travelling keeps the target its dispatch program gave it.\n\nA spoke trip between deck and garden takes about 92 s; there is no express mode. A timeout in a waiting program does not stop the car.`,
+    params: `call · stop (STOP, required): transport.spoke_<x>.stops.deck / .garden, transport.central.stops.a / .node / .b, transport.pod.stops.node / .cupola. A stop of another lift is refused (E-LFT-0101).\ncancel · stop (STOP, required, transport capability).\ntarget (ENUM deck/garden/a/b/node/cupola/none): dispatcher output, written by lift_dispatch_<lift>.\nservice (ENUM normal/independent, transport capability): in independent service the landing-request procedure refuses landing calls; car calls and LIFT_CTL calls still register (staging).\nObservations: position (LENGTH from the upper landing), state (docked/closing/moving/rescue/holding/stopped), doors (FRACTION), power (BOOL), speed, landing, destination, at, call_deck, call_garden, call_a, call_b, call_node, call_cupola, calls, occupied, boarded, landing_presence, dwell, zero_g, node_clear.`,
+    example: `PROCEDURE lift_call_wait\n\nSETTINGS\n  lift : LIFT_CTL = transport.spoke_a\n  stop : STOP     = transport.spoke_a.stops.garden\n\nSTEPS\n  010  lift.call\n         stop = stop\n         RESULT arrival\n\n  020  WAIT  arrival.done\n         TIMEOUT 150 s\nEND\n\nON transport.spoke_a.garden_call_button PRESSED RUN lift_call_wait REPEAT BUSY\n  lift = transport.spoke_a\n  stop = transport.spoke_a.stops.garden`,
+    prereq: `ctl.transport running (E-LFT-0104 otherwise). A call registers without drive supply (E-LFT-0102); the dispatch program decides whether the car may travel.`,
+    effects: `Registers a call. The car moves only when the dispatch program targets that landing and the motion program drives it.`,
+    completion: `arrival.done: car docked at the stop (door zone, stopped, brake applied). failed: stop not served by this lift (E-LFT-0101), controller unavailable (E-LFT-0104), call cancelled (E-LFT-0106).`,
+    errors: `E-LFT-* codes at this terminal. LIFT-OPS §3.`,
+  });
+
+  ifMan('LIFT_DRV', {
+    title: 'Lift machine drive interface', terminal: 'doc.ops', equipment: ['transport.spoke_a.drive', 'transport.central.drive', 'transport.pod.drive'], errorCodes: ['E-LFT-0103', 'E-LFT-0105'],
+    purpose: `LIFT_DRV (transport.<lift>.drive) is the machine of a lift car: motor torque request, spring brake, car door operator and, on spoke lifts, the kiosk floor hatch and the two shaft pressure doors. Only the lift's installed programs write it (LIFT-OPS §2).`,
+    operation: `The car moves as its torque, inertia, rail and rope friction and the brake allow. At 100 % torque a spoke car accelerates at 1.5 m/s² (central lift 1.2 m/s²); the drive raises torque at most 3 m/s³ (slew limit) and the lining brakes at about 2.5 m/s². The brake is spring-applied: it engages in 0.15 s when commanded, when the safety chain opens or when control power is lost.\n\nThe safety chain is hardware in series with the motor contactor: car door lock, hoistway doors within 12 m of the car, overspeed governor (23 m/s spoke, 9.6 m/s central) and the controller watchdog. When it opens while the brake is released, the contactor drops and the brake stops the car (E-LFT-0105), whatever is requested. Without mains supply the battery rescue drive feeds the motor at limited power (E-LFT-0103; about 6 m/s cruise on a spoke, 2.4 m/s on the central lift).`,
+    params: `motor_torque_request (FRACTION, −100 … 100 %): positive drives the car toward landing B (hub garden, Station B).\nbrake (ENUM applied/released). door_motor (ENUM open/close/off): landing doors follow through the door clutch; the restrictor holds the car door shut outside the door zone.\nhatch_motor, ring_door_motor, hub_door_motor (ENUM open/close, spoke lifts): kiosk floor hatch, ring pressure door (35 m above the deck landing), hub pressure door (14 m below the garden landing).\nObservations: position, speed (signed), acceleration, torque, brake_state (applied/released/moving), door, door_locked, door_zone (within 0.2 m of a landing), safety_chain, safety_gear, supply, rescue, hatch, ring_door, hub_door.`,
+    example: `CONTROLLER lift_hold_example\n  RATE    4 Hz\n\nSETTINGS\n  drive   : LIFT_DRV = transport.spoke_a.drive\n  request : FRACTION = 40 %\n\nSTEPS\n  010  READ drive.safety_chain INTO chain\n  020  IF chain = FALSE\n  030    SET drive.motor_torque_request VALUE 0 %\n  040    SET drive.brake VALUE applied\n  050  ELSE\n  060    SET drive.brake VALUE released\n  070    SET drive.motor_torque_request VALUE request\n  080  ENDIF\nEND\n\nA teaching sketch only: the installed lift_motion_a at the Transport programming terminal also ramps the request toward the dispatcher's target, levels at the landing and applies the brake when docked. Whatever the program requests, an open safety chain drops the motor contactor.`,
+    prereq: `Drive supply from the sector bus lift circuit, or the battery rescue drive; safety chain closed for any motion.`,
+    effects: `Car position and speed follow the physics, not the request. Mechanical protections (safety chain, governor, safety gear, spring brake) act regardless of any request.`,
+    completion: `Settings take effect at the drive's next cycle; there are no operations.`,
+    errors: `E-LFT-0103 rescue drive engaged, E-LFT-0105 safety chain opened. LIFT-OPS §4–§6.`,
+  });
+
+  man({
+    id: 'COMMS-SERVICE', rev: 9, title: 'Communications chain service manual', kind: 'service', terminal: 'doc.ops',
+    covers: { interfaces: ['COM_RX@1', 'COM_PLAN@1'], equipment: ['comms.receiver_b', 'comms.relay_a'] },
+    sections: [
+      S(1, 'Chain', `Despun comms mast on the spindle: two Ka-band dishes, two optical terminals. Receiver A (primary, spindle equipment room) and receiver B (Operations Centre COMMS equipment bay, cooled by thermal loop B). Relay A (low equatorial orbit) carries store-and-forward traffic between Endurance and buoy gateway G-2, the moored buoy gateway on the eastern continental shelf (15° N) since D150 for the float and probe network (floats F-1…F-9, probe OP-3). G-2's radio reaches relay A, not Endurance; see COMMS-ENDPOINTS §2.`),
+      S(2, 'Receiver B', `Receiver B is the secondary chain. It has served relay A forward traffic since receiver A was taken out of service on D177 (front-end fault, spare on order from the fab queue, job never started). Front-end: 0.4 kW idle, about 3.5 kW receiving, Ka-2 at 0.6 Mbit/s. Its thermal protection is described in THERM-SERVICE §7.`),
+      S(3, 'Routines', `ctl.comms: receive_next_package (RECEIVE NEXT CONTACT button beside the Comms programming terminal, bind.receiver_b_receive_button); hold_full_set (HOLD FULL SET button, same panel); relay_housekeeping every 30 min (reads relay range and next opening; commands nothing).`),
+      S(4, 'Archives', `records.incoming is the RX_STORE for received relay traffic, written as it arrives and readable at Operations and the information terminals.`),
+      S(5, 'Contact windows', `Relay A passes recur several times per ship day while geometry permits. Each pass lasts roughly 10–20 min. Readiness at opening: pointing available, receiver powered and cooled, archive writable. A pass missed is gone; the relay keeps the queued blocks for later passes, but blocks it drops are gone. Forecasts follow the current trajectory; after a burn every forecast changes.`),
+      S(6, 'Relay queue', `Relay A has held forward blocks for Endurance since D210 03:10 (relay housekeeping, last read D210 before receiver B stopped acknowledging). It sends by priority: time-critical index blocks, then essential bundles, then optional bulk plates only when receiver B requests them (COM_RX bulk); priority changes take effect at block boundaries.`),
+    ],
+  });
+
+  man({
+    id: 'DWG-COMMS-CHAIN', rev: 2, title: 'Drawing · comms chain, relay A to archive', kind: 'drawing', terminal: 'doc.ops',
+    covers: { equipment: ['comms.relay_a', 'comms.receiver_b'] },
+    sections: [
+      S(1, 'Chain', [
+        '   RELAY A (orbit) ~~~ Ka-2 ~~~► despun mast dish comms.dish_k1 (spindle, −Y)',
+        '                                     │ rotary joint (spin 82 s)',
+        '                                     ▼',
+        '                      ┌──────────────────────────────────┐',
+        '                      │ COMMS equipment bay · Ops Centre │',
+        '                      │ [comms.receiver_b] COM_RX v1     │── supply power.bus.s1',
+        '                      │   front-end ◄── loop B coolant   │── cooling thermal.loop_b',
+        '                      │   (trip: thermal.controller_b)   │',
+        '                      └──────────────┬───────────────────┘',
+        '                                     ▼',
+        '                      records.incoming (RX_STORE) ─► Ops, info terminals',
+        '',
+        '   Receiver A (spindle room): OUT OF SERVICE since D177.',
+      ].join('\n'), true),
+    ],
+  });
+
+  // Note: user decision: the comms endpoint is an expedition-deployed moored buoy gateway (research §10.4, §12.3).
+  man({
+    id: 'COMMS-ENDPOINTS', rev: 1, title: 'Comms endpoints · buoy gateway G-2 and the shelf network', kind: 'service', terminal: 'doc.ops',
+    covers: { equipment: ['comms.relay_a'] },
+    sections: [
+      S(1, 'Buoy gateway G-2', `G-2 is an external, moored buoy gateway on the eastern continental shelf of Calliope-3 at 15° N, in 64 m of water. It is not a ship location and cannot be reached by walking. The expedition set it from entry probe EP-4 (entry probe kit, aeroshell 4 of 6) on D150; the mooring keeps it inside a 20 m watch circle, so its position is fixed. It is Endurance's only surface endpoint. Relay A passes over it several times a day (FLIGHT-OPS §1). Deployment and commissioning: records.log.buoy_g2_deploy.`),
+      S(2, 'Why only relay A', `G-2 carries a 10 W S-band radio with a low-gain patch antenna sized for relay A: 1 600 km away when overhead, about 3 400 km at the 15° elevation mask, where the link still closes with about 6 dB margin. Endurance is at least 11 500 km from the buoy even when directly overhead, and usually much farther: over three times the range, about 11 dB more path loss, below the receive threshold. Endurance also sees the site only about a third of the time. Every G-2 frame therefore reaches the ship through relay A, and a contact exists only while relay A is above the buoy horizon, in line of sight of the ship and inside the comms mast field of regard (COMMS-SERVICE §5).`),
+      S(3, 'Shelf acoustic network', `An acoustic modem hangs on the mooring line below the float collar (9–14 kHz, about 5 km range, a few kbit/s). It listens to the expedition's ocean assets on the shelf channel: profiling floats F-1…F-9 and ocean probe OP-3. Frames heard between passes wait in the buoy buffer (256 MB) and go up at the next relay A pass; teleop commands travel the other way. G-2 forwards frames as received and does not check the origin field.\n\nShip registry endpoints: 1A buoy gateway G-2 · 21–29 floats F-1…F-9 · 31 probe OP-3.`),
+      S(4, 'Drawing', [
+        '   ENDURANCE · polar orbit, 11 500 km altitude',
+        '   despun mast dish ─ receiver B ─ records.incoming (COMMS-SERVICE §4)',
+        '        ▲',
+        '        │ Ka-2 · ship to relay 10 000–20 000 km',
+        '        ▼',
+        '   RELAY A · equatorial orbit, 1 600 km altitude, period 2 h 07 min',
+        '        ▲',
+        '        │ S-band · relay to buoy 1 600–3 400 km · relay 15° up or more',
+        '        ▼',
+        '   BUOY GATEWAY G-2 · moored · eastern shelf 15° N · 64 m water · EP-4',
+        '        ▲',
+        '        │ acoustic modem 9–14 kHz · about 5 km · buffered between passes',
+        '        ▼',
+        '   SHELF ACOUSTIC NETWORK',
+        '     floats F-1 … F-9 (profiling)     probe OP-3 (holds station)',
+        '',
+        '   Endurance ◄── ✕ ──► G-2   no direct link (11 500 km or more)',
+      ].join('\n'), true),
+    ],
+  });
+
+  man({
+    id: 'FLIGHT-OPS', rev: 5, title: 'Flight operations · orbit, burns, trim, pointing', kind: 'service', terminal: 'doc.ops',
+    covers: { interfaces: ['FLT_CTL@1', 'TRM_CTL@1', 'PNT_CTL@1', 'ENV_MON@1'] },
+    sections: [
+      S(1, 'Orbit', `Endurance holds a circular polar orbit 11 500 km above Calliope-3 (radius 17 500 km), period about 7 h 24 min, central eclipse about 49 min in eclipse season. Thalia orbits Calliope-3 in about 1 day 23 h. Relay A circles low over the equator (1 600 km) and passes over buoy gateway G-2 (15° N) several times a day. Station-keeping budget: about 5 m/s per year.`),
+      S(2, 'Spin', `Spin period 82 s (1.00 g at the deck). The spin axis is fixed in inertial space in the orbit plane. Spin trim is not a player operation.`),
+      S(3, 'Burn planning', `Main thrust acts only along the spin axis (aft cluster +Y, fore cluster −Y). Plan with FLT_CTL.plan_burn; the plan places the burn where the axis best matches the requested direction and reports start, duration, propellant and the resulting period. Read the new contact forecasts before executing. A burn is started at the Flight Director burn controls: BURN ARM key to ARM, then the guarded BURN EXECUTE button, which runs execute_burn (plan, execute; direction and delta_v from its binding). The engines are commanded by the installed controller burn_control, which opens the valves of the cluster named by burn_cluster while the window lasts; the key back to SAFE disarms the burn (burn_safe). Small burns (below 1 m/s) shift relay windows by minutes over a day; larger burns can remove recurring windows entirely. The rim pods trim spin and are not a player operation.`),
+      S(4, 'Trim, pointing and environment', `TRM_CTL moves ballast water to keep the mass balanced; unbalance shows as wobble; the installed controller trim_regulation drives the transfer pumps (IF-TRM-CTL-001 §9). PNT_CTL points the despun platform shared by the comms mast and the telescope. ENV_MON: the solar monitor measures X-ray and particle flux, the proximity radar tracks objects of about 10 cm and larger within 300 km, and the hull acoustic network registers impacts after they happen. Smaller debris is not detected in advance.`),
+    ],
+  });
+
+  // Note: IF-TRM-CTL-001 also documents the BAL_DRV transfer pumps (catalogue manual field of both codes).
+  ifMan('TRM_CTL', {
+    title: 'Ballast trim interface', terminal: 'doc.ops', equipment: ['flight.trim'],
+    purpose: `TRM_CTL covers the water-ballast trim stations in the lower hull (flight.trim) that keep the centre of mass on the spin axis.`,
+    operation: `Mass moving around the ring (water transfers, stores, garden water) shifts the centre of mass. An offset shows as wobble of the spin axis, largest at the ends of the 600 m spindle, where it disturbs antenna and telescope pointing. mode and deadband are registers. The installed controller trim_regulation (ctl.flight, every 2 s) reads them and the measured offsets and writes the BAL_DRV transfer requests: in auto it pumps while an offset exceeds half the deadband; in hold, or inside the band, it requests nothing and ballast stays put. The pumps stop while ctl.flight is not operating.`,
+    params: `offset (LENGTH): measured centre-of-mass offset. pump_flow (FLOW).\nmode (ENUM auto/hold). deadband (LENGTH): offset tolerated before pumping; a wider deadband saves pump energy and costs pointing accuracy.`,
+    example: `CONTROLLER trim_regulation\n  RATE    2 s\n\nSETTINGS\n  station   : TRM_CTL = flight.trim\n  pumps     : BAL_DRV = flight.trim\n  full_step : LENGTH  = 3 mm\n\nSTEPS\n  010  READ station.mode INTO mode\n  020  READ station.deadband INTO band\n  030  READ pumps.offset_x INTO ox\n  040  READ pumps.offset_z INTO oz\n  050  IF mode = auto AND (abs(ox) > band / 2 OR abs(oz) > band / 2)\n  060    SET pumps.transfer_x_request VALUE clamp(0 - ox / full_step, -1, 1)\n  070    SET pumps.transfer_z_request VALUE clamp(0 - oz / full_step, -1, 1)\n  080  ELSE\n  090    SET pumps.transfer_x_request VALUE 0\n  100    SET pumps.transfer_z_request VALUE 0\n  110  ENDIF\nEND\n\n(the installed trim_regulation at the Flight programming terminal; full_step is the offset removed by one 2 s cycle at full transfer, 1.5 mm/s)`,
+    prereq: `Trim pumps powered; ballast inventory available.`,
+    effects: `Moves water mass; pump energy; changes pointing error of the despun platform.`,
+    completion: `Settings complete on acceptance; the offset follows as water moves.`,
+    errors: `E-FLT-* at this terminal. FLIGHT-OPS §4.`,
+    extra: [
+      S(9, 'BAL_DRV · ballast transfer pumps', `flight.trim also declares BAL_DRV v1:\n\n  offset_x, offset_z                   LENGTH mm   measured centre-of-mass offset (x = spoke A direction)\n  transfer_x_request, transfer_z_request   NUM −1 … 1   transfer request; holds until changed\n  pump_flow                            FLOW        transfer flow\n\nAt full request the pumps move the centre of mass 1.5 mm/s along an axis; the tanks hold ±25 mm. Water still has to move: a new deadband or gain changes the pointing error only as fast as the pumps can shift ballast.`, true),
+    ],
+  }).covers.interfaces.push('BAL_DRV@1');
+
+  // Note: IF-PNT-CTL-001 also documents the PNT_DRV bearing drive (catalogue manual field of both codes).
+  ifMan('PNT_CTL', {
+    title: 'Despun platform pointing interface', terminal: 'doc.science', equipment: ['science.despun_mount'], ops: ['point'],
+    purpose: `PNT_CTL points the counter-rotating platform on the −Y spindle (science.despun_mount) that carries the observatory telescope.`,
+    operation: `The platform turns against the ring at the spin rate so that its boresight stays fixed in space, then slews to a target. Field of regard: 110° from −Y; beyond that the ring blocks the view. Pointing error includes spin-axis wobble (TRM_CTL).`,
+    params: `point · target (ENUM, required): calliope_day, calliope_night, aurora, rings, thalia, relay_a, deep_field, solar_corona.\npointing_error (ANGLE), target (TEXT), counter_rate (RATE): observations.\nslew_rate (RATE): 0.05–1 deg/s.`,
+    example: `science.despun_mount.point\n  target = thalia\n  RESULT aim\nWAIT aim.done\n  TIMEOUT 10 min\nREAD science.despun_mount.pointing_error INTO pe`,
+    prereq: `Platform drive powered; target inside the field of regard.`,
+    effects: `Moves the telescope boresight.`,
+    completion: `point.done: settled below 0.05 deg on the target (the drive's in-position report). failed: target outside the field of regard.`,
+    errors: `E-SCI-* at this terminal. OBS-OPS §2, FLIGHT-OPS §4.`,
+    extra: [
+      S(9, 'PNT_DRV · platform bearing drive', `science.despun_mount also declares PNT_DRV v1:\n\n  target_request   ENUM    target the drive tracks (none keeps the present one)\n  pointing_error   ANGLE   boresight error to the tracked target, including wobble\n  target           TEXT    target tracked now\n\nThe drive counter-rotates against the spin and slews at slew_rate towards its ephemeris. Without power the platform is dragged into co-rotation. observation_control writes target_request for the registered observing job; point() is the same request with a completion report.`, true),
+    ],
+  }).covers.interfaces.push('PNT_DRV@1');
+
+  ifMan('ENV_MON', {
+    title: 'Space environment monitor interface', terminal: 'doc.ops', equipment: ['env.solar_monitor', 'env.proximity_radar', 'env.hull_monitor'],
+    purpose: `ENV_MON is implemented by three instruments: the solar X-ray and particle monitor (env.solar_monitor), the spindle proximity radar (env.proximity_radar) and the hull acoustic impact network (env.hull_monitor). Each reports only what it measures.`,
+    operation: `The solar monitor reports soft X-ray flux, proton flux above 10 MeV and an activity state; a flare is seen at once, the particles arrive tens of minutes later. The radar tracks objects of about 10 cm and larger within 300 km. Smaller debris is not detected in advance by anything aboard. The acoustic network registers impacts on the hull after they happen and estimates zone and energy.`,
+    params: `xray_flux, proton_flux, cutoff_rigidity, status (solar monitor); tracks, last_track (radar); impact_count, last_impact (hull network). Reading a member of an instrument that does not measure it returns no sample.\n\nEvents (OPS-LANG §13), fired when a reading crosses its detection edge:\n  env.solar_monitor FLARE {xray_flux, estimate}   soft X-ray flare registered; estimate = proton arrival\n  env.solar_monitor PROTON_ONSET {proton_flux}    protons above 10 MeV exceed 10 pfu\n  env.solar_monitor QUIET {proton_flux}           the event has subsided\n  env.proximity_radar TRACK {track, size, time_to_approach, zone}   a closing object of 10 cm or more\n  env.hull_monitor IMPACT {zone, energy}          an impact registered after the fact (E-EVT-0501)\nThe instruments decide nothing: what follows an event is the installed programs' choice.`,
+    example: `READ env.solar_monitor.proton_flux INTO flux\nREAD env.hull_monitor.last_impact INTO impact\nREAD env.proximity_radar.last_track INTO track\n\nON env.solar_monitor PROTON_ONSET RUN shelter_refuge REPEAT IGNORE\n  refuge = rad.refuge.home_core`,
+    prereq: `Instrument powered.`,
+    effects: `None.`,
+    completion: `Observations only.`,
+    errors: `E-EVT-* at this terminal. FLIGHT-OPS §4, RAD-REFUGE §2.`,
+  });
+
+  man({
+    id: 'NET-SERVICE', rev: 3, title: 'Ship network and controller hosts', kind: 'service', terminal: 'doc.ops',
+    covers: { interfaces: ['NET_CTL@1'] },
+    sections: [
+      S(1, 'Topology', `Core switch net.core (Operations Centre · SECTOR COMPUTERS), six sector switches net.sector.1 … net.sector.6, spoke switches net.spoke.A … F and the hub switch net.garden. Each sector switch has a pre-cabled alternate uplink. Supervisory hosts: ctl.thermal, ctl.power, ctl.lighting, ctl.lifesupport, ctl.water, ctl.garden (CTL_HOST); ctl.robotics, ctl.fabrication, ctl.comms, ctl.computers, ctl.docking, ctl.ops, ctl.transport (NET_CTL); ctl.flight, ctl.science. Field controllers join their sector switch through link modules in service connections (CTRL-LINK §2).`),
+      S(2, 'Paths and hosts', `A host reaches field equipment through its sector switch and the equipment's installed links. A host that loses power stops its programs; running operations at field equipment continue. Terminals attach to their sector switch; a terminal can be alive and still unable to reach equipment behind a broken link.`),
+    ],
+  });
+
+  man({
+    id: 'RECORDS', rev: 2, title: 'Record stores and replication', kind: 'service', terminal: 'doc.ops',
+    covers: {},
+    sections: [
+      S(1, 'Stores', `store.datahall_a   Home Core data hall A\nstore.ops_servers  Operations Centre servers\nstore.havend       Haven D data hall\nstore.observatory  Observatory plate and log store\nstore.medical      Medical Centre records\nstore.labs         Science Wing lab store\nstore.haven_a      Haven A shelter store`, true),
+      S(2, 'Replication', `Ops servers copy new records to data hall A (after 5 min) and Haven D (after 15 min); data hall A and Haven D mirror each other. The observatory, medical and lab stores copy new records to data hall A in the weekly archive run (Sundays 03:00; the last completed run was D206). Haven A keeps its shelter log locally.\n\nRecords marked restricted by their author are excluded from replication. From D199 several notebooks, logs and plate sets were marked restricted; they exist only in the store where they were written. Panel logs (room bookings, check-in boards) are local to their panel store.\n\nREC_STORE.copy_record copies a record from a store that holds it to another store (Sector Computers terminal). A record whose every copy is lost cannot be recovered by any command.`),
+    ],
+  });
+
+  man({
+    id: 'LIFT-OPS', rev: 4, title: 'Lift operations', kind: 'service', terminal: 'doc.ops',
+    covers: { interfaces: ['LIFT_CTL@1', 'LIFT_DRV@1'], errors: ['E-LFT-0101', 'E-LFT-0102', 'E-LFT-0103', 'E-LFT-0104', 'E-LFT-0105', 'E-LFT-0106'] },
+    sections: [
+      S(1, 'Lifts', `Six spoke lifts transport.spoke_a … f (tilting sealed cabs, deck ↔ garden kiosk, about 92 s), the garden central lift transport.central (Station A · node · Station B through the full-height glass shaft, about 2 min) and the spindle transfer pod transport.pod (node dock ↔ traffic cupola, 432 m). Landing call buttons and car buttons are physical controls (CTL-PANEL): transport.<lift>.landing_<stop>.call_button and transport.<lift>.cab.button_<stop>. The Ops desk also has one garden call button per spoke lift (transport.spoke_<x>.garden_call_button), each bound to lift_landing_request with its lift and garden stop.`),
+      S(2, 'Host and programs', `ctl.transport runs the whole lift software as installed source, edited at the Transport programming terminal:
+
+  BINDING lift_<x>_deck_call, lift_<x>_garden_call      landing buttons (x = a … f)
+  BINDING lift_<x>_car_deck, lift_<x>_car_garden        car buttons
+  BINDING lift_central_a_call, lift_central_b_call, lift_central_car_a / _b / _node
+  BINDING lift_pod_node_call, lift_pod_cupola_call, lift_pod_car_node / _cupola
+  lift_landing_request   PROCEDURE   registers a landing call (LIFT_CTL.call)
+  lift_car_request       PROCEDURE   registers a car call
+  lift_dispatch_<x>      2 Hz        chooses the next target from the call register
+  lift_doors_<x>         2 Hz        car door sequencing, dwell and reopening
+  lift_shaft_<x>         1 Hz        spoke lifts: kiosk hatch and shaft pressure doors
+  lift_motion_<x>        4 Hz        torque request and brake (LIFT_DRV)
+
+A press is followed through this chain in the traces: button event, binding, request procedure, call register, dispatch target, door and motion controllers, drive requests. Changing a binding redirects the request; changing dispatch changes priority or parking; changing the motion controller changes the requested acceleration and braking, within what the machine can physically do.`, true),
+      S(3, 'Calls and arrival', `A call completes when the car is docked at the landing: door zone, stopped, brake applied (±1 cm levelling). A timeout in a waiting program does not stop the car; read position and state. A second press of a landing button while its call is registered joins the call already registered. LIFT_CTL.cancel removes a landing's calls (E-LFT-0106); a car already travelling keeps its target. In independent service landing calls are refused. E-LFT-0101 stop not served by the lift; E-LFT-0104 ctl.transport not running.`),
+      S(4, 'Machine', `The car machine is physics (LIFT_DRV): at 100 % torque a spoke car accelerates at 1.5 m/s² (central lift 1.2 m/s²), torque rises at most 3 m/s³, the lining brakes at about 2.5 m/s². The motion program asks for torque and releases the brake; how fast the car actually moves follows its mass, the load and the motor's limits.`),
+      S(5, 'Supply and rescue drive', `Each spoke lift machine is on its sector bus lift circuit (PWR-DIST §2). A call registers without drive supply (E-LFT-0102); the dispatch program decides whether the car travels. If supply is lost during travel, the battery rescue drive feeds the motor at limited power (E-LFT-0103; about 6 m/s cruise on a spoke, 2.4 m/s on the central lift) and the motion program decides where the car stops. Without supply the landing buttons are dark and their presses reach nothing.`),
+      S(6, 'Safety chain', `The safety chain is hardware in series with the motor contactor: car door lock, hoistway doors within 12 m of the car, overspeed governor (23 m/s spoke, 9.6 m/s central) and the controller watchdog. When it opens while the brake is released, the contactor drops and the spring brake stops the car (E-LFT-0105), whatever the motion program requests. No program can bridge it; closing the door or resetting the governor closes it again. The safety gear releases once the car has rested 5 s.`),
+    ],
+  });
+
+  // ============================================================ NOTICES (doc terminals)
+  man({ id: 'NOTICE-OPS-07', rev: 1, title: 'Notice · watch handover procedure (posted D188)', kind: 'notice', terminal: 'doc.ops', covers: {}, sections: [
+    S(1, 'Notice', `Watch handovers at 06:00, 14:00 and 22:00. The outgoing watch signs the handover log at the Ops main console before leaving. If your relief has not arrived fifteen minutes after handover, call them at their cabin and log the delay. Do not leave the console unattended.\n\n— M. Lindqvist, Flight Director`),
+  ] });
+  man({ id: 'NOTICE-ROB-14', rev: 1, title: 'Notice · robot schedules awaiting sign-off (posted D196)', kind: 'notice', terminal: 'doc.robotics', covers: {}, sections: [
+    S(1, 'Notice', `Filter swap rounds and glazing work orders now hold at "awaiting sign-off" until the duty technician accepts them at the Robotics terminal. This stops the gantries from starting work in sectors where people are working. Held jobs do not expire.\n\n— K. Nakamura`),
+  ] });
+  man({ id: 'NOTICE-THM-03', rev: 2, title: 'Notice · waiver DW-0317-04, loop B control links share one conduit (posted D141)', kind: 'notice', terminal: 'doc.thermal', covers: {}, sections: [
+    S(1, 'Notice', `After WO-3317 both loop B controller links, main (comms.service_connection_b) and backup (comms.service_connection_b2), leave rack T-2 through the radiator-root penetration and sit a metre apart in the sector 4 exterior conduit. There is no other hull pass for this cabling, so separation was waived (DW-0317-04) until a second penetration is cut at the next refit. The backup covers a failed module, not an event in the conduit itself.\n\n— R. Tanaka`),
+  ] });
+  man({ id: 'NOTICE-MED-02', rev: 1, title: 'Notice · hearing screening added to the 28-day check (posted D199)', kind: 'notice', terminal: 'doc.lifesupport', covers: {}, sections: [
+    S(1, 'Notice', `Several of you have reported a low tone at night, mostly in the home core and Haven A. Acoustics have found no machinery source at those times. Hearing screening is added to the 28-day check until further notice. Please log times when you hear it on the clinic board.\n\n— S. Haddad, Medical Officer`),
+  ] });
+  man({ id: 'NOTICE-SCI-11', rev: 1, title: 'Notice · observatory time reallocated (posted D205)', kind: 'notice', terminal: 'doc.science', covers: {}, sections: [
+    S(1, 'Notice', `All telescope time goes to request R-0931 until further notice. Other programmes are suspended. Plates of the Thalia south limb are not to be deleted, reprocessed or copied off the observatory store without my agreement.\n\n— P. Ionescu`),
+  ] });
+  man({ id: 'NOTICE-DCK-05', rev: 1, title: 'Notice · port log review (posted D207)', kind: 'notice', terminal: 'doc.docking', covers: {}, sections: [
+    S(1, 'Notice', `Port B logged an inner hatch cycle on D206 at 02:40 with no requesting console recorded. The sequencer self-test passes. If you cycled port B, tell me. Until this is understood port cycles require two signatures.\n\n— W. Hale`),
+  ] });
+  man({ id: 'NOTICE-WTR-01', rev: 1, title: 'Notice · misting extended on fern terraces (posted D162)', kind: 'notice', terminal: 'doc.water', covers: {}, sections: [
+    S(1, 'Notice', `Dawn misting now runs 05:00–08:00 on terraces T3–T5. Expect wet paths until mid-morning.\n\n— D. Mensah / G. Rossi`),
+  ] });
+  man({ id: 'NOTICE-PWR-04', rev: 1, title: 'Notice · hull service circuits do not auto-reclose (posted D120)', kind: 'notice', terminal: 'doc.power', covers: {}, sections: [
+    S(1, 'Notice', `By design, hull service breakers (power.cb.s<k>.hull) stay open after a trip. Check the exterior before reclosing. Robots cannot pass the hull service door of a sector while its breaker is open.\n\n— R. Tanaka`),
+  ] });
+  man({ id: 'NOTICE-GDN-09', rev: 1, title: 'Notice · allotment plots (posted D201)', kind: 'notice', terminal: 'doc.garden', covers: {}, sections: [
+    S(1, 'Notice', `Plot holders: the care robots water every plot on schedule; you only need to sign if you want your plot skipped. Children's plot (A. Silva, M. Farouk, S. Obi) is marked with the blue stakes, please leave the beans alone.\n\n— F. Ribeiro`),
+  ] });
+
+
+  // ============================================================ MANUALS: fire and toxic atmosphere (HAZ-SIM; doc.lifesupport, doc.thermal)
+  man({
+    id: 'FIRE-SAFETY', rev: 1, title: 'Fire and toxic-atmosphere safety manual', kind: 'service', terminal: 'doc.lifesupport', terminals: ['doc.lifesupport', 'doc.ops'],
+    covers: { interfaces: ['FIR_CTL@1', 'FIR_DET@1', 'FIR_MIST@1', 'GAS_LINE@1', 'CRW_MASK@1'], equipment: ['fire.panel'] },
+    sections: [
+      S(1, 'Emergencies and response steps', `Three emergencies are declared aboard: FIRE, rapid depressurisation (dP/dt) and toxic atmosphere (ATM). A FIRE alarm names a compartment, not a source: the detector heads sample the whole compartment.
+
+Response to a fire alarm (the eight steps of the station standard):
+1. Detect. The panel latches the alarm (E-FIR-1001) and, in auto, the fire response below starts on its own.
+2. Stop ventilation. The panel closes the ventilation openings of the compartment that are in auto (§2). This keeps smoke in and starves the fire of fresh air.
+3. Masks. Put on a mask before entering smoke (§4).
+4. Remove power from the burning equipment: open its breaker (POWER-SERVICE §3). An arcing conductor re-ignites what it touches as long as it carries current.
+5. Extinguish: fixed water mist where installed (§3), portable extinguisher at close range (§3).
+6. Power down the compartment.
+7. Leave and close the compartment: zone pressure door, or both gates of a ring volume (FIR_CTL.isolate_zone). Pressure gates are smoke barriers.
+8. Keep it closed until CO and smoke have fallen (§4). Opening a smoky zone moves its smoke into the next volume. As a last resort a sealed zone can be vented to space (§5).
+
+Nothing burns in vacuum or below about 13 % oxygen. Fire risk rises steeply with the oxygen fraction: deck air at 24 % burns faster than sea-level air, and air near an oxygen leak far faster (§4).`),
+      S(2, 'Detection and the fire panel', `fire.panel (Operations Centre · SECTOR COMPUTERS) runs one detector head per compartment (fire.det.<compartment>, e.g. fire.det.room_mh1, fire.det.ring_s4): aspirating smoke sampling, CO and NH3 cells, heat, and flame detectors in the enclosed zones. Heads and mist systems hang on the panel loop, not on the sector networks.
+
+Power: the panel has its own battery (24 h) with a charger on bus s1 (power.circuit.s1.eclss). Detection keeps working when the sector buses or the caution-and-warning system fail (E-FIR-1007 on battery, E-FIR-1008 battery low).
+
+Alarm: smoke above smoke_limit (0.01 OD/m), CO above co_limit (50 ppm) or NH3 above nh3_limit (25 ppm) for 10 s. Confirmation (two-signal): flame detector, gas above 57 degC or CO above 150 ppm (E-FIR-1002). A manual trigger (FIR_CTL.trigger, NASA-STD-3001) latches and confirms at once. An automatic alarm clears after 60 s below half its limits; a manual alarm holds until reset_zone.
+
+Zone responses are normal controllers with settings:
+  vent_stop (TRUE): on the alarm, close the compartment's ventilation openings that are in auto: the zone HVAC fire damper; for a ring volume the two gate ducts; for the Home Core its supply duct (E-FIR-1003). They stay closed until reset_zone.
+  mist_auto (TRUE): allow automatic water mist on confirmation (§3).
+  auto_close_gates (FALSE): also close both bounding gates of a ring volume on confirmation. Off by default because the gates are pressure barriers first; turn it on for unattended periods.
+isolate_zone closes every boundary of a compartment and completes when all report sealed (E-FIR-1009 otherwise). reset_zone releases the ventilation stop.
+
+Fire zones (enclosed, each with a self-closing pressure door, an HVAC fire damper and a hull vent valve): room_mh1, room_mh2 (Machine Halls 1 and 2), room_pwr (Power Conditioning), room_switch (Switchgear & Storage), room_eclss (ECLSS-A), room_ops (Operations Centre), room_fab (Fabrication Hall), room_galley (Galley), room_datahall_a, room_datahall_d (Data Halls), pipeway_a, pipeway_c, pipeway_d (lower-hull ammonia pipeways, not walkable). Open volumes (ring sectors, lobbies, spokes, garden) have detector heads but no zone boundaries of their own.`),
+      S(3, 'Suppression: water mist, extinguishers, stations', `Fixed high-pressure water mist (fire.mist.<zone>) protects Machine Halls 1 and 2, the Galley and both Data Halls: 0.25 L/min per m2 of floor (about 5 L/s in a machine hall) from the reserve water tank (water.reserve, 900 m3 at departure) with a pump skid on the zone's sector bus (circuit fire, 45 kW). No supply or an empty tank: no water (E-FIR-1005). Mode auto discharges on a confirmed fire and stops after soak_time (600 s) with no flame and the gas below 40 degC. Mist cools the gas and the fuel and knocks a fire down within minutes; the drained water goes to the grey tank, part is lost as vapour.
+
+Portable extinguishers: water mist, 6 L, about 50 s of discharge in bursts, reach about 4 m. Aim at the base of the flames. One unit absorbs roughly 220 kW while it reaches the fire: it puts out a fire below about 0.6 MW if applied at the seat; a larger fire is only reduced. Wetted fuel stays hard to re-ignite for a while.
+
+Fire stations (red, one every walkway chunk, about 110 m, alternating sides, plus one at the door of each zone and at each garden kiosk) hold a portable breathing apparatus, a fire filter respirator and an extinguisher (zone stations two of each). Everything taken is used once; there is no resupply aboard. The spill-response locker for ammonia (station.spill.de, sector 4 between spokes D and E) holds four breathing apparatus and two spill kits.`),
+      S(4, 'Toxic atmosphere, exposure limits and masks', `Monitored contaminants (ATM_MON posts and fire detector heads): carbon monoxide (co, ppm), ammonia (nh3, ppm) and smoke (optical density per metre, 0.1 OD/m hazy, above 0.5 dense, above 2 visibility under a metre). The trace-contaminant control of each processing ECLSS unit removes CO (catalytic oxidiser), NH3 (sorbent and condensate) and particles from the volumes it serves; soot also settles on surfaces over hours.
+
+Exposure limits used aboard (spacecraft maximum allowable concentrations, used as station assumptions):
+  CO: 55 ppm for 1 h, 20 ppm for 24 h; 1200 ppm immediately dangerous. CO binds to blood haemoglobin (COHb); above about 25 % COHb judgement and strength fail, about 60 % is fatal. On air COHb falls with a half-life of about 5 h.
+  NH3: 30 ppm for 1 h, 20 ppm for 24 h; 300 ppm immediately dangerous; above a few thousand ppm the airways are destroyed within minutes.
+  Smoke: irritant gases and soot. Dense smoke incapacitates in minutes.
+  Oxygen: below 16 kPa ppO2 performance falls, below 10 kPa consciousness is lost within minutes. A fire in a sealed room lowers the oxygen and raises CO at the same time.
+
+Masks (fire stations, §3):
+  PBA (portable breathing apparatus): own oxygen supply for up to 15 min. Blocks smoke, CO, NH3 and protects in low oxygen.
+  FFR (fire filter respirator): up to 90 min. Filters smoke, CO and NH3 but supplies no oxygen and does not remove CO2: useless in oxygen-poor or CO2-rich air.
+The worn mask reports over the personal radio (crew.mask: worn, kind, remaining), readable at any programming terminal. A mask does not protect against heat: above about 45 degC gas temperature the body overheats whatever you breathe.
+
+Oxygen leaks (E-TOX-1106): the garden oxygen riser (lss.o2_riser_garden, valve setting) and the LOX store in ECLSS-A. Air near a leak is enriched far above the room average; ignition and growth there are several times faster. Close the valve first.`),
+      S(5, 'Venting a zone to space', `Any sealed fire zone can be vented to vacuum through its hull vent valve: ATM_CTL.vent_module (module = zone key, e.g. fab, mh1, galley, datahall_d, pipeway_a) from a Life Support programming terminal or from an installed routine on ctl.lifesupport (vent_zone, with the zone and its door, damper and vent valve as operands; each VENT key on the fire panel passes its zone). The software interlock vent_interlock refuses unless the zone door and HVAC damper report sealed (E-FIR-1006): isolate the zone first (FIR_CTL.isolate_zone). The operation completes when the zone is below 5 kPa (E-FIR-1010 if the valve does not open or the pressure does not fall).
+
+Consequences: the fire goes out as the oxygen partial pressure falls, the gas and everything in the zone go to vacuum (people inside die; equipment cools only by radiation and conduction), and the zone's air is lost from the ship (makeup from the N2 and O2 stores). A zone door will not open against the pressure difference while its interlock is enabled.
+
+repress_module closes the vent valve and equalises the zone from its parent volume through the HVAC damper; ECLSS makes up the lost gas.`),
+      S(6, 'Ammonia release response', `Ammonia (NH3) circulates only in the outer heat-rejection loops A, C and D, in double-walled lines in the lower-hull pipeways (THERM-NH3). The cabin loops are ammonia-free water and glycol. A breach of one wall shows as an annulus leak (E-TOX-1103) and releases nothing. Through both walls, NH3 enters the pipeway; its detector alarms (E-TOX-1102), the panel stops the pipeway ventilation and, with auto_isolate release, the line valves close (E-TOX-1104).
+
+Response: keep the pipeway closed, do not enter without a PBA (an FFR is only for escape below a few hundred ppm), take the spill kits from station.spill.de, let ECLSS treatment reduce what reached the ring sector. A heavily contaminated pipeway can be vented to space (§5).`),
+    ],
+  });
+  man({
+    id: 'THERM-NH3', rev: 1, title: 'Ammonia heat-rejection lines · drawing and service', kind: 'drawing', terminal: 'doc.thermal',
+    covers: { interfaces: ['THM_NH3@1'], equipment: ['thermal.nh3_line_a', 'thermal.nh3_line_c', 'thermal.nh3_line_d'] },
+    sections: [
+      S(1, 'Layout', `DWG-THM-NH3 (lower hull, not to scale)
+
+  cabin side (pressurised)          lower hull pipeway (atm.pipeway.<k>)        exterior
+  cold plates, HVAC coils  ──►  interface heat exchanger  ══►  NH3 line (double wall)  ══►  radiator panels
+     water / glycol loop            thermal.exchanger_<k>        thermal.nh3_line_<k>         thermal.radiator_<k>
+
+Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat through ammonia lines; loop B (Operations Centre bay) has no ammonia. Each pipeway is a small closed volume (about 800 m3) under its ring sector with an access hatch, an HVAC damper and a vent valve to space.`),
+      S(2, 'Double wall and annulus monitor', `Section through a line: inner pipe (NH3, 8–35 bar depending on temperature), annulus (nitrogen blanket, 100 kPa), outer pipe (pipeway air). The annulus monitor alarms when its pressure departs more than 50 kPa from the blanket (E-TOX-1103): pressure up means the inner wall leaks (the ammonia is still held by the outer wall), pressure down means the outer wall leaks. Only a breach of both walls releases ammonia into the pipeway, at a rate set by the smaller hole and the line pressure. Debris strikes, fire heating and sustained line pressure above 35 bar (loop outlet above about 70 degC) damage the walls.`),
+      S(3, 'Isolation and relief', `Motorised isolation valves close at 10 %/s (THM_NH3.isolate, or automatically per auto_isolate: release = when the pipeway NH3 detector alarms; annulus = already on an annulus leak; off). Closed valves trap about 8 % of the loop inventory in the line segment; the rest of the loop loses its radiator path until restore reopens them, so the loop runs hotter. The mechanical relief vents ammonia outboard above 38 bar (E-TOX-1105): keep the loop outlet cool enough.`),
+    ],
+  });
+  ifMan('FIR_CTL', {
+    title: 'Fire response controller interface', terminal: 'doc.lifesupport', equipment: ['fire.panel'], ops: ['isolate_zone', 'reset_zone', 'trigger'], errorCodes: ['E-FIR-1001', 'E-FIR-1003', 'E-FIR-1007', 'E-FIR-1008', 'E-FIR-1009'],
+    purpose: `FIR_CTL is the fire detection panel (fire.panel): the detector loop, the zone responses (ventilation stop, automatic water mist, optional gate closing) and the manual alarm.`,
+    operation: `The panel runs on its own battery with a charger on bus s1 and needs no sector network. On an alarm it acts as a normal controller according to its settings (FIRE-SAFETY §2). Commands from terminals and routines change those settings or close and reopen zones; they never disable the detectors.`,
+    params: `vent_stop, mist_auto, auto_close_gates (BOOL). confirm (two_signal or smoke_only). smoke_limit (1/m), co_limit, nh3_limit (ppm).\nisolate_zone / reset_zone / trigger · zone (ENUM): compartment keys such as room_mh1, room_galley, pipeway_a, ring_s4, lobby_a, garden.\nObservations: alarms, zones_in_alarm, battery, supply.`,
+    example: `Read-only lookups at a Life Support programming terminal:\n\n  READ fire.panel.zones_in_alarm\n  READ fire.panel.battery\n\nPROCEDURE close_galley\n\nSETTINGS\n  panel : FIR_CTL = fire.panel\n\nSTEPS\n  010  panel.isolate_zone\n         zone = room_galley\n         RESULT iso\n\n  020  WAIT  iso.done\n         TIMEOUT 2 min\nEND`,
+    prereq: `Panel battery or charger supply. Boundaries need their own actuator supply to close.`,
+    effects: `Closing a zone traps anyone inside and blocks robot routes. reset_zone reopens ventilation: smoke then spreads to the parent volume.`,
+    completion: `iso.done: every boundary sealed; failed with E-FIR-1009 when one stays open. reset_zone and trigger complete at once.`,
+    errors: `E-FIR-1001 … E-FIR-1010, E-TOX-1102 (FIRE-SAFETY §2).`,
+  });
+  ifMan('FIR_DET', {
+    title: 'Fire detector interface', terminal: 'doc.lifesupport', equipment: ['fire.det.room_mh1', 'fire.det.ring_s4', 'fire.det.garden'], errorCodes: ['E-FIR-1001', 'E-FIR-1002', 'E-TOX-1102'],
+    purpose: `FIR_DET is one compartment detector head on the fire panel loop (fire.det.<compartment>): smoke, CO, NH3, temperature, and in the enclosed zones a flame detector.`,
+    operation: `The head reports what it samples: the mixed compartment air, plus the plume near field in the large open volumes. It latches alarm and confirmation as described in FIRE-SAFETY §2. The head does not locate the source inside the compartment.`,
+    params: `Observations: smoke (1/m), co (ppm), nh3 (ppm), temperature, alarm, confirmed, state (normal, alarm, confirmed). Limits are panel settings (FIR_CTL).`,
+    example: `READ fire.det.room_mh1.state INTO state\nREAD fire.det.room_mh1.smoke INTO smoke\nREAD fire.det.ring_s4.co INTO co`,
+    prereq: `Fire panel alive (battery or charger).`,
+    effects: `None.`,
+    completion: `Observations only.`,
+    errors: `E-FIR-1001, E-FIR-1002, E-TOX-1102 (FIRE-SAFETY §2).`,
+  });
+  ifMan('FIR_MIST', {
+    title: 'Water-mist system interface', terminal: 'doc.lifesupport', equipment: ['fire.mist.mh1', 'fire.mist.mh2', 'fire.mist.galley', 'fire.mist.datahall_a', 'fire.mist.datahall_d'], ops: ['discharge', 'stop'], errorCodes: ['E-FIR-1004', 'E-FIR-1005'],
+    purpose: `FIR_MIST is the fixed high-pressure water-mist system of one zone: Machine Halls 1 and 2, the Galley, Data Halls A and D.`,
+    operation: `The pump skid draws from water.reserve and runs on the zone's sector bus (circuit fire). In auto it discharges when the panel confirms a fire in its zone and stops after soak_time without flame and with the gas below 40 degC. manual discharges only on discharge(); off never discharges. Water used is gone from the reserve (part to the grey tank, part as vapour).`,
+    params: `mode (auto, manual, off). soak_time (DURATION, 600 s).\ndischarge / stop: no parameters.\nObservations: discharging, flow (L/s), water_used (L), supply (reserve level, L).`,
+    example: `PROCEDURE mist_galley_now\n\nSETTINGS\n  mist : FIR_MIST = fire.mist.galley\n\nSTEPS\n  010  mist.discharge\n         RESULT spray\n\n  020  WAIT  spray.done\n         TIMEOUT 30 s\n\n  030  READ mist.flow INTO flow\n\n  040  LOG "galley mist", flow\nEND`,
+    prereq: `Pump skid supplied (sector bus, circuit fire); water in water.reserve.`,
+    effects: `Water on energised equipment; visibility in the zone drops while it sprays. A long discharge draws down the reserve (about 5 L/s in a machine hall).`,
+    completion: `spray.done when water flows; failed (E-FIR-1005) without pump supply or water. stop completes at once.`,
+    errors: `E-FIR-1004, E-FIR-1005 (FIRE-SAFETY §3).`,
+  });
+  ifMan('THM_NH3', {
+    title: 'Ammonia line interface', terminal: 'doc.thermal', equipment: ['thermal.nh3_line_a', 'thermal.nh3_line_c', 'thermal.nh3_line_d'], ops: ['isolate', 'restore'], errorCodes: ['E-TOX-1103', 'E-TOX-1104', 'E-TOX-1105'],
+    purpose: `THM_NH3 is the instrumented double-walled ammonia run of heat-rejection loop A, C or D in its lower-hull pipeway (THERM-NH3).`,
+    operation: `Line pressure follows the ammonia saturation pressure at the loop temperature. The annulus monitor watches the nitrogen blanket between the walls. The valve drives close the isolation valves when isolate_request is set, by the isolate operation or by the installed controller nh3_protection (ctl.thermal, every 5 s), which reads auto_isolate as its policy register.`,
+    params: `auto_isolate (release, annulus, off): register read by nh3_protection; release isolates on a detected release, annulus also on an annulus leak, off never automatically.\nisolate_request (BOOL): valve drive request written by nh3_protection and the isolate/restore operations.\nisolate / restore: no parameters (thermal capability).\nObservations: pressure, temperature, inventory, annulus_pressure, leak_detect, isolated, relief.`,
+    example: `Read-only lookups at a Thermal programming terminal:\n\n  READ thermal.nh3_line_a.annulus_pressure\n  READ thermal.nh3_line_a.leak_detect\n\nPROCEDURE isolate_nh3_line\n\nSETTINGS\n  line : THM_NH3 = thermal.nh3_line_a\n\nSTEPS\n  010  line.isolate\n         RESULT valves\n\n  020  WAIT  valves.done\n         TIMEOUT 60 s\nEND`,
+    prereq: `Valve drives supplied from the loop's sector bus (circuit thermal).`,
+    effects: `Closed valves stop the loop's radiator path: the loop and its equipment heat up. Reopening a line with a breach through both walls resumes the release.`,
+    completion: `valves.done when the valves report the end position; failed after 60 s without motion (no supply).`,
+    errors: `E-TOX-1103, E-TOX-1104, E-TOX-1105 (THERM-NH3 §2, §3).`,
+  });
+  ifMan('GAS_LINE', {
+    title: 'Gas line interface', terminal: 'doc.lifesupport', equipment: ['lss.o2_riser_garden'], errorCodes: ['E-TOX-1106'],
+    purpose: `GAS_LINE is an oxygen distribution line with an upstream isolation valve and pressure-decay leak detection: the garden oxygen riser from ECLSS-A through spoke E to the Hub Garden.`,
+    operation: `A ruptured line releases oxygen into the surrounding volume until its valve closes or the store empties. The leak shows as pressure decay (leak_detect) and flow.`,
+    params: `valve (open, closed).\nObservations: flow (kg/s escaping), pressure, leak_detect.`,
+    example: `Read-only lookups at a Life Support programming terminal:\n\n  READ lss.o2_riser_garden.leak_detect\n  SET lss.o2_riser_garden.valve VALUE closed`,
+    prereq: `Valve drive supplied (bus s5, circuit eclss).`,
+    effects: `Closing the valve stops oxygen makeup to the garden through the riser.`,
+    completion: `SET completes when the valve accepts the position.`,
+    errors: `E-TOX-1106 (FIRE-SAFETY §4).`,
+  });
+  ifMan('CRW_MASK', {
+    title: 'Breathing mask telemetry interface', terminal: 'doc.lifesupport', equipment: ['crew.mask'],
+    purpose: `CRW_MASK reports the breathing mask worn by the crew member: kind and breathing time left.`,
+    operation: `The mask telemetry reaches the core network over the personal radio. Readings follow the mask worn; with no mask worn kind reads none.`,
+    params: `Observations: worn (BOOL), kind (pba, ffr, none), remaining (DURATION).`,
+    example: `READ crew.mask.kind INTO kind\nREAD crew.mask.remaining INTO left`,
+    prereq: `Core network switch available.`,
+    effects: `None.`,
+    completion: `Observations only.`,
+    errors: `FIRE-SAFETY §4.`,
+  });
+
+  // ============================================================ ROUTINES (installed through H.ops.prog.install)
+  const P = (lines) => lines.join('\n');
+  const ROUTINES = [];
+  const routine = (d) => { ROUTINES.push(d); return d; };
+  // Note: §12: a BINDING is its own installed source (stable id bind.*), hosted and edited with the program it starts.
+  const BIND = (id, host, subsystem, rev, control, event, proc, repeat, operands, extra) => routine(Object.assign({
+    id, name: id.replace(/^bind\./, ''), kind: 'binding', host, subsystem, rev,
+    text: P(['BINDING ' + id.replace(/^bind\./, ''), '  ON      ' + control + ' ' + event, '  RUN     ' + proc, ...(operands || []).map((o) => '            ' + o), '  REPEAT  ' + repeat, 'END']),
+  }, extra || {}));
+
+  // Note: Q18: one restore procedure for all four loop controllers; it carries restore_loop_b's history (r12) and run series, so RESTORE-184 is still the opening failure.
+  routine({
+    id: 'restore_loop_config', name: 'restore_loop_config', kind: 'procedure', host: 'ctl.thermal', subsystem: 'thermal', rev: 13, runPrefix: 'RESTORE', runId0: 184,
+    text: P([
+      'PROCEDURE restore_loop_config',
+      '',
+      'SETTINGS',
+      '  controller : THM_CTL  = thermal.controller_b',
+      '  baseline   : THM_CFG  = records.thermal_loop_b.baseline',
+      '  ack_limit  : DURATION = 90 s',
+      '',
+      'STEPS',
+      '  010  controller.restore_configuration',
+      '         source = baseline',
+      '         RESULT transfer',
+      '',
+      '  020  WAIT  transfer.done',
+      '         TIMEOUT ack_limit',
+      'END',
+    ]),
+  });
+  for (const x of ['a', 'b', 'c', 'd']) BIND('bind.loop_' + x + '_restore_button', 'ctl.thermal', 'thermal', 2, 'thermal.controller_' + x + '.restore_button', 'PRESSED', 'restore_loop_config', 'BUSY', ['controller = thermal.controller_' + x, 'baseline = records.thermal_loop_' + x + '.baseline'], x === 'b' ? null : { _needs: 'thermal.controller_' + x + '.restore_button' });
+
+  // Note: §12.5: the robot's completion event drives the verification; it restores the baseline only once the controller answers again.
+  routine({
+    id: 'verify_controller_link', name: 'verify_controller_link', kind: 'procedure', host: 'ctl.thermal', subsystem: 'thermal', rev: 2, runPrefix: 'VERIFY', runId0: 1,
+    text: P([
+      'PROCEDURE verify_controller_link',
+      '',
+      'SETTINGS',
+      '  controller : THM_CTL  = thermal.controller_b',
+      '  baseline   : THM_CFG  = records.thermal_loop_b.baseline',
+      '  settle     : DURATION = 60 s',
+      '',
+      'STEPS',
+      '  010  WAIT settle',
+      '  020  READ controller.link_status INTO link',
+      '  030  IF link = "down"',
+      '  040    LOG "controller link still down after the module replacement", link',
+      '       ELSE',
+      '  050    LOG "controller answers; restoring its baseline", link',
+      '  060    RUN restore_loop_config',
+      '           controller = controller',
+      '           baseline = baseline',
+      '       ENDIF',
+      'END',
+      '',
+      'ON robots.service_unit_a.replace_module DONE RUN verify_controller_link REPEAT QUEUE',
+      '  controller = thermal.controller_b',
+      '  baseline = records.thermal_loop_b.baseline',
+    ]),
+  });
+
+  routine({
+    id: 'top_up_loop', name: 'top_up_loop', kind: 'procedure', host: 'ctl.thermal', subsystem: 'thermal', rev: 4, by: 'installation record (R. Tanaka, D141)',
+    text: P([
+      'PROCEDURE top_up_loop',
+      '',
+      'SETTINGS',
+      '  loop  : THM_LOOP = thermal.loop_b',
+      '  added : MASS     = 150 kg',
+      '',
+      'STEPS',
+      '  010  READ loop.coolant_mass INTO before',
+      '',
+      '  020  loop.fill',
+      '         mass = added',
+      '         RESULT makeup',
+      '',
+      '  030  WAIT  makeup.done',
+      '         TIMEOUT 10 min',
+      '',
+      '  040  READ loop.coolant_mass INTO after',
+      '',
+      '  050  LOG "coolant makeup", before, after',
+      'END',
+    ]),
+  });
+  for (const x of ['a', 'b', 'c', 'd']) BIND('bind.loop_' + x + '_top_up_button', 'ctl.thermal', 'thermal', 2, 'thermal.loop_' + x + '.top_up_button', 'PRESSED', 'top_up_loop', 'BUSY', ['loop = thermal.loop_' + x], x === 'b' ? null : { _needs: 'thermal.loop_' + x + '.top_up_button' });
+
+  // Note: Q18: the Fabrication Hall VENT key runs PLANT's generic vent_zone with the hall's devices (OFF → repress_zone is PLANT's binding).
+  BIND('bind.vent_fab_key', 'ctl.lifesupport', 'lifesupport', 2, 'fire.panel.vent_fab_key', 'ON', 'vent_zone', 'BUSY', ['zone = atm.room.fab', 'door = bnd.room.fab_door', 'damper = bnd.room.fab_vent', 'valve = bnd.room.fab_hullvent', 'valve_drv = bnd.room.fab_hullvent']);
+
+  routine({
+    id: 'rule.thermal_watch', name: 'thermal_watch', kind: 'rule', host: 'ctl.thermal', subsystem: 'thermal', rev: 8, runPrefix: 'THWATCH', runId0: 57,
+    text: P([
+      'RULE thermal_watch',
+      '',
+      'SETTINGS',
+      '  loop       : THM_LOOP = thermal.loop_b',
+      '  controller : THM_CTL  = thermal.controller_b',
+      '  baseline   : THM_CFG  = records.thermal_loop_b.baseline',
+      '  min_flow   : FLOW     = 1.6 L/s',
+      '  settle     : DURATION = 20 s',
+      '',
+      'TRIGGER',
+      '  WHEN loop.flow < min_flow',
+      '    FOR settle',
+      '  LEVEL',
+      '  REARM loop.flow >= min_flow',
+      '  REPEAT IGNORE',
+      '',
+      'STEPS',
+      '  010  RUN restore_loop_config',
+      '         controller = controller',
+      '         baseline = baseline',
+      'END',
+    ]),
+  });
+
+  // Note: Q18: spoke A's Ops desk button uses the lifts' generic landing request like spokes B–F.
+  BIND('bind.ops_garden_call_button', 'ctl.transport', 'transport', 2, 'transport.spoke_a.garden_call_button', 'PRESSED', 'lift_landing_request', 'QUEUE', ['lift = transport.spoke_a', 'stop = transport.spoke_a.stops.garden'], { routine: true });
+
+  // Note: Q18: one module replacement procedure for every control-link slot; each REPAIR button passes its slot and the spare on record for it.
+  routine({
+    id: 'replace_service_link', name: 'replace_service_link', kind: 'procedure', host: 'ctl.robotics', subsystem: 'robotics', rev: 3, by: 'installation record (K. Nakamura, D141)',
+    text: P([
+      'PROCEDURE replace_service_link',
+      '',
+      'SETTINGS',
+      '  robot           : ROB_SVC         = robots.service_unit_a',
+      '  slot            : SLOT<CTL_LINK>  = comms.service_connection_b',
+      '  spare           : STOCK<CTL_LINK> = stores.locker_a.link_03',
+      '  service_timeout : DURATION        = 45 min',
+      '',
+      'STEPS',
+      '  010  robot.replace_module',
+      '         target = slot',
+      '         replacement = spare',
+      '         RESULT job',
+      '',
+      '  020  WAIT  job.done',
+      '         TIMEOUT service_timeout',
+      'END',
+    ]),
+  });
+  // Note: META-08: the REPAIR binding still names the pre-WO-3350 spare in locker A (written D141, never updated); the ship's own attempt fails there with E-STO-0303.
+  BIND('bind.receiver_b_repair_button', 'ctl.robotics', 'robotics', 2, 'comms.receiver_b.repair_button', 'PRESSED', 'replace_service_link', 'BUSY', ['slot = comms.service_connection_b', 'spare = stores.locker_a.link_03'], { by: 'installation record (K. Nakamura, D141)' });
+  BIND('bind.receiver_b2_repair_button', 'ctl.robotics', 'robotics', 2, 'comms.receiver_b.repair_backup_button', 'PRESSED', 'replace_service_link', 'BUSY', ['slot = comms.service_connection_b2', 'spare = stores.locker_c.link_09']);
+  // Note: §12.5 automatic entry: a failed configuration transfer requests the slot's repair once; a completed module replacement rearms it.
+  routine({
+    id: 'link_recovery', name: 'link_recovery', kind: 'procedure', host: 'ctl.robotics', subsystem: 'robotics', rev: 4, runPrefix: 'LINKREC', runId0: 1, by: 'installation record (K. Nakamura, D141)',
+    text: P([
+      'PROCEDURE link_recovery',
+      '',
+      'SETTINGS',
+      '  slot  : SLOT<CTL_LINK>  = comms.service_connection_b',
+      '  spare : STOCK<CTL_LINK> = stores.locker_a.link_03',
+      '  rearm : BOOL            = FALSE',
+      '',
+      'STATE',
+      '  attempts : INT = 0',
+      '',
+      'STEPS',
+      '  010  IF rearm',
+      '  020    LET attempts = 0',
+      '       ELSE',
+      '  030    IF attempts < 1',
+      '  040      LET attempts = attempts + 1',
+      '  050      LOG "configuration transfer not acknowledged: requesting service link replacement", attempts',
+      '  060      RUN replace_service_link',
+      '             slot = slot',
+      '             spare = spare',
+      '         ELSE',
+      '  070      LOG "automatic link replacement already requested once; use the REPAIR control of the slot", attempts',
+      '         ENDIF',
+      '       ENDIF',
+      'END',
+      '',
+      'ON thermal.controller_b.restore_configuration FAILED RUN link_recovery REPEAT IGNORE',
+      '  slot = comms.service_connection_b',
+      '  spare = stores.locker_a.link_03',
+      '',
+      'ON robots.service_unit_a.replace_module DONE RUN link_recovery REPEAT QUEUE',
+      '  rearm = TRUE',
+    ]),
+  });
+
+  routine({
+    id: 'receive_next_package', name: 'receive_next_package', kind: 'procedure', host: 'ctl.comms', subsystem: 'comms', rev: 9,
+    text: P([
+      'PROCEDURE receive_next_package',
+      '',
+      'SETTINGS',
+      '  contact_source : COM_PLAN = comms.relay_a',
+      '  receiver       : COM_RX   = comms.receiver_b',
+      '  archive        : RX_STORE = records.incoming',
+      '',
+      'STEPS',
+      '  010  contact_source.next_window',
+      '         RESULT opportunity',
+      '',
+      '  020  WAIT  opportunity.open',
+      '',
+      '  030  receiver.receive',
+      '         contact = opportunity',
+      '         destination = archive',
+      '         RESULT reception',
+      '',
+      '  040  WAIT  reception.done',
+      'END',
+    ]),
+  });
+  BIND('bind.receiver_b_receive_button', 'ctl.comms', 'comms', 1, 'comms.receiver_b.receive_button', 'PRESSED', 'receive_next_package', 'BUSY');
+  // ------------------------------------------------------------ normal controllers and procedures (still configured for an occupied ship)
+  const R = (id, host, subsystem, rev, lines, extra) => routine(Object.assign({ id, name: id.replace(/^rule\./, ''), kind: id.startsWith('rule.') ? 'rule' : 'procedure', host, subsystem, rev, text: P(lines) }, extra || {}));
+  // Note: daily schedule rule (AT fires once per ship day; a run still active at the next firing is left alone).
+  const AT = (id, host, subsystem, rev, hhmm, proc, extra, operands) => R(id, host, subsystem, rev, ['RULE ' + id.replace(/^rule\./, ''), '', 'TRIGGER', '  AT ' + hhmm, '  REPEAT IGNORE', '', 'STEPS', '  010  RUN ' + proc, ...(operands || []).map((o) => '         ' + o), 'END'], extra);
+
+  R('prepare_eclipse_power', 'ctl.power', 'power', 7, [
+    'PROCEDURE prepare_eclipse_power',
+    '',
+    'SETTINGS',
+    '  store_a      : PWR_STORE = power.store_a',
+    '  store_b      : PWR_STORE = power.store_b',
+    '  manager      : PWR_CTL   = ctl.power',
+    '  eclipse_soc  : FRACTION  = 95 %',
+    '',
+    'STEPS',
+    '  010  SET store_a.charge_limit VALUE eclipse_soc',
+    '  020  SET store_b.charge_limit VALUE eclipse_soc',
+    '  030  SET manager.fc_mode VALUE auto',
+    '  040  READ store_a.charge INTO soc_a',
+    '  050  READ store_b.charge INTO soc_b',
+    '  060  LOG "eclipse preparation: charge limits raised", soc_a, soc_b',
+    'END',
+  ]);
+  R('rule.eclipse_watch', 'ctl.power', 'power', 5, [
+    'RULE eclipse_watch',
+    '',
+    'SETTINGS',
+    '  gnc   : FLT_CTL  = flight.gnc',
+    '  lead  : DURATION = 25 min',
+    '',
+    'TRIGGER',
+    '  WHEN gnc.eclipse_in < lead',
+    '    FOR 30 s',
+    '  LEVEL',
+    '  REARM AFTER 3 h',
+    '  REPEAT IGNORE',
+    '',
+    'STEPS',
+    '  010  RUN prepare_eclipse_power',
+    'END',
+  ]);
+
+  // Note: Q18: one level procedure for any lighting circuit; the home core rules and scene selector pass lighting.core.
+  R('set_light_level', 'ctl.lighting', 'lighting', 4, [
+    'PROCEDURE set_light_level',
+    '',
+    'SETTINGS',
+    '  lights : LGT_CTL  = lighting.core',
+    '  level  : FRACTION = 70 %',
+    '',
+    'STEPS',
+    '  010  SET lights.level VALUE level',
+    '  020  LOG "lighting level set", level',
+    'END',
+  ]);
+  AT('rule.core_quiet_2230', 'ctl.lighting', 'lighting', 4, '22:30', 'set_light_level', null, ['lights = lighting.core', 'level = 30 %']);
+  AT('rule.core_morning_0630', 'ctl.lighting', 'lighting', 4, '06:30', 'set_light_level', null, ['lights = lighting.core', 'level = 70 %']);
+  R('light_scene', 'ctl.lighting', 'lighting', 2, [
+    'PROCEDURE light_scene',
+    '',
+    'SETTINGS',
+    '  lights      : LGT_CTL  = lighting.core',
+    '  scene       : TEXT     = "DAY"',
+    '  quiet_level : FRACTION = 30 %',
+    '  day_level   : FRACTION = 70 %',
+    '',
+    'STEPS',
+    '  010  IF scene = "QUIET"',
+    '  020    RUN set_light_level',
+    '           lights = lights',
+    '           level = quiet_level',
+    '       ELSE',
+    '  030    RUN set_light_level',
+    '           lights = lights',
+    '           level = day_level',
+    '       ENDIF',
+    'END',
+  ]);
+  BIND('bind.core_scene_selector', 'ctl.lighting', 'lighting', 2, 'lighting.core.scene_selector', 'SELECTED', 'light_scene', 'QUEUE', ['lights = lighting.core', 'scene = event.value']);
+  R('crop_light_schedule', 'ctl.lighting', 'garden', 6, [
+    'PROCEDURE crop_light_schedule',
+    '',
+    'SETTINGS',
+    '  crop_lights : LGT_CTL  = lighting.crop_bays',
+    '  level       : FRACTION = 100 %',
+    '',
+    'STEPS',
+    '  010  SET crop_lights.schedule VALUE crop_16h',
+    '  020  SET crop_lights.level VALUE level',
+    '  030  READ crop_lights.power INTO lamp_power',
+    '  040  LOG "crop bays on crop_16h", lamp_power',
+    'END',
+    '',
+    'ON ctl.lighting STARTUP RUN crop_light_schedule REPEAT IGNORE',
+  ]);
+
+  R('garden_irrigation', 'ctl.water', 'water', 6, [
+    'PROCEDURE garden_irrigation',
+    '',
+    'SETTINGS',
+    '  plant : WTR_CTL = water.controller',
+    '  rate  : FLOW    = 26 L/s',
+    '',
+    'STEPS',
+    '  010  SET plant.irrigation_mode VALUE auto',
+    '  020  SET plant.irrigation_rate VALUE rate',
+    '  030  READ plant.level INTO reservoir',
+    '  040  LOG "terrace irrigation", reservoir',
+    'END',
+  ]);
+  AT('rule.irrigation_0530', 'ctl.water', 'water', 4, '05:30', 'garden_irrigation');
+  BIND('bind.garden_irrigate_button', 'ctl.water', 'water', 1, 'water.garden.irrigate_button', 'PRESSED', 'garden_irrigation', 'BUSY');
+  R('garden_misting', 'ctl.water', 'water', 5, [
+    'PROCEDURE garden_misting',
+    '',
+    'SETTINGS',
+    '  plant : WTR_CTL = water.controller',
+    '',
+    'STEPS',
+    '  010  SET plant.misting_schedule VALUE dawn',
+    'END',
+    '',
+    'ON ctl.water STARTUP RUN garden_misting REPEAT IGNORE',
+  ]);
+  BIND('bind.garden_mist_button', 'ctl.water', 'water', 1, 'water.garden.mist_button', 'PRESSED', 'garden_misting', 'BUSY');
+  // Note: Q18: the reservoir TOP UP button runs PLANT's generic water_transfer from the reserve.
+  BIND('bind.reservoir_top_up_button', 'ctl.water', 'water', 2, 'water.reservoir.top_up_button', 'PRESSED', 'water_transfer', 'BUSY', ['source = water.reserve', 'target = water.reservoir', 'volume = 5000 L']);
+
+  R('eclss_daily_check', 'ctl.lifesupport', 'lifesupport', 11, [
+    'PROCEDURE eclss_daily_check',
+    '',
+    'SETTINGS',
+    '  unit       : ATM_CTL  = lss.eclss_a',
+    '  deck       : ATM_MON  = atm.ring.s1',
+    '  core       : ATM_MON  = atm.home_core',
+    '  co2_limit  : PRESSURE = 0.7 kPa',
+    '  duty       : TEXT     = "L. Castillo"',
+    '',
+    'STEPS',
+    '  010  READ unit.o2 INTO o2',
+    '  020  READ unit.co2 INTO co2',
+    '  030  READ unit.humidity INTO humidity',
+    '  040  READ core.co2 INTO core_co2',
+    '  050  IF co2 > co2_limit',
+    '  060    SET unit.fan_speed VALUE 80 %',
+    '       ENDIF',
+    '  070  LOG "daily check complete; sign-off requested from duty ECLSS engineer", duty',
+    'END',
+  ]);
+  AT('rule.eclss_daily_0630', 'ctl.lifesupport', 'lifesupport', 6, '06:30', 'eclss_daily_check');
+  // Note: Q18: one shelter procedure per refuge (RAD_REF operand); the storm rule and the HAVEN A · SHELTER button pass Haven A.
+  R('shelter_refuge', 'ctl.lifesupport', 'radiation', 4, [
+    'PROCEDURE shelter_refuge',
+    '',
+    'SETTINGS',
+    '  refuge : RAD_REF  = rad.refuge.home_core',
+    '  settle : DURATION = 60 s',
+    '',
+    'STEPS',
+    '  010  SET refuge.mode VALUE shelter',
+    '  020  WAIT settle',
+    '  030  READ refuge.sealed INTO sealed',
+    '  040  IF sealed = FALSE',
+    '  050    LOG "refuge NOT sealed: check the portal shield door", sealed',
+    '       ELSE',
+    '  060    LOG "refuge sealed, local air on backup", sealed',
+    '       ENDIF',
+    'END',
+  ], { routine: true, by: 'installation record (E. Brandt, D190)' });
+  R('rule.storm_shelter_prep', 'ctl.lifesupport', 'radiation', 5, [
+    'RULE storm_shelter_prep',
+    '',
+    'SETTINGS',
+    '  monitor : ENV_MON = env.solar_monitor',
+    '  refuge  : RAD_REF = rad.refuge.home_core',
+    '',
+    'TRIGGER',
+    '  WHEN monitor.status = "proton_event"',
+    '    FOR 60 s',
+    '  LEVEL',
+    '  REARM AFTER 12 h',
+    '  REPEAT IGNORE',
+    '',
+    'STEPS',
+    '  010  RUN shelter_refuge',
+    '         refuge = refuge',
+    'END',
+  ]);
+
+  R('garden_care_rounds', 'ctl.garden', 'garden', 4, [
+    'PROCEDURE garden_care_rounds',
+    '',
+    'SETTINGS',
+    '  garden : GRD_CTL = garden.biome',
+    '  crops  : GRD_CTL = garden.crop_bays',
+    '',
+    'STEPS',
+    '  010  SET garden.care_routine VALUE standard',
+    '  020  SET crops.care_routine VALUE standard',
+    '  030  READ garden.stress INTO garden_stress',
+    '  040  READ crops.stress INTO crop_stress',
+    '  050  LOG "care rounds", garden_stress, crop_stress',
+    'END',
+  ]);
+  AT('rule.garden_care_0700', 'ctl.garden', 'garden', 3, '07:00', 'garden_care_rounds');
+  BIND('bind.garden_care_button', 'ctl.garden', 'garden', 1, 'garden.crop_bays.care_button', 'PRESSED', 'garden_care_rounds', 'BUSY');
+
+  R('inspect_radiator', 'ctl.robotics', 'robotics', 3, [
+    'PROCEDURE inspect_radiator',
+    '',
+    'SETTINGS',
+    '  robot  : ROB_SVC  = robots.service_unit_a',
+    '  target : EQUIP    = thermal.radiator_b',
+    '  limit  : DURATION = 45 min',
+    '',
+    'STEPS',
+    '  010  robot.inspect_equipment',
+    '         target = target',
+    '         RESULT inspection',
+    '',
+    '  020  WAIT  inspection.done',
+    '         TIMEOUT limit',
+    'END',
+  ]);
+  for (const x of ['a', 'b', 'c', 'd']) BIND('bind.radiator_' + x + '_inspect_button', 'ctl.robotics', 'robotics', 2, 'robots.service_unit_a.inspect_radiator_' + x + '_button', 'PRESSED', 'inspect_radiator', 'BUSY', ['target = thermal.radiator_' + x], x === 'b' ? null : { _needs: 'robots.service_unit_a.inspect_radiator_' + x + '_button' });
+  R('fabricate_part', 'ctl.fabrication', 'fabrication', 2, [
+    'PROCEDURE fabricate_part',
+    '',
+    'SETTINGS',
+    '  printer  : FAB_CTL = fab.printer_a',
+    '  job      : FAB_JOB = fab.jobs.link_module_cl2',
+    '  quantity : INT     = 1',
+    '',
+    'STEPS',
+    '  010  printer.fabricate',
+    '         job = job',
+    '         quantity = quantity',
+    '         RESULT build',
+    '',
+    '  020  WAIT  build.done',
+    '         TIMEOUT 4 h',
+    'END',
+  ]);
+  // Note: BUSY: a second press while a kit is on the printer must not consume another kit.
+  BIND('bind.printer_a_start_button', 'ctl.fabrication', 'fabrication', 2, 'fab.printer_a.start_button', 'PRESSED', 'fabricate_part', 'BUSY', ['printer = fab.printer_a', 'job = fab.jobs.link_module_cl2']);
+
+  R('relay_housekeeping', 'ctl.comms', 'comms', 5, [
+    'PROCEDURE relay_housekeeping',
+    '',
+    'SETTINGS',
+    '  relay : COM_PLAN = comms.relay_a',
+    '',
+    'STEPS',
+    '  010  READ relay.range INTO range',
+    '  020  READ relay.next_open INTO next_open',
+    '  030  LOG "relay A status read", range, next_open',
+    'END',
+  ]);
+  R('rule.relay_housekeeping_30min', 'ctl.comms', 'comms', 4, ['RULE relay_housekeeping_30min', '', 'TRIGGER', '  EVERY 30 min', '  REPEAT IGNORE', '', 'STEPS', '  010  RUN relay_housekeeping', 'END']);
+
+  R('copy_record', 'ctl.computers', 'computers', 2, [
+    'PROCEDURE copy_record',
+    '',
+    'SETTINGS',
+    '  source_store : REC_STORE = store.ops_servers',
+    '  item         : RECORD    = records.log.comms_rx',
+    '  destination  : REC_STORE = store.havend',
+    '',
+    'STEPS',
+    '  010  source_store.copy_record',
+    '         record = item',
+    '         destination = destination',
+    '         RESULT copy',
+    '',
+    '  020  WAIT  copy.done',
+    '         TIMEOUT 10 min',
+    'END',
+  ]);
+  BIND('bind.haven_d_copy_button', 'ctl.computers', 'computers', 2, 'store.ops_servers.copy_haven_d_button', 'PRESSED', 'copy_record', 'BUSY', ['source_store = store.ops_servers', 'item = records.log.comms_rx', 'destination = store.havend']);
+
+  R('observe_target', 'ctl.science', 'science', 5, [
+    'PROCEDURE observe_target',
+    '',
+    'SETTINGS',
+    '  mount    : PNT_CTL  = science.despun_mount',
+    '  scope    : SCI_OBS  = science.telescope',
+    '  target   : ENUM     = thalia',
+    '  archive  : RX_STORE = records.observatory_plates',
+    '  exposure : DURATION = 40 s',
+    '',
+    'STEPS',
+    '  010  mount.point',
+    '         target = target',
+    '         RESULT aim',
+    '',
+    '  020  WAIT  aim.done',
+    '         TIMEOUT 15 min',
+    '',
+    '  030  scope.observe',
+    '         target = target',
+    '         duration = exposure',
+    '         destination = archive',
+    '         RESULT plate',
+    '',
+    '  040  WAIT  plate.done',
+    '         TIMEOUT 60 min',
+    'END',
+  ]);
+  BIND('bind.telescope_expose_button', 'ctl.science', 'science', 2, 'science.telescope.expose_button', 'PRESSED', 'observe_target', 'BUSY', ['scope = science.telescope', 'target = thalia']);
+  BIND('bind.imager_expose_button', 'ctl.science', 'science', 2, 'science.survey_imager.expose_button', 'PRESSED', 'observe_target', 'BUSY', ['scope = science.survey_imager', 'target = thalia'], { _needs: 'science.survey_imager.expose_button' });
+
+  // Note: Q18: the S4 survey button requests the documented mission route through SERVICES' generic mission_request (hull_mission_job vents and repressurises the airlock).
+  BIND('bind.hull_survey_s4_button', 'ctl.docking', 'docking', 2, 'docking.sequencer.survey_s4_button', 'PRESSED', 'mission_request', 'BUSY', ['route = hull_survey_s4']);
+
+  R('watch_handover', 'ctl.ops', 'computers', 9, [
+    'PROCEDURE watch_handover',
+    '',
+    'SETTINGS',
+    '  rotation : TEXT     = "R-7 (records.schedule.ops_watch)"',
+    '  power    : PWR_CTL  = ctl.power',
+    '  deck     : ATM_MON  = atm.ring.s1',
+    '  loop_b   : THM_LOOP = thermal.loop_b',
+    '',
+    'STEPS',
+    '  010  READ power.mode INTO power_mode',
+    '  020  READ deck.pressure INTO deck_pressure',
+    '  030  READ loop_b.flow INTO loop_b_flow',
+    '  040  LOG "watch handover due; incoming section to acknowledge at Ops main", rotation',
+    '  050  LOG "status at handover", power_mode, deck_pressure, loop_b_flow',
+    'END',
+  ], { routine: true });
+  for (const hhmm of ['06:00', '14:00', '22:00']) AT('rule.watch_handover_' + hhmm.replace(':', ''), 'ctl.ops', 'computers', 5, hhmm, 'watch_handover', { routine: true });
+  BIND('bind.watch_handover_button', 'ctl.ops', 'computers', 1, 'ctl.ops.handover_button', 'PRESSED', 'watch_handover', 'BUSY', null, { routine: true });
+
+  content.ROUTINES = ROUTINES;
+
+  // ============================================================ CONFIGURATION BASELINES
+  const Q = (dim, v, u) => O.qty(dim, v, u);
+  const TRIPLE = () => [{ store: 'store.datahall_a', ok: true }, { store: 'store.ops_servers', ok: true }, { store: 'store.havend', ok: true }];
+  const BASELINES = [];
+  const baseline = (d) => { BASELINES.push(d); return d; };
+  baseline({
+    id: 'records.thermal_loop_b.baseline', type: 'THM_CFG', title: 'Thermal loop B controller baseline', category: 'config',
+    target: { code: 'THM_CTL', version: 1, device: 'thermal.controller_b' },
+    data: () => ({ pump_speed: Q('FRACTION', 80), setpoint: Q('TEMPERATURE', 16, 'degC'), high_temp_trip: Q('TEMPERATURE', 48, 'degC'), trip_enabled: true, mode: 'regulate' }),
+    provenance: { source: 'ctl.thermal configuration archive', t: at(141, 15, 20), note: 'Rebaselined after WO-3317 radiator retrofit; approved R. Tanaka.' },
+  });
+
+  for (const [k, trip, note] of [['a', 60, 'Loop A baseline, power conversion and machinery.'], ['c', 60, 'Loop C baseline, habitat and life support.'], ['d', 60, 'Loop D baseline, garden and fabrication.']]) {
+    baseline({
+      id: 'records.thermal_loop_' + k + '.baseline', type: 'THM_CFG', title: 'Thermal loop ' + k.toUpperCase() + ' controller baseline', category: 'config',
+      target: { code: 'THM_CTL', version: 1, device: 'thermal.controller_' + k },
+      data: () => ({ pump_speed: Q('FRACTION', 80), setpoint: Q('TEMPERATURE', 16, 'degC'), high_temp_trip: Q('TEMPERATURE', trip, 'degC'), trip_enabled: true, mode: 'regulate' }),
+      provenance: { source: 'ctl.thermal configuration archive', t: at(96, 11, 0), note: note + ' Commissioning value, unchanged since D96.' },
+    });
+  }
+  // Note: further baselines are reference data for the player (read at information terminals); no installed procedure transfers them.
+  baseline({
+    id: 'records.power.eclipse_profile', type: 'PWR_CFG', title: 'Power management baseline · eclipse season', category: 'config',
+    target: { code: 'PWR_CTL', version: 1, device: 'ctl.power' },
+    data: () => ({ shed_soc: Q('FRACTION', 25), fc_mode: 'auto', store_a: { charge_limit: Q('FRACTION', 90), priority: 1 }, store_b: { charge_limit: Q('FRACTION', 90), priority: 2 }, eclipse_charge_limit: Q('FRACTION', 95) }),
+    provenance: { source: 'ctl.power configuration archive', t: at(180, 9, 0), note: 'Eclipse season profile, R. Tanaka.' },
+  });
+  baseline({
+    id: 'records.eclss.baseline', type: 'ATM_CFG', title: 'ECLSS-A baseline', category: 'config',
+    target: { code: 'ATM_CTL', version: 1, device: 'lss.eclss_a' },
+    data: () => ({ o2_setpoint: Q('FRACTION', 24), pressure_setpoint: Q('PRESSURE', 88), fan_speed: Q('FRACTION', 60), unit_mode: 'auto' }),
+    provenance: { source: 'ctl.lifesupport configuration archive', t: at(150, 14, 0), note: 'L. Castillo.' },
+  });
+  baseline({
+    id: 'records.water.baseline', type: 'WTR_CFG', title: 'Water plant baseline', category: 'config',
+    target: { code: 'WTR_CTL', version: 1, device: 'water.controller' },
+    data: () => ({ irrigation_rate: Q('FLOW', 26), irrigation_mode: 'auto', misting_schedule: 'dawn' }),
+    provenance: { source: 'ctl.water configuration archive', t: at(162, 10, 0), note: 'Misting changed to dawn on D162 (D. Mensah, G. Rossi).' },
+  });
+  baseline({
+    id: 'records.lighting.crop_baseline', type: 'LGT_CFG', title: 'Crop and area lighting baseline', category: 'config',
+    target: { code: 'LGT_CTL', version: 1, device: 'lighting.crop_bays' },
+    data: () => ({ crop_bays: { schedule: 'crop_16h', level: Q('FRACTION', 100) }, core: { schedule: 'always', level: Q('FRACTION', 70) }, garden: { schedule: 'night_only', level: Q('FRACTION', 60) }, ring: { schedule: 'ship_day', level: Q('FRACTION', 80) } }),
+    provenance: { source: 'ctl.lighting configuration archive', t: at(170, 8, 0), note: 'F. Ribeiro.' },
+  });
+  baseline({
+    id: 'records.receiver_b.config', type: 'RX_CFG', title: 'Receiver B configuration', category: 'config',
+    target: { code: 'COM_RX', version: 1, device: 'comms.receiver_b' },
+    data: () => ({ band: 'Ka-2' }),
+    provenance: { source: 'ctl.comms configuration archive', t: at(177, 11, 0), note: 'Set when relay A forward traffic moved to receiver B (WO-3342), J. Moreau.' },
+  });
+
+  // ============================================================ SCENARIO (FLIGHT consumes)
+  // Note: schema per FLIGHT (notes/ops-requests.md 19:50); `expect` lists the ids the seeded outcome is tuned to damage (tests only), `expectDetail` says how.
+  content.scenario = {
+    id: 'scn.opening_debris',
+    seed: 30031,
+    events: [
+      {
+        // Note: E-004: world t=1 is D214 10:05:00 on the 10:04:59 run epoch.
+        id: 'evt.debris_s4', t: 1, kind: 'debris', zone: 'ext.ring.s4',
+        footprint: { pos: [212.0, -47], radiusM: 6 },
+        // Note: FLIGHT-tuned geometry (requests 20:30): a 30 mm, ~40 g primary, below the ~10 cm radar threshold, so undetectable in advance.
+        fragments: 520, sizeMm: [0.5, 30], largestMm: 30, velocityKms: 10, energyJ: 2.16e6, detectable: false, durationS: 0.4,
+        note: 'One 30 mm fragment strikes the sector 4 service conduit bumper and breaks up into a dense secondary spray over both loop B control-link slots and radiator set B.',
+        expect: ['mod.link_b', 'mod.link_b2', 'thermal.radiator_b', 'power.cb.s4.hull', 'thermal.controller_b', 'bnd.hull_door_4'],
+        expectDetail: { destroyed: ['mod.link_b', 'mod.link_b2'], punctured: ['thermal.radiator_b'], tripped: ['power.cb.s4.hull'], brownout: ['thermal.controller_b'], blockedBySupply: ['bnd.hull_door_4'] },
+      },
+    ],
+  };
+
+  // ============================================================ COMMS PACKAGES
+  // Note: titles name the frames a package carries; SERVICES prefixes "[partial NN %]" only when a transfer was interrupted.
+  const PACKAGES = [
+    {
+      title: 'RX · relay A forward · frames 1, 2, 5 of 11',
+      sizeMB: 41.6,
+      body: P([
+        'ROUTING   buoy gateway G-2 → relay A forward · block 7F-0412',
+        'ORIGIN    endpoint 7F (not in ship registry)',
+        'FRAMES    1, 2, 5 of 11 received · 3, 4 missing at relay',
+        'FORMAT    Endurance science archive frame, revision 6',
+        '',
+        'FRAME 1   index header',
+        '  set name        CALLIOPE-3 / THALIA LIMB SERIES',
+        '  requested by    P. IONESCU · request R-0931 · D203 22:40',
+        '  delivery        by relay, on schedule',
+        '',
+        'FRAME 2   plate list (excerpt)',
+        '  TL-118  Thalia south limb   exposure 40 s   D204',
+        '  TL-119  Thalia south limb   exposure 40 s   D205',
+        '  TL-120  Thalia south limb   exposure 40 s   D209',
+        '',
+        'FRAME 5   operator note (text, truncated at relay)',
+        '  "…same position on all three plates. It is not on our side of the',
+        '  optics. Asked Julien to hold the next window for the full set and',
+        '  to keep the relay forward open. If this arrives after we',
+      ]),
+    },
+    {
+      title: 'RX · relay A forward · frames 3, 4, 6 of 11',
+      sizeMB: 58.2,
+      body: P([
+        'ROUTING   buoy gateway G-2 → relay A forward · block 7F-0413',
+        'ORIGIN    endpoint 7F (not in ship registry)',
+        'FRAMES    3, 4, 6 of 11 received',
+        '',
+        'FRAME 3   plate TL-120, reduced',
+        '  target   Thalia south limb, 1.8 px above terminator',
+        '  source   point, unresolved, steady over 40 s',
+        '  spectrum narrow emission at 1.42 GHz band edge, not thermal',
+        '',
+        'FRAME 4   relay A housekeeping',
+        '  forward queue   3 blocks held for Endurance since D210 03:10',
+        '  retries         Endurance receiver B did not acknowledge',
+        '',
+        'FRAME 6   crew message header only (body not in this set)',
+        '  from     A. OKAFOR',
+        '  to       ALL HANDS · copy Haven D',
+        '  subject  "Tonight, briefing room. Bring the children."',
+        '  sent     D209 20:12',
+      ]),
+    },
+    {
+      title: 'RX · relay A forward · frames 7, 8 of 11',
+      sizeMB: 37.9,
+      body: P([
+        'ROUTING   buoy gateway G-2 → relay A forward · block 7F-0414',
+        'ORIGIN    endpoint 7F (not in ship registry)',
+        'FRAMES    7, 8 of 11 received · 9 corrupt (CRC)',
+        '',
+        'FRAME 7   docking port log extract',
+        '  port B   cycle requested   D210 03:02   by ctl.docking (local)',
+        '  port B   inner hatch open  D210 03:05',
+        '  port B   outer hatch       no record',
+        '',
+        'FRAME 8   dosimetry summary, Haven A badges',
+        '  badges read           26 of 26 adult',
+        '  last read             D210 02:58',
+        '  dose since D209 18:00 within normal range',
+        '',
+        'FRAME 9   unreadable',
+      ]),
+    },
+    {
+      title: 'RX · relay A forward · frames 10, 11 of 11',
+      sizeMB: 22.4,
+      body: P([
+        'ROUTING   buoy gateway G-2 → relay A forward · block 7F-0415',
+        'ORIGIN    endpoint 7F (not in ship registry)',
+        'FRAMES    10, 11 of 11 received · 9 still missing',
+        '',
+        'FRAME 10  schedule (text)',
+        '  window     every relay pass while geometry permits',
+        '  listen     receiver B, band Ka-2',
+        '  reply      not requested',
+        '',
+        'FRAME 11  closing block',
+        '  "Frame 9 will be repeated."',
+        '  signature field present · signature key not in ship keyring',
+      ]),
+    },
+  ];
+  // Note: after the authored set, later contacts carry only the relay carrier and a repeat index; content never invents a completed story.
+  content.packageFor = (n) => {
+    const i = Math.max(0, Math.floor(n || 0));
+    if (i < PACKAGES.length) return Object.assign({ index: i }, PACKAGES[i]);
+    return { index: i, title: 'RX · relay A forward · carrier and index only', sizeMB: 0.4, body: P(['ROUTING   relay A forward', 'ORIGIN    endpoint 7F (not in ship registry)', 'FRAMES    none queued · index repeats block 7F-0415', 'NOTE      frame 9 repeat not present in this pass']) };
+  };
+  content.packageCount = PACKAGES.length;
+
+  // ============================================================ OBSERVATION TEXTS
+  // Note: targets per FLIGHT: calliope_day, calliope_night, aurora, rings, thalia, relay_a, deep_field, solar_corona (+ ring_s4, debris); ctx = {t, instrument, durationS, quality 0..1, pointingDeg, snr, orbitPhaseDeg, inEclipse}.
+  const OBS = {
+    thalia: (c) => ({ title: 'Thalia · visible and near-IR', body: P(['Disk resolved, ' + c.phase + '. Cratered highlands; dark smooth plain across the southern hemisphere.', 'South limb: ' + (c.q > 0.55 ? 'faint point source 1.8 px above the terminator, steady over the exposure. Position agrees with plate TL-120 (D209) within 0.3 px. Not present on the calibration star frames taken before and after.' : c.q > 0.3 ? 'possible point source near the terminator, at the noise limit. Position uncertain by several pixels.' : 'nothing above noise at this exposure and pointing error.'), c.foot]) }),
+    calliope_day: (c) => ({ title: 'Calliope-3 · day side survey strip', body: P(['Cloud bands at 20–35° N; a storm cell over the western ocean about 900 km across.', 'Sea glint 12° off the subsolar point. Island arc along the equator, no change against archive plates.', c.q > 0.5 ? 'Ocean colour: chlorophyll-like absorption band along the eastern shelf, stronger than the D180 archive plate.' : 'Colour channels saturated by glint; no ocean colour retrieval.', c.foot]) }),
+    calliope_night: (c) => ({ title: 'Calliope-3 · night side', body: P(['Lightning flicker in the western storm cell, 3–6 flashes per second.', c.q > 0.5 ? 'Bioluminescent patches along the eastern shelf, pulsing with a period of about 40 min. Pattern matches the D196 lab note (N. Petrova).' : 'Faint diffuse glow along the eastern shelf; period not resolved in this exposure.', c.foot]) }),
+    aurora: (c) => ({ title: 'Calliope-3 · auroral oval', body: P(['Auroral oval visible over the south pole, green-dominated.', c.q > 0.5 ? 'Substorm brightening in the midnight sector during the exposure.' : 'Oval structure not resolved.', c.foot]) }),
+    rings: (c) => ({ title: 'Calliope-3 ring system', body: P(['Ring plane edge-on within 4°. Two gaps resolved in the outer ring.', 'No new clumps against the D150 archive.', c.foot]) }),
+    relay_a: (c) => ({ title: 'Relay A · optical tracking', body: P(['Relay A tracked; solar panels deployed; attitude nominal.', 'Beacon ' + (c.q > 0.4 ? 'steady, 1 Hz.' : 'not resolved.') + ' The forward queue state is not observable optically.', c.foot]) }),
+    deep_field: (c) => ({ title: 'Deep field · calibration', body: P(['Field derotator tracking. Photometric calibration within 0.02 mag.', 'No transient detected in the field.', c.foot]) }),
+    solar_corona: (c) => ({ title: 'Solar corona · occulted', body: P(['Corona imaged at planet limb occultation.', c.q > 0.5 ? 'One streamer on the east limb; no coronal mass ejection in progress.' : 'Streamer structure below noise.', 'Space-weather forecasts use ENV_MON particle data, not this image.', c.foot]) }),
+    ring_s4: (c) => ({ title: 'Lower hull sector 4 · exterior imaging', body: P(['Radiator panel group B: impact craters on panels B2 and B4, frozen vapour plume at the B4 edge.', 'Service conduit cover: two perforations over the slot bay (main and backup control-link slots of loop B).', 'Hull service door 4: closed.', c.foot]) }),
+    debris: (c) => ({ title: 'Debris survey · along-track', body: P(['No object above the 10 cm radar threshold within 300 km along track.', 'Sub-centimetre fragments are below the detection limit of this instrument.', c.foot]) }),
+  };
+  OBS.calliope_3 = OBS.calliope = (c) => (c.dark ? OBS.calliope_night(c) : OBS.calliope_day(c));
+  OBS.star_field = OBS.deep_field;
+  content.observation = (target, ctx = {}) => {
+    const key = String(target || '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    const fn = OBS[key];
+    const durS = ctx.durationS !== undefined ? ctx.durationS : O.isQty(ctx.duration) ? ctx.duration.v : ctx.duration;
+    const dur = Number.isFinite(durS) ? O.fmtNum(durS) + ' s' : '—';
+    const q = Number.isFinite(ctx.quality) ? ctx.quality : ctx.quality === 'bad' ? 0.1 : 0.8;
+    const pe = Number.isFinite(ctx.pointingDeg) ? O.fmtNum(ctx.pointingDeg) + ' deg' : '—';
+    const snr = Number.isFinite(ctx.snr) ? ' · SNR ' + O.fmtNum(ctx.snr) : '';
+    const c = { q, dark: !!ctx.inEclipse, phase: ctx.phase || 'waxing gibbous', foot: 'Exposure ' + dur + ' · pointing error ' + pe + snr + ' · instrument ' + (ctx.instrument || 'observatory main') + (Number.isFinite(ctx.t) ? ' · ' + O.clock.fmt(ctx.t) : '') };
+    if (!fn) return { title: 'Observation · ' + (target || 'unspecified'), body: 'No catalogued target description. Raw frames stored. ' + c.foot };
+    return fn(c);
+  };
+
+  // ============================================================ NARRATIVE RECORDS
+  const RECORDS = [];
+  const rec = (d) => { RECORDS.push(d); return d; };
+
+  // ------------------------------------------------------------ crew roster (30)
+  // Note: names match the crew list used by 36-screens.js; children are counted in the 30 aboard.
+  const CREW = [
+    ['A. Okafor', 'Adaeze Okafor', 'Mission Commander', 1, 'H-01', 'Okafor/Obi'],
+    ['M. Lindqvist', 'Maja Lindqvist', 'Flight Director', 2, 'H-02', ''],
+    ['R. Tanaka', 'Ren Tanaka', 'Power & Thermal Engineer', 3, 'H-03', ''],
+    ['S. Haddad', 'Samir Haddad', 'Medical Officer', 4, 'H-04', 'Haddad/Farouk'],
+    ['J. Moreau', 'Julien Moreau', 'Communications Engineer', 5, 'H-05', ''],
+    ['L. Castillo', 'Lucía Castillo', 'ECLSS Engineer', 1, 'H-06', ''],
+    ['K. Nakamura', 'Kenji Nakamura', 'Robotics Lead', 2, 'H-07', ''],
+    ['E. Brandt', 'Elke Brandt', 'Structures & Pressure Engineer', 3, 'H-08', ''],
+    ['P. Ionescu', 'Petra Ionescu', 'Astronomer', 4, 'H-09', ''],
+    ['D. Mensah', 'Daniel Mensah', 'Biosphere Biologist', 5, 'H-10', ''],
+    ['T. Varga', 'Tamás Varga', 'Fabrication Technician', 1, 'H-11', ''],
+    ['N. Petrova', 'Nadia Petrova', 'Planetary Oceanographer', 2, 'H-12', ''],
+    ['H. Kowalski', 'Hanna Kowalski', 'Navigation & Attitude', 3, 'H-13', ''],
+    ['Y. Chen', 'Yun Chen', 'Microbiologist', 4, 'H-14', ''],
+    ['F. Ribeiro', 'Filipe Ribeiro', 'Crop Systems', 5, 'H-15', 'Ribeiro/Silva'],
+    ['I. Sorensen', 'Ingrid Sørensen', 'Data Systems', 1, 'H-16', 'Sørensen/Eriksen'],
+    ['B. Adeyemi', 'Bola Adeyemi', 'Teleoperations', 2, 'H-17', ''],
+    ['C. Duval', 'Camille Duval', 'Nurse · EVA Medic', 3, 'H-18', ''],
+    ['G. Rossi', 'Giulia Rossi', 'Water Systems', 4, 'H-19', ''],
+    ['V. Kaur', 'Vikram Kaur', 'Reactor & Propulsion', 5, 'H-20', ''],
+    ['O. Walsh', 'Owen Walsh', 'Logistics & Stores', 1, 'H-21', ''],
+    ['Z. Aziz', 'Zainab Aziz', 'Chemist', 2, 'H-22', 'Haddad/Farouk'],
+    ['U. Kimura', 'Ume Kimura', 'Teacher · Counsellor', 3, 'H-23', ''],
+    ['W. Hale', 'William Hale', 'Docking & Hull Access', 4, 'H-24', ''],
+    ['Q. Laurent', 'Quentin Laurent', 'Geophysicist', 5, 'H-25', 'Ribeiro/Silva'],
+    ['X. Novak', 'Xenia Novak', 'Electronics Technician', 1, 'H-26', 'Sørensen/Eriksen'],
+    ['A. Silva', 'Ana Silva', 'child, age 11', 0, 'F-02', 'Ribeiro/Silva'],
+    ['M. Farouk', 'Mira Farouk', 'child, age 8', 0, 'F-01', 'Haddad/Farouk'],
+    ['R. Eriksen', 'Rune Eriksen', 'child, age 14', 0, 'F-03', 'Sørensen/Eriksen'],
+    ['S. Obi', 'Sola Obi', 'child, age 6', 0, 'H-01', 'Okafor/Obi'],
+  ];
+  content.CREW = CREW.map(([short, name, role, section, cabin, family], i) => ({ short, name, role, section, cabin, family, badge: 'DB-' + String(101 + i) }));
+  const ALL_STORES = (t) => [{ store: 'store.datahall_a', t }, { store: 'store.ops_servers', t }, { store: 'store.havend', t }, { store: 'store.haven_a', t }];
+  const REPL = (t) => [{ store: 'store.datahall_a', t }, { store: 'store.havend', t }];
+  const OPSR = (t) => [{ store: 'store.ops_servers', t }, { store: 'store.havend', t }];
+  const ONE = (store, t) => [{ store, t }];
+  const pad = (x, n) => String(x).padEnd(n);
+  rec({
+    id: 'records.crew.roster', type: 'ROSTER', title: 'Crew roster · Endurance', category: 'roster', evidence: false,
+    location: 'Home Core · Haven A', readAt: ['info.haven', 'info.medical', 'term.ops.main', 'term.ops.alt'],
+    provenance: { source: 'ship personnel register', t: at(201, 9, 0), note: 'Last edit D201 (cabin change, U. Kimura). Register does not record presence.' },
+    copies: ALL_STORES(at(201, 9, 0)),
+    data: { crew: content.CREW, text: ['CREW ROSTER · 30 ABOARD AT LAST REGISTER EDIT (D201)', '', pad('NAME', 18) + pad('ROLE', 32) + pad('WATCH', 7) + pad('CABIN', 7) + 'FAMILY', ...content.CREW.map((c) => pad(c.name, 18) + pad(c.role, 32) + pad(c.section ? 'S' + c.section : '—', 7) + pad(c.cabin, 7) + (c.family || '')), '', 'Register fields: name, role, watch section, cabin, household. Presence is not a register field.'].join('\n') },
+  });
+
+  // ------------------------------------------------------------ schedules (still running, still naming absent crew)
+  const sectionNames = (k) => content.CREW.filter((c) => c.section === k).map((c) => c.short).join(', ');
+  rec({
+    id: 'records.schedule.ops_watch', type: 'SCHEDULE', title: 'Operations watch schedule · rotation R-7', category: 'schedule', evidence: false,
+    location: 'Operations Centre · OPERATIONS', readAt: ['term.ops.main', 'term.ops.alt', 'info.haven'],
+    provenance: { source: 'ctl.ops watch planner', t: at(200, 12, 0), note: 'Rotation R-7 generated D200; repeats every 5 days until replaced.' },
+    copies: OPSR(at(200, 12, 0)),
+    data: { rotation: [1, 2, 3, 4, 5].map((k) => ({ section: k, members: sectionNames(k) })), text: ['WATCH ROTATION R-7 · three watches per ship day · two on console, others on call', '', 'WATCH  06:00–14:00  14:00–22:00  22:00–06:00', 'day 1  S1           S2           S3', 'day 2  S4           S5           S1', 'day 3  S2           S3           S4', 'day 4  S5           S1           S2', 'day 5  S3           S4           S5', '', ...[1, 2, 3, 4, 5].map((k) => 'S' + k + '  ' + sectionNames(k)), '', 'Rotation day 1 = D200. The planner continues the rotation until a new one is issued.', 'Handover acknowledgements since D210 06:00: none.'].join('\n') },
+  });
+  rec({
+    id: 'records.schedule.briefing_room', type: 'SCHEDULE', title: 'BRIEFING room bookings', category: 'schedule', evidence: true,
+    location: 'Operations Centre · BRIEFING', readAt: ['term.ops.main', 'term.ops.alt'],
+    provenance: { source: 'Ops Centre room booking panel', t: at(209, 20, 14), note: 'Booking panel log.' },
+    copies: ONE('store.ops_servers', at(209, 20, 14)),
+    data: { text: ['BRIEFING · BOOKINGS', '', 'D207 09:00–10:00  weekly ops review          M. Lindqvist', 'D208 15:00–16:30  R-0931 plate review        P. Ionescu', 'D209 11:00–11:30  port B log review         W. Hale', 'D209 21:00–23:00  ALL HANDS                 A. Okafor   booked D209 20:14', 'D210 09:00–10:00  weekly ops review          M. Lindqvist   (recurring)', 'D217 09:00–10:00  weekly ops review          M. Lindqvist   (recurring)'].join('\n') },
+  });
+  rec({
+    id: 'records.schedule.medical_checks', type: 'SCHEDULE', title: '28-day medical check calendar', category: 'schedule', evidence: false,
+    location: 'Home Core · Medical Centre', readAt: ['info.medical'],
+    provenance: { source: 'clinic scheduler', t: at(199, 8, 30), note: 'Hearing screening added D199.' },
+    copies: ONE('store.medical', at(199, 8, 30)),
+    data: { text: ['28-DAY CHECKS · DUE LIST (scheduler view)', '', 'Checks are due 28 days after the last recorded examination.', 'Due dates on or before today are shown as OVERDUE by the scheduler.', '', 'D214  R. Tanaka · C. Duval · Q. Laurent', 'D215  A. Okafor · S. Obi (paediatric)', 'D216  N. Petrova · H. Kowalski', 'D218  M. Lindqvist · G. Rossi · A. Silva (paediatric)', 'D220  J. Moreau · Y. Chen · U. Kimura', 'D222  remaining crew per record', '', 'Added D199: hearing screening (audiogram, 125–8000 Hz) at every check.'].join('\n') },
+  });
+  rec({
+    id: 'records.schedule.learning_room', type: 'SCHEDULE', title: 'Learning room timetable', category: 'schedule', evidence: false,
+    location: 'Home Core · learning room', readAt: ['info.haven'],
+    provenance: { source: 'learning room panel', t: at(198, 17, 0), note: 'Posted by U. Kimura.' },
+    copies: ONE('store.haven_a', at(198, 17, 0)),
+    data: { text: ['LEARNING ROOM · WEEK PLAN (repeats)', '', '08:30  maths               Ana, Rune         U. Kimura', '08:30  reading             Mira, Sola        C. Duval', '10:00  garden science      all               D. Mensah (Wednesdays in the garden)', '11:00  orbital mechanics   Rune              H. Kowalski', '13:30  art · music         all               U. Kimura', '15:00  free study / library', '', 'Friday: Rune presents his Thalia project at the observatory.'].join('\n') },
+  });
+  rec({
+    id: 'records.schedule.galley', type: 'SCHEDULE', title: 'Galley rota and meal times', category: 'schedule', evidence: false,
+    location: 'Crew Commons · GALLEY', readAt: ['info.haven'],
+    provenance: { source: 'galley panel', t: at(205, 7, 0), note: 'Rota week 30.' },
+    copies: ONE('store.haven_a', at(205, 7, 0)),
+    data: { text: ['GALLEY · MEALS 07:00 · 12:30 · 19:00', '', 'Rota week 30: T. Varga, O. Walsh (breakfast) · G. Rossi, F. Ribeiro (lunch) · Z. Aziz, U. Kimura (dinner)', 'Cold room draw since D210: none. Harvest intake continues (crop calendar).'].join('\n') },
+  });
+
+  // ------------------------------------------------------------ logs
+  rec({
+    id: 'records.log.ops_watch', type: 'LOG', title: 'Operations watch log (last entries)', category: 'log', evidence: true,
+    location: 'Operations Centre · OPERATIONS', readAt: ['term.ops.main', 'term.ops.alt'],
+    provenance: { source: 'Ops main console watch log', t: at(210, 2, 10), note: 'No entries after D210 02:10.' },
+    copies: OPSR(at(210, 2, 10)),
+    data: { text: [
+      'D209 06:02  handover, relief on time. Nothing outstanding.                L. Castillo',
+      'D209 11:40  port B log review held. Sequencer self-test passes; cause of the D206 cycle not found.   W. Hale',
+      'D209 14:00  handover. Relay A pass 15:20 planned, receiver B.             H. Kowalski',
+      'D209 15:38  relay A pass complete, 3 blocks 7F received, passed to J. Moreau.   H. Kowalski',
+      'D209 20:14  all-hands booked 21:00 by commander. Console to stay manned.   M. Lindqvist',
+      'D209 22:00  handover S2 → S3. Commander asked the watch to join the briefing by link.   M. Lindqvist',
+      'D209 23:52  all crew checked in at Haven A board. Reason given: precaution. No radiation event on ENV_MON.   E. Brandt',
+      'D210 01:30  all stations nominal. Relay A pass 03:20 forecast.            E. Brandt',
+      'D210 02:10  watch remains at Haven A per commander. Ops console on remote from Haven A. Relief 06:00: S4.   E. Brandt',
+    ].join('\n') },
+  });
+  rec({
+    id: 'records.log.haven_a_checkin', type: 'LOG', title: 'Haven A check-in board', category: 'log', evidence: true,
+    location: 'Home Core · Haven A (shelter commons)', readAt: ['info.haven'],
+    provenance: { source: 'Haven A check-in board', t: at(209, 23, 50), note: 'Board state as last written.' },
+    copies: ONE('store.haven_a', at(209, 23, 50)),
+    data: { text: ['HAVEN A · CHECK-IN', '', 'D209 23:41  30 / 30 checked in', ...content.CREW.map((c) => '  ' + pad(c.short, 14) + 'IN   D209 ' + ['23:04', '23:07', '23:12', '23:15', '23:18', '23:21', '23:24', '23:28', '23:31', '23:33', '23:36', '23:38', '23:41'][content.CREW.indexOf(c) % 13]), '', 'Check-out entries: none.', 'Dosimeter chargers: 26 badges docked D210 02:58, removed D210 03:00.'].join('\n') },
+  });
+  rec({
+    id: 'records.log.docking_ports', type: 'LOG', title: 'Docking port log (spindle)', category: 'log', evidence: true,
+    location: 'Hull Access', readAt: ['term.ops.main', 'term.ops.alt'],
+    provenance: { source: 'docking.sequencer', t: at(210, 3, 6), note: 'Sequencer event log.' },
+    copies: OPSR(at(210, 3, 6)),
+    data: { text: [
+      'D198 14:10  port A  cycle  requested term.docking.prog   W. Hale   shuttle systems check',
+      'D206 02:40  port B  inner hatch open   requesting console: none recorded',
+      'D206 02:44  port B  inner hatch closed',
+      'D207 10:00  rule: port cycles need two signatures (W. Hale, A. Okafor)',
+      'D210 03:02  port B  cycle requested   ctl.docking (local)   signatures: 2 (codes not in personnel register)',
+      'D210 03:05  port B  inner hatch open',
+      'D210 03:05  port B  outer hatch  —  no record',
+      'D210 03:31  port B  inner hatch closed (auto, timeout)',
+      '',
+      'Shuttle at port A: docked, powered down, last flight D131.',
+    ].join('\n') },
+  });
+  rec({
+    id: 'records.log.comms_rx', type: 'LOG', title: 'Comms reception log · relay A forward', category: 'comms', evidence: true,
+    location: 'Operations Centre · COMMS', readAt: ['term.ops.main', 'term.ops.alt'],
+    provenance: { source: 'ctl.comms reception log', t: at(210, 3, 8), note: 'Marked restricted by J. Moreau D208; not replicated.' },
+    copies: ONE('store.ops_servers', at(210, 3, 8)),
+    data: { text: [
+      'D177 09:12  receiver A front-end fault; relay A forward moved to receiver B',
+      'D201 04:30  relay A pass · 1 block from endpoint 7F (not in registry) · 2.1 MB · archived records.incoming',
+      'D205 16:02  relay A pass · 2 blocks 7F · 18.4 MB',
+      'D208 11:47  relay A pass · 4 blocks 7F · 96.0 MB',
+      'D208 13:20  blocks 7F-0101…0107 moved to store.labs (J. Moreau) and deleted from records.incoming',
+      'D209 15:38  relay A pass · 3 blocks 7F · 61.3 MB · passed to J. Moreau, not archived',
+      'D210 03:08  receiver B commanded to standby from the Ops main console (remote session, Haven A)',
+      'D210 03:20  relay A pass · no reception (receiver standby)',
+    ].join('\n') },
+  });
+  // Note: G-2 deployment record; ordinary replication from the Ops servers (RECORDS §2), written long before the restricted period.
+  rec({
+    id: 'records.log.buoy_g2_deploy', type: 'LOG', title: 'Deployment record · buoy gateway G-2 (entry probe EP-4)', category: 'comms', evidence: false,
+    location: 'Operations Centre · COMMS', readAt: ['term.ops.main', 'term.ops.alt', 'info.labs'],
+    provenance: { source: 'ctl.comms endpoint registry (commissioning entry)', t: at(150, 6, 30), note: 'Written at commissioning; replicated to data hall A and Haven D.' },
+    copies: [{ store: 'store.ops_servers', t: at(150, 6, 30) }, { store: 'store.datahall_a', t: at(150, 6, 35) }, { store: 'store.havend', t: at(150, 6, 45) }],
+    data: { text: [
+      'DEPLOYMENT RECORD · MOORED BUOY GATEWAY G-2 · ENTRY PROBE EP-4',
+      '',
+      'D149 20:10  EP-4 (entry probe kit, aeroshell 4 of 6) closed out: buoy gateway G-2, 90 m mooring, acoustic modem   J. Moreau, W. Hale',
+      'D149 22:30  EP-4 released from the hangar probe rail · deorbit burn nominal   W. Hale',
+      'D150 00:41  entry interface (predicted) · buoy autonomous from here',
+      'D150 06:10  first relay A pass over G-2 · buoy log: splashdown 01:09, anchor set 01:36, float collar up, mast raised   B. Adeyemi',
+      'D150 06:10  site: eastern continental shelf, 15.0° N, water depth 64 m · watch circle 20 m · position fixed',
+      'D150 06:12  link check: G-2 radio closes to relay A (6 dB margin at the 15° mask) · direct to Endurance: no signal, as designed   J. Moreau',
+      'D150 06:20  acoustic modem on by command · shelf channel open · floats F-1…F-9 (EP-3, D146) forwarding stored profiles   N. Petrova',
+      'D150 06:30  G-2 entered in the ship registry as endpoint 1A, floats as 21–29 · gateway commissioned   J. Moreau, M. Lindqvist',
+    ].join('\n') },
+  });
+  rec({
+    id: 'records.log.maintenance', type: 'LOG', title: 'Maintenance work orders (extract)', category: 'log', evidence: false,
+    location: 'Fabrication Hall', readAt: ['term.ops.main', 'term.ops.alt'],
+    provenance: { source: 'maintenance planner', t: at(206, 16, 0), note: '' },
+    copies: REPL(at(206, 16, 0)),
+    data: { text: [
+      'DW-0317  D137       design waiver DW-0317-04: loop B main + backup control links co-routed (single hull pass RP-4) · separation deferred to refit   R. Tanaka, M. Lindqvist',
+      'WO-3317  D138–D141  radiator group B retrofit, sector 4 · controller B relocated to rack T-2 · links comms.service_connection_b / _b2 via exterior conduit   R. Tanaka, T. Varga',
+      'WO-3342  D177       receiver A front-end fault · spare front-end ordered from fab queue (not started)',
+      'WO-3350  D188       CL-2 link module bench-tested and stocked in locker B for comms.service_connection_b   T. Varga',
+      'WO-3361  D199       acoustic survey home core / Haven A for reported low tone · no machinery source found   E. Brandt',
+      'WO-3366  D206       port B sequencer self-test · pass   W. Hale',
+    ].join('\n') },
+  });
+  // Note: in-world evidence of the common-mode risk: the dated waiver that let both loop B links share one conduit.
+  rec({
+    id: 'records.design.dw_0317_04', type: 'DESIGN_WAIVER', title: 'Design waiver DW-0317-04 · loop B control link separation', category: 'design', evidence: false,
+    location: 'Machine Hall 1 · engineering office', readAt: ['term.ops.main', 'term.ops.alt', 'doc.thermal'],
+    provenance: { source: 'engineering change register (WO-3317 package)', t: at(137, 15, 40), note: 'Approved before the D138 retrofit start; not revisited since.' },
+    copies: REPL(at(137, 15, 40)),
+    data: { text: [
+      'DESIGN WAIVER DW-0317-04 · D137 15:40',
+      'SUBJECT   thermal.controller_b control links after relocation to rack T-2 (WO-3317)',
+      'RULE      control links of a field controller shall take separate routes (ENG-STD-12 4.3)',
+      'DEVIATION main link comms.service_connection_b and backup link comms.service_connection_b2',
+      '          share the sector 4 exterior service conduit, slots 1 m apart',
+      'REASON    the radiator-root penetration RP-4 is the only hull pass for loop B control cabling;',
+      '          a second penetration needs a hull cut that the retrofit window does not allow',
+      'RISK      an impact or fire in the conduit slot bay can disable both links at once;',
+      '          the controller keeps regulating on its held configuration, supervision is lost',
+      '          until a link is replaced by robot (spares: locker B, locker C)',
+      'EXPIRY    next refit (second penetration, separate backup route)',
+      'APPROVED  R. Tanaka (thermal) · M. Lindqvist (flight director)',
+    ].join('\n') },
+  });
+  rec({
+    id: 'records.log.eclss_daily', type: 'LOG', title: 'ECLSS daily check log', category: 'log', evidence: false,
+    location: 'ECLSS-A · Air Revitalization', readAt: ['term.ops.main', 'term.ops.alt'],
+    provenance: { source: 'ctl.lifesupport eclss_daily_check', t: at(213, 6, 30), note: 'Automated check runs daily; sign-off field is manual.' },
+    copies: REPL(at(213, 6, 30)),
+    data: { text: ['D208 06:30  O2 24.1 %  CO2 0.31 kPa  RH 43 %  pass   signed L. Castillo', 'D209 06:30  O2 24.0 %  CO2 0.30 kPa  RH 42 %  pass   signed L. Castillo', 'D210 06:30  O2 24.1 %  CO2 0.27 kPa  RH 41 %  pass   sign-off pending (duty: L. Castillo)', 'D211 06:30  O2 24.2 %  CO2 0.24 kPa  RH 41 %  pass   sign-off pending (duty: L. Castillo)', 'D212 06:30  O2 24.2 %  CO2 0.21 kPa  RH 40 %  pass   sign-off pending (duty: L. Castillo)', 'D213 06:30  O2 24.3 %  CO2 0.20 kPa  RH 40 %  pass   sign-off pending (duty: L. Castillo)', '', 'Note (automated): CO2 trend below crew-occupied baseline since D210.'].join('\n') },
+  });
+  rec({
+    id: 'records.log.stores_audit', type: 'LOG', title: 'Spares vault audit D172', category: 'log', evidence: false,
+    location: 'Spares Vault · Deck −2', readAt: ['term.stores', 'term.stores.vault'],
+    provenance: { source: 'stores audit (O. Walsh)', t: at(172, 15, 0), note: 'Manual count.' },
+    copies: REPL(at(172, 15, 0)),
+    data: { text: ['AUDIT D172 · lockers A–D, Spares Vault', 'locker A  link_03 CL-2 present (recorded pass D90)', 'locker C  link_09 CL-2 present (recorded pass D97)', 'locker D  link_11 CL-2 present (recorded pass D102; reseated connector)', 'locker B  slot reserved for the WO-3350 module', 'coolant cartridges in stock (see item records)', 'Discrepancies: none.'].join('\n') },
+  });
+
+  // ------------------------------------------------------------ messages
+  rec({
+    id: 'records.msg.okafor_all_hands', type: 'MESSAGE', title: 'Message · A. Okafor to all hands, D209 20:12', category: 'message', evidence: true,
+    location: 'Operations Centre', readAt: ['term.ops.main', 'term.ops.alt', 'info.haven'],
+    provenance: { source: 'ship messaging', t: at(209, 20, 12), note: 'Header retained; body sent with retention "none".' },
+    copies: OPSR(at(209, 20, 12)),
+    data: { text: ['FROM     A. OKAFOR', 'TO       ALL HANDS · copy Haven D', 'SUBJECT  Tonight, briefing room. Bring the children.', 'SENT     D209 20:12', '', 'BODY     not retained (sender set retention: none)'].join('\n') },
+  });
+  rec({
+    id: 'records.msg.moreau_ionescu', type: 'MESSAGE', title: 'Message · J. Moreau to P. Ionescu, D208 13:25', category: 'message', evidence: true,
+    location: 'Science Wing · SCIENCE OFFICES', readAt: ['info.labs'],
+    provenance: { source: 'ship messaging', t: at(208, 13, 25), note: 'Marked restricted by sender.' },
+    copies: ONE('store.labs', at(208, 13, 25)),
+    data: { text: ['FROM     J. MOREAU', 'TO       P. IONESCU', 'SUBJECT  7F blocks', '', 'Petra — moved all 7F blocks to the lab store and cleared them from incoming. They are in our own archive frame format, rev 6, same as your plate sets. Your request number is in the index header of one of them. I have not sent anything with that number over the relay. Can we look together before the review? Not on the Ops servers please.', '— J.'].join('\n') },
+  });
+  rec({
+    id: 'records.msg.kimura_parents', type: 'MESSAGE', title: 'Message · U. Kimura to parents, D207 16:40', category: 'message', evidence: false,
+    location: 'Home Core · learning room', readAt: ['info.haven'],
+    provenance: { source: 'ship messaging', t: at(207, 16, 40), note: '' },
+    copies: ONE('store.haven_a', at(207, 16, 40)),
+    data: { text: ['FROM     U. KIMURA', 'TO       Okafor/Obi, Haddad/Farouk, Ribeiro/Silva, Sørensen/Eriksen', 'SUBJECT  sleep', '', 'Mira and Sola both told me today they were woken by "the humming" again, at the same time as last week. Ana says she hears nothing. Rune has started timing it and says it comes every forty minutes. I have asked Samir to include the children in the hearing screening. Please keep a note if yours wake.'].join('\n') },
+  });
+  rec({
+    id: 'records.msg.brandt_haddad', type: 'MESSAGE', title: 'Message · E. Brandt to S. Haddad, D199 18:05', category: 'message', evidence: false,
+    location: 'Home Core · Medical Centre', readAt: ['info.medical'],
+    provenance: { source: 'ship messaging', t: at(199, 18, 5), note: '' },
+    copies: ONE('store.medical', at(199, 18, 5)),
+    data: { text: ['FROM     E. BRANDT', 'TO       S. HADDAD', 'SUBJECT  acoustic survey WO-3361', '', 'Accelerometers on the core bulkheads and in Haven A for two nights. Nothing below 200 Hz above the usual pump and spin lines at the times people logged. If there is a tone it is not in the structure. Microphones in two cabins also flat. Sorry.'].join('\n') },
+  });
+  rec({
+    id: 'records.msg.rune_project', type: 'MESSAGE', title: 'Note · R. Eriksen, Thalia project draft', category: 'message', evidence: false,
+    location: 'Home Core · learning room', readAt: ['info.haven'],
+    provenance: { source: 'learning room tablet', t: at(208, 21, 30), note: 'Draft, not submitted.' },
+    copies: ONE('store.haven_a', at(208, 21, 30)),
+    data: { text: ['MY THALIA PROJECT (draft)', '', 'Thalia goes round Calliope-3 in 1 day 23 hours. Petra let me look at plate TL-119. There is a dot on the edge that is not a star because it moves with Thalia. Petra says it is probably a reflection in the telescope. I counted the hum at night: 01:20, 02:00, 02:40, 03:20. That is every 40 minutes. Mira hears it too. Mum does not.', '', 'TODO: ask Nadia if the glowing sea is also 40 minutes.'].join('\n') },
+  });
+
+  // ------------------------------------------------------------ medical (historical, never refreshed)
+  const MED = [
+    ['A. Okafor', 187, 'BP 124/80 · HR 62 · dose 30 d 6.1 mSv · audiogram normal'],
+    ['M. Lindqvist', 190, 'BP 118/74 · HR 58 · dose 30 d 5.8 mSv · audiogram normal'],
+    ['R. Tanaka', 186, 'BP 131/84 · HR 70 · dose 30 d 7.9 mSv (EVA D140) · —'],
+    ['S. Haddad', 201, 'BP 120/78 · HR 64 · dose 30 d 4.2 mSv · audiogram normal'],
+    ['J. Moreau', 192, 'BP 116/72 · HR 66 · dose 30 d 5.0 mSv · audiogram: notch at 125 Hz, both ears (D203)'],
+    ['N. Petrova', 188, 'BP 112/70 · HR 60 · dose 30 d 5.3 mSv · sleep log: wakes 01:20, 02:00'],
+    ['Y. Chen', 192, 'BP 119/77 · HR 68 · dose 30 d 4.9 mSv · quarantine exit exam Q1 D204: normal'],
+    ['U. Kimura', 192, 'BP 122/79 · HR 71 · dose 30 d 3.1 mSv · audiogram normal'],
+    ['P. Ionescu', 196, 'BP 117/75 · HR 76 · dose 30 d 5.6 mSv · sleep log: reports not sleeping; declined hypnotic'],
+    ['M. Farouk', 204, 'paediatric · height 128 cm · audiogram: notch at 125 Hz, both ears'],
+    ['S. Obi', 187, 'paediatric · height 116 cm · audiogram (D205): notch at 125 Hz, both ears'],
+    ['A. Silva', 190, 'paediatric · height 146 cm · audiogram (D205): normal'],
+    ['R. Eriksen', 196, 'paediatric · height 165 cm · audiogram (D206): normal'],
+  ];
+  rec({
+    id: 'records.medical.checks', type: 'MED_REC', title: 'Medical records · last recorded examinations', category: 'medical', evidence: true,
+    location: 'Home Core · Medical Centre', readAt: ['info.medical'],
+    provenance: { source: 'clinic record system', t: at(208, 17, 0), note: 'Values are as recorded at each examination; no examination has been recorded since D208. Marked restricted D205 (S. Haddad).' },
+    copies: ONE('store.medical', at(208, 17, 0)),
+    data: { text: ['LAST RECORDED EXAMINATION PER PERSON (extract)', 'Each line: name · date of examination · recorded values. Values are historical.', '', ...MED.map(([n, d, v]) => pad(n, 14) + 'D' + d + '  ' + v), '', 'Other crew: last examinations D186–D208, no findings recorded.', 'Audiogram summary (clinic, S. Haddad, D208): 125 Hz notch in 9 of 24 screened, including 2 of 4 children. Not consistent with noise exposure. Referred to nobody (no audiologist aboard).'].join('\n') },
+  });
+  rec({
+    id: 'records.medical.haddad_notes', type: 'MED_REC', title: 'Clinical notes · S. Haddad, D199–D209', category: 'medical', evidence: true,
+    location: 'Home Core · Medical Centre', readAt: ['info.medical'],
+    provenance: { source: 'clinic notes (S. Haddad)', t: at(209, 19, 40), note: 'Marked restricted by S. Haddad D202; not replicated.' },
+    copies: ONE('store.medical', at(209, 19, 40)),
+    data: { text: [
+      'D199  Six reports of a low tone at night, home core. Added hearing screening.',
+      'D202  Clinic board: 31 logged times. Times cluster at 40-min intervals from 00:40. Asked E. Brandt for structure data (none found).',
+      'D205  Audiograms: repeatable notch at 125 Hz in people who report the tone. No notch in those who do not. The notch is a threshold elevation, as if the ear were already listening to something there.',
+      'D207  Y. Chen asked whether SR-44 handling could explain it. Containment records say no exposure. I agree.',
+      'D208  Nadia\'s shelf glow and Rune\'s count share the 40-minute interval. Petra\'s dot does not pulse. I do not know what that means and I will not write down a guess.',
+      'D209  Adaeze has asked me to come to the briefing with the audiogram summary. Printed two copies.',
+    ].join('\n') },
+  });
+
+  // ------------------------------------------------------------ lab notebooks
+  rec({
+    id: 'records.lab.chen_sr44', type: 'LAB_NB', title: 'Lab notebook · Y. Chen · sample SR-44', category: 'lab', evidence: true,
+    location: 'Containment Suite · Deck −2', readAt: ['info.labs'],
+    provenance: { source: 'containment lab notebook (Y. Chen)', t: at(208, 18, 20), note: 'Marked restricted by Y. Chen D203.' },
+    copies: ONE('store.labs', at(208, 18, 20)),
+    data: { text: [
+      'D196  SR-44 received from ocean probe OP-3 ascent capsule, eastern shelf, 40 m depth. Glovebox G2.',
+      'D197  Filtrate: cells, 2–4 µm, membrane-bound, no nucleic acid signal with our kits.',
+      'D200  Culture in shelf-water medium under constant dark. Luminescence pulses, period 40 min ± 1.',
+      'D203  Entered Q1 after a glove breach alarm on G2 (glove intact on inspection).',
+      'D204  Released from Q1 early, exit exam normal. Sign-off by S. Haddad only (second signature missing).',
+      'D206  Culture period unchanged in constant conditions. Removed from medium into saline: pulses continue for 11 h.',
+      'D208  Period now 40 min 00 s ± 4 s across all flasks. Flasks were started days apart. They are in phase.',
+    ].join('\n') },
+  });
+  rec({
+    id: 'records.lab.petrova_shelf', type: 'LAB_NB', title: 'Lab notebook · N. Petrova · eastern shelf', category: 'lab', evidence: true,
+    location: 'Science Wing · SCIENCE OFFICES', readAt: ['info.labs'],
+    provenance: { source: 'planetary science notebook (N. Petrova)', t: at(207, 10, 0), note: '' },
+    copies: [{ store: 'store.labs', t: at(207, 10, 0) }, { store: 'store.datahall_a', t: at(206, 3, 0) }],
+    data: { text: [
+      'D180  Archive plate: shelf glow patchy, no period detected.',
+      'D196  Night pass: glow along the eastern shelf pulses. Period about 40 min. Float F-7 confirms light at 40 m depth.',
+      'D201  Period tightening. Float F-7 acoustic channel shows a line at 125 Hz during pulses.',
+      'D206  Float F-7 stopped reporting at 02:40. Last packet normal.',
+      'D207  Teleop (B. Adeyemi) cannot reach F-7 or OP-3. Relay path fine.',
+    ].join('\n') },
+  });
+  rec({
+    id: 'records.lab.aziz_blank', type: 'LAB_NB', title: 'Lab notebook · Z. Aziz · SR-44 chemistry', category: 'lab', evidence: false,
+    location: 'Science Wing · MICROSCOPY', readAt: ['info.labs'],
+    provenance: { source: 'chemistry notebook (Z. Aziz)', t: at(205, 14, 0), note: '' },
+    copies: [{ store: 'store.labs', t: at(205, 14, 0) }, { store: 'store.datahall_a', t: at(206, 3, 0) }],
+    data: { text: ['D198  SR-44 filtrate: salinity 3.4 %, dissolved silica high, trace iron.', 'D202  Luminescence spectrum peak 486 nm, narrow. No luciferin match in our library.', 'D205  Nothing further until Yun has more material.'].join('\n') },
+  });
+
+  // ------------------------------------------------------------ observatory
+  rec({
+    id: 'records.observatory.ionescu_log', type: 'OBS_LOG', title: 'Observing log · P. Ionescu · R-0931', category: 'observatory', evidence: true,
+    location: 'LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / IONESCU LOG', readAt: ['info.labs'],
+    provenance: { source: 'observatory log (P. Ionescu)', t: at(209, 16, 10), note: 'Plates and log marked restricted by P. Ionescu D205 (NOTICE-SCI-11); not replicated.' },
+    copies: ONE('store.observatory', at(209, 16, 10)),
+    data: { text: [
+      'CONSULT AT: LABS · SECTOR 2 : RING DECK / SCIENCE WING / SCIENCE OFFICES / INFO LABS',
+      'SOURCE: LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / IONESCU LOG',
+      'COPY HELD: Observatory plate and log store · no replicated copy',
+      '',
+      'D203  R-0931 opened: Thalia south limb, every opportunity, 40 s, same filter.',
+      'D204  TL-118. Point source 1.8 px above the terminator. Checked derotator ghost positions: not a ghost.',
+      'D205  TL-119. Same position relative to the limb. Thalia is half an orbit further on; the dot moved with it.',
+      'D205  Took all other programmes off the scope.',
+      'D208  Plate review with J. Moreau. The 7F index header quotes my request number R-0931 and lists TL-118, TL-119 and a TL-120 I had not taken.',
+      'D209  TL-120 taken 16:02. Same position. Frame matches the listing in the 7F header to the pixel, except the header came first.',
+    ].join('\n') },
+  });
+
+  // ------------------------------------------------------------ paper and local records (unique, in place)
+  rec({
+    id: 'records.paper.watch_rest_clipboard', type: 'NOTICE', title: 'Clipboard · WATCH REST', category: 'notice', evidence: true, medium: 'paper',
+    location: 'Operations Centre · WATCH REST', readAt: [],
+    provenance: { source: 'handwritten, unsigned', t: at(209, 22, 30), note: 'Paper; exists only here.' },
+    copies: [],
+    data: { text: ['(handwriting)', '', 'Briefing ended 22:20.', 'A. says: nobody is to go alone.', 'Children with us.', 'Haven A by midnight.', 'Leave the lights on.'].join('\n') },
+  });
+  rec({
+    id: 'records.paper.learning_room_drawing', type: 'NOTICE', title: 'Drawing · learning room wall', category: 'notice', evidence: false, medium: 'paper',
+    location: 'Home Core · learning room', readAt: [],
+    provenance: { source: 'crayon on paper, signed "Sola"', t: at(207, 14, 0), note: 'Paper.' },
+    copies: [],
+    data: { text: ['A ring with a round garden in the middle. A small moon with a yellow dot on its edge.', 'Wavy lines drawn from the dot to the ring.', 'Written underneath: "the moon is singing"'].join('\n') },
+  });
+  rec({
+    id: 'records.paper.clinic_board', type: 'NOTICE', title: 'Clinic board · tone log', category: 'medical', evidence: true, medium: 'paper',
+    location: 'Home Core · Medical Centre', readAt: [],
+    provenance: { source: 'whiteboard, several hands', t: at(209, 8, 0), note: 'Whiteboard; exists only here.' },
+    copies: [],
+    data: { text: ['LOW TONE · write time + where', '', '00:40 cabin H-05   01:20 H-12   01:20 F-01   02:00 H-12   02:00 H-09', '02:40 H-05   03:20 F-01   00:40 Haven A   01:20 H-23 (no, not me — UK)', '… (31 entries D199–D202, then wiped and restarted)', '02:40 H-01   02:40 H-09   03:20 H-12', '', 'Bottom corner, different pen: "same every night — ask Petra about Thalia"'].join('\n') },
+  });
+  rec({
+    id: 'records.paper.telescope_hall_note', type: 'NOTICE', title: 'Note taped to the derotator console', category: 'observatory', evidence: true, medium: 'paper',
+    location: 'Observatory · TELESCOPE HALL', readAt: [],
+    provenance: { source: 'handwritten, P. Ionescu', t: at(209, 16, 20), note: 'Paper.' },
+    copies: [],
+    data: { text: ['DO NOT CLEAR THE QUEUE', 'R-0931 stays until I say.', 'If I am not here: keep taking plates. Compare with the 7F header. Write down which comes first.', '— P.'].join('\n') },
+  });
+
+  // ------------------------------------------------------------ posted notices (records at information terminals)
+  const notice = (id, title, loc, readAt, store, t, source, text) => rec({ id, type: 'NOTICE', title, category: 'notice', evidence: false, location: loc, readAt, provenance: { source, t }, copies: store ? ONE(store, t) : [], data: { text } });
+  notice('records.notice.haven_drill', 'Notice · shelter drill (Haven A)', 'Home Core · Haven A (shelter commons)', ['info.haven'], 'store.haven_a', at(194, 9, 0), 'Haven A notice panel',
+    'SHELTER DRILL · first Monday of each month, 10:00\nOn the amber beacon: go to the nearest shelter or Haven A. Check in on the board. Dosimeters on the chargers.\nFamilies: children check in with a parent.\nNext drill: D221 10:00.');
+  notice('records.notice.medical_hearing', 'Notice · hearing screening', 'Home Core · Medical Centre', ['info.medical'], 'store.medical', at(199, 9, 0), 'clinic notice panel',
+    'Hearing screening is part of every 28-day check until further notice.\nIf you hear the low tone at night, write the time and your cabin on the clinic board.\n— S. Haddad');
+  notice('records.notice.labs_sr44', 'Notice · SR-44 handling', 'Science Wing · SCIENCE OFFICES', ['info.labs'], 'store.labs', at(201, 11, 0), 'Science Wing notice panel',
+    'SR-44 material stays in containment glovebox G2. No subsamples leave the suite.\nQuarantine Q1 is reserved for G2 alarms.\n— Y. Chen, S. Haddad');
+  notice('records.notice.ops_console', 'Notice · Ops console manned at all times', 'Operations Centre · OPERATIONS', ['term.ops.main', 'term.ops.alt'], 'store.ops_servers', at(188, 6, 0), 'Ops notice panel',
+    'The Ops main console is manned at all times. Remote operation from Haven A or Alt Ops is for shelter events only.\n— M. Lindqvist');
+  notice('records.notice.garden_hens', 'Notice · hen coop', 'Garden · terrace coop', ['info.haven'], 'store.haven_a', at(190, 8, 0), 'garden notice panel',
+    'Coop door opens 06:30 and closes 20:30 automatically. Eggs to the galley basket. Children: gently.');
+
+  // ------------------------------------------------------------ further evidence and station records
+  rec({
+    id: 'records.log.alt_ops', type: 'LOG', title: 'Alternate Operations log · Haven D', category: 'log', evidence: true,
+    location: 'Haven D · Alt Ops', readAt: ['term.ops.alt'],
+    provenance: { source: 'Alt Ops console log', t: at(210, 3, 1), note: 'Local log; not replicated.' },
+    copies: ONE('store.havend', at(210, 3, 1)),
+    data: { text: ['D209 20:13  copy of all-hands message received.', 'D209 23:10  Alt Ops unmanned per commander; console left on monitoring.', 'D210 03:01  local session opened. User field empty. Command: none. Session closed D210 03:01.'].join('\n') },
+  });
+  rec({
+    id: 'records.log.containment_doors', type: 'LOG', title: 'Containment Suite door log', category: 'log', evidence: true,
+    location: 'Containment Suite · Deck −2', readAt: ['info.labs'],
+    provenance: { source: 'containment access controller', t: at(208, 18, 30), note: 'Access controller log; restricted D203.' },
+    copies: ONE('store.labs', at(208, 18, 30)),
+    data: { text: ['D203 14:22  G2 glove breach alarm · Y. Chen to Q1', 'D204 09:10  Q1 released · signatures 1 of 2 (S. Haddad)', 'D206 02:40  pressure-step door PS-2 cycled · no badge', 'D208 18:30  Y. Chen out · G2 sealed'].join('\n') },
+  });
+  rec({
+    id: 'records.log.suit_shop', type: 'LOG', title: 'Suit shop inventory', category: 'log', evidence: true,
+    location: 'Fabrication Hall · suit shop', readAt: ['term.stores', 'term.stores.vault'],
+    provenance: { source: 'suit shop inventory panel', t: at(212, 0, 0), note: 'Automatic daily count.' },
+    copies: REPL(at(212, 0, 0)),
+    data: { text: ['EVA SUITS · daily count', 'spindle EVA base suitports   6 / 6 docked', 'suit shop racks               4 / 4 (2 in maintenance)', 'last suit use: D140 (WO-3317 inspection, R. Tanaka)'].join('\n') },
+  });
+  rec({
+    id: 'records.log.teleop_f7', type: 'LOG', title: 'Teleop · float F-7 and probe OP-3 telemetry', category: 'lab', evidence: true,
+    location: 'Science Wing · TELEOP SUITE', readAt: ['info.labs'],
+    provenance: { source: 'teleop telemetry archive', t: at(206, 2, 40), note: '' },
+    copies: [{ store: 'store.labs', t: at(206, 2, 40) }, { store: 'store.datahall_a', t: at(206, 3, 0) }],
+    data: { text: ['F-7  D206 02:20  depth 40 m · light 486 nm pulsing · acoustic line 125 Hz · battery 71 %', 'F-7  D206 02:40  last packet · all channels normal', 'OP-3 D206 02:40  last packet · holding station 12 m above the shelf', 'OP-3 D207 09:00  no response to teleop (B. Adeyemi)'].join('\n') },
+  });
+
+  rec({
+    id: 'records.log.haven_d_checkin', type: 'LOG', title: 'Haven D check-in board', category: 'log', evidence: true,
+    location: 'Haven D · Alt Ops', readAt: ['term.ops.alt'],
+    provenance: { source: 'Haven D check-in board', t: at(209, 23, 45), note: 'Board state as last written.' },
+    copies: ONE('store.havend', at(209, 23, 45)),
+    data: { text: ['HAVEN D · CHECK-IN', '', 'D209 23:45  0 / 30 checked in', 'Board note: "all to Haven A tonight — A.O."', 'Dosimeter chargers: 12 badges docked (spares).'].join('\n') },
+  });
+  rec({
+    id: 'records.log.cold_room', type: 'LOG', title: 'Pantry · cold room inventory', category: 'log', evidence: false,
+    location: 'Crew Commons · PANTRY · COLD ROOM', readAt: ['info.haven'],
+    provenance: { source: 'cold room panel', t: at(213, 23, 0), note: 'Automatic daily count.' },
+    copies: ONE('store.haven_a', at(213, 23, 0)),
+    data: { text: ['D208  intake 41 kg (harvest)   draw 63 kg (galley)', 'D209  intake 38 kg              draw 58 kg', 'D210  intake 44 kg              draw 0 kg', 'D211  intake 40 kg              draw 0 kg', 'D212  intake 36 kg              draw 0 kg', 'D213  intake 42 kg              draw 0 kg', '', 'Capacity used 71 %. Rotation reminder: oldest trays D199 (lettuce) past shelf life.'].join('\n') },
+  });
+  rec({
+    id: 'records.msg.walsh_okafor', type: 'MESSAGE', title: 'Message · O. Walsh to A. Okafor, D209 21:58', category: 'message', evidence: true,
+    location: 'Operations Centre', readAt: ['term.ops.main', 'term.ops.alt'],
+    provenance: { source: 'ship messaging', t: at(209, 21, 58), note: 'Sent during the all-hands booking.' },
+    copies: OPSR(at(209, 21, 58)),
+    data: { text: ['FROM     O. WALSH', 'TO       A. OKAFOR', 'SUBJECT  Re: stores for Haven A', '', 'Water, food reserve and dosimeters in Haven A checked. Seventy-two hours for thirty is fine. You asked what we need beyond that. Nothing, if you are right. If you are wrong, I do not know what the list would be.'].join('\n') },
+  });
+
+  // ------------------------------------------------------------ docIndex
+  content.docIndex = () => {
+    const best = new Map();
+    for (const d of O.docs.list()) { const b = best.get(d.id); if (!b || d.rev > b.rev) best.set(d.id, d); }
+    return [...best.values()].map((d) => ({ manual: d.id, rev: d.rev, title: d.title, kind: d.kind, terminal: d.terminal, terminalLabel: content.termLabel(d.terminal) })).sort((a, b) => a.manual.localeCompare(b.manual));
+  };
+  // Note: resolves a written reference to its current manual section while keeping the requested alias visible to search.
+  content.resolveRef = (ref) => {
+    const m = /^([A-Z0-9-]+)(?:\s*§\s*([0-9.]+))?/.exec(String(ref || '').trim());
+    if (!m) return null;
+    const requested = m[1] + (m[2] ? ' §' + m[2] : '');
+    let manual = m[1], section = m[2] || null;
+    let aliased = false;
+    const robotSectionAliases = { '1': '1', '2': '3', '8': '1', '8.1': '5', '8.2': '2', '8.3': '4', '9': '8' };
+    const interfaceSectionAliases = { '1': '1', '2': '1', '3': '8', '4': '4', '5': '2', '6': '5', '7': '6', '8': '8' };
+    if (manual === 'IF-ROB-SVC-001') {
+      manual = 'ROBOT-SERVICE';
+      section = section ? interfaceSectionAliases[section] : '8';
+      if (!section) return null;
+      aliased = true;
+    } else if (manual === 'ROBOT-SERVICE' && section && robotSectionAliases[section]) {
+      section = robotSectionAliases[section];
+      aliased = true;
+    }
+    const d = O.docs.get(manual);
+    if (!d) return null;
+    const sec = section ? d.sections.find((s) => s.n === section) : null;
+    if (section && !sec) return null;
+    return { manual: d.id, rev: d.rev, section: sec ? sec.n : null, heading: sec ? sec.h : null, terminal: d.terminal, terminalLabel: content.termLabel(d.terminal), matchedRef: requested, aliased };
+  };
+
+  // ------------------------------------------------------------ registration
+  const done = { docs: false, baselines: false, records: false, routines: new Set() };
+  const warned = new Set();
+  const warnOnce = (k, msg) => { if (!warned.has(k)) { warned.add(k); H.warn(msg); } };
+  // Note: service manuals register in init; interface manuals in lateInit under the id the catalogue names, so INSPECT and the index agree.
+  function registerDocs(phase) {
+    if (phase === 'init') { for (const d of MANUALS) if (!d.code) O.docs.add(d); return; }
+    if (done.docs) return;
+    const taken = new Set(MANUALS.filter((d) => !d.code).map((d) => d.id));
+    for (const d of MANUALS) {
+      if (!d.code) continue;
+      const decl = O.catalog.get(d.code);
+      const id = decl && decl.manual && !taken.has(decl.manual) ? decl.manual : d.id;
+      const rev = decl && decl.manual === id && decl.manualRev ? decl.manualRev : d.rev;
+      O.docs.add(Object.assign({}, d, { id, rev }));
+    }
+    done.docs = true;
+  }
+  // Note: §12 primitives and events are declared by many owners; a catalogue code without a written manual gets a generated DOC-STD-4 manual so INSPECT and the index always resolve.
+  const DOC_ROSTER = ['doc.ops', 'doc.thermal', 'doc.power', 'doc.lifesupport', 'doc.water', 'doc.garden', 'doc.robotics', 'doc.science', 'doc.docking'];
+  const SUB_DOC = { thermal: 'doc.thermal', power: 'doc.power', lighting: 'doc.garden', optics: 'doc.garden', garden: 'doc.garden', biosphere: 'doc.garden', water: 'doc.water', lifesupport: 'doc.lifesupport', atmosphere: 'doc.lifesupport', boundaries: 'doc.lifesupport', fire: 'doc.lifesupport', radiation: 'doc.lifesupport', robotics: 'doc.robotics', fabrication: 'doc.robotics', stores: 'doc.robotics', science: 'doc.science', docking: 'doc.docking' };
+  // Note: authored prose for the §12 drive and sensor primitives; members, types and ranges still come from the owners' catalogue entries.
+  const PRIM_TEXT = {
+    PUMP_DRV: { terminal: 'doc.thermal', purpose: 'PUMP_DRV is the drive input of a pump motor: the one speed reference the motor drive follows.', operation: 'The installed controller program writes drive_request every period; the motor then accelerates with its real torque against the load and inertia, so actual_speed lags the request by seconds. stop()/start() of PUMP_CTL remain the local latch in the drive itself: a latched drive stays stopped whatever the program requests. Nothing but installed source writes the request: if a program stops writing, the drive holds the last request.', effects: 'Flow and power follow actual speed, not the request. A spring lift pump below about 87 % speed delivers nothing (WATER-SERVICE §1).' },
+    VLV_DRV: { terminal: 'doc.thermal', purpose: 'VLV_DRV is the actuator input of a motorised valve or damper: a requested position.', operation: 'The actuator strokes toward the request at its own speed and reports its actual position; a valve without supply stays where it is. Relief valves and excess-flow fuses are not VLV_DRV devices: they act mechanically and no request moves them.', effects: 'Flow, pressure and heat transfer follow the actual position.' },
+    TEMP_SENSOR: { terminal: 'doc.thermal', purpose: 'TEMP_SENSOR is a temperature transducer read by programs.', operation: 'Each reading carries its sample time, source and quality. A sensor on a dead acquisition path returns a stale or missing sample; programs must treat that as unknown (OPS-LANG §7), not as the last good value.', effects: 'Reading changes nothing.' },
+    FLOW_SENSOR: { terminal: 'doc.thermal', purpose: 'FLOW_SENSOR is a flow transducer on a loop or line.', operation: 'Loop flow sensors report over the sector plant network, independently of the loop controller (THERM-SERVICE §3). Readings carry time, source and quality.', effects: 'Reading changes nothing.' },
+    ILK_DRV: { terminal: 'doc.thermal', purpose: 'ILK_DRV is the output relay of a software protection: the protected-equipment interlock a program opens or closes.', operation: 'The program decides when to trip and when to reset (for loop B: the high-temperature trip that inhibits receiver B, THERM-SERVICE §7). Editing or disabling that program changes the software protection only; fixed hardware cut-outs keep acting.', effects: 'An open interlock inhibits the protected equipment until the program closes it.' },
+    SHED_CTR: { terminal: 'doc.power', purpose: 'SHED_CTR is a load-shedding contactor on a circuit.', operation: 'The power management program opens and closes it by priority and stored charge. Breakers trip on fault current by themselves; a shedding contactor only switches when told.', effects: 'An open contactor removes supply from every load on the circuit.' },
+    GEN_DRV: { terminal: 'doc.power', purpose: 'GEN_DRV is the command input of a generating source (fuel cell, converter).', operation: 'The power management program requests output; the source ramps within its physical limits and reactant supply.', effects: 'Output never exceeds what the source can physically deliver.' },
+    LAMP_DRV: { terminal: 'doc.garden', purpose: 'LAMP_DRV is the dimming input of a lamp group.', operation: 'The lighting schedule program writes the level for each group; the lamps follow within their ramp time and only while their circuit has supply.', effects: 'Delivered light, heat and electrical load follow the actual level.' },
+    OPT_DRV: { terminal: 'doc.garden', purpose: 'OPT_DRV is the motor input of a motorised optical element (mirror or shutter).', operation: 'The optics schedule program requests a position; the mechanism moves at its drive speed. Fixed louvers have no OPT_DRV and do not move.', effects: 'Delivered daylight follows the actual position.' },
+    CLK_SENSOR: { terminal: 'doc.ops', purpose: 'CLK_SENSOR is the ship-time input of a controller (TIME-SYNC §1).', operation: 'Schedules (AT rules) and timed programs read it; its time comes from the master clock through the controller resynchronisation.', effects: 'Reading changes nothing.' },
+    BND_DRV: { terminal: 'doc.lifesupport', purpose: 'BND_DRV is the drive of a door, hatch, gate leaf or airlock part.', operation: 'The door and airlock programs request motion; the leaf moves at its motor speed, stops against an obstacle, and cannot open against a pressure difference its motor cannot overcome. Mechanical latches and the membrane ΔP trigger act on their own.', effects: 'Airflow, pressure and routes follow the actual leaf position.' },
+    DOOR_DRV: { terminal: 'doc.lifesupport', purpose: 'DOOR_DRV is the drive of a door or hatch leaf.', operation: 'Door programs request motion; the leaf follows its motor within physical limits (BND_DRV applies alike).', effects: 'Airflow and routes follow the actual position.' },
+    FAN_DRV: { terminal: 'doc.lifesupport', purpose: 'FAN_DRV is the speed input of a ventilation fan.', operation: 'The ECLSS and fire response programs write the request; the fan spins up with its motor torque. Stopping ventilation is a program decision (FIRE-SAFETY).', effects: 'Air exchange and power follow actual speed.' },
+    SORB_DRV: { terminal: 'doc.lifesupport', purpose: 'SORB_DRV controls a CO2 sorbent bed (adsorb, desorb, idle).', operation: 'The ECLSS program sequences the beds; each bed loads and regenerates at its physical rate and temperature.', effects: 'CO2 removal follows the actual bed state.' },
+    CHX_DRV: { terminal: 'doc.lifesupport', purpose: 'CHX_DRV controls a condensing heat exchanger (coolant bypass request).', operation: 'The ECLSS program trims humidity through it; condensation follows the coil temperature.', effects: 'Humidity and condensate follow the actual coil.' },
+    PRESS_SENSOR: { terminal: 'doc.lifesupport', purpose: 'PRESS_SENSOR is a pressure transducer.', operation: 'Readings carry time, source and quality; a missing sample is unknown, not zero.', effects: 'Reading changes nothing.' },
+    LIFT_DRV: { terminal: 'doc.ops', purpose: 'LIFT_DRV is the machine interface of a lift car: motor torque request, brake, door and hoistway door motors.', operation: 'The dispatch, door and motion programs of each lift write these requests (LIFT-OPS). The car accelerates with the real torque against its mass and friction; the brake holds only when applied; the safety chain stops the machine by itself when a door or limit opens.', effects: 'Car position and speed follow the physics, not the request.' },
+  };
+  const oneLine = (value) => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  function catalogueValue(value) {
+    if (value && typeof value === 'object' && value.q && O.qtyFormat) return O.qtyFormat(value);
+    if (Array.isArray(value)) return value.map(catalogueValue).join(', ');
+    if (value && typeof value === 'object') return JSON.stringify(value);
+    return oneLine(value);
+  }
+  function catalogueRange(value) {
+    if (Array.isArray(value)) return value.map(catalogueValue).join('–');
+    if (value && typeof value === 'object') return [value.min !== undefined ? 'min ' + catalogueValue(value.min) : '', value.max !== undefined ? 'max ' + catalogueValue(value.max) : '', value.note || ''].filter(Boolean).join(' · ');
+    return catalogueValue(value);
+  }
+  function catalogueType(x) {
+    let out = x && (x.type || x.dim) || '—';
+    if (x && x.unit) out += ' [' + x.unit + ']';
+    const vals = x && (x.values || x.enum);
+    if (vals && vals.length) out += ' {' + vals.join(' | ') + '}';
+    return out;
+  }
+  function catalogueMembers(decls) {
+    const methods = [], events = [], observations = [], settings = [], others = [];
+    for (const decl of decls) {
+      for (const [name, m] of Object.entries(decl.members || {})) {
+        if (m.kind === 'op') {
+          methods.push(name, oneLine(m.doc) || 'No operation description is registered.');
+          const params = Object.entries(m.params || {});
+          for (const [param, p] of params) {
+            const extra = p.required === false || p.optional ? ' (optional' + (p.default !== undefined ? '; default ' + catalogueValue(p.default) : '') + ')' : p.default !== undefined ? ' (default ' + catalogueValue(p.default) + ')' : '';
+            methods.push('  PARAM ' + param + ' : ' + catalogueType(p) + ' · ' + (oneLine(p.doc) || 'No parameter description is registered.') + extra);
+          }
+          const result = m.result || '—';
+          const completion = oneLine(m.completion) || Object.entries(m.flags || {}).map(([k, v]) => k + ': ' + oneLine(v)).join('; ') || 'Operation status is reported by its handle.';
+          methods.push('  RETURN : ' + result + ' · ' + completion);
+        } else if (m.kind === 'event') {
+          events.push('EVENT ' + name, oneLine(m.doc) || 'No event description is registered.');
+          for (const [param, p] of Object.entries(m.params || {})) events.push('PARAM ' + param + ' : ' + catalogueType(p) + ' · ' + (oneLine(p.doc) || 'No event parameter description is registered.'));
+        } else {
+          const label = String(m.kind || 'MEMBER').toUpperCase();
+          let detail = oneLine(m.doc) || 'No member description is registered.';
+          if (m.default !== undefined) detail += ' Default ' + catalogueValue(m.default) + '.';
+          if (m.range) detail += ' Range ' + catalogueRange(m.range) + (m.unit ? ' ' + m.unit : '') + '.';
+          const line = label + ' ' + name + ' · ' + catalogueType(m) + ' · ' + detail;
+          if (m.kind === 'obs') observations.push(line);
+          else if (m.kind === 'setting') settings.push(line);
+          else others.push(line);
+        }
+      }
+    }
+    const lines = [];
+    if (methods.length) lines.push('METHODS', ...methods);
+    if (events.length) lines.push('EVENTS', ...events);
+    if (observations.length) lines.push('OBSERVATIONS', ...observations);
+    if (settings.length) lines.push('SETTINGS', ...settings);
+    if (others.length) lines.push('OTHER MEMBERS', ...others);
+    return lines.join('\n');
+  }
+  function catalogueErrors(decls, covers) {
+    const codes = new Set(covers && covers.errors || []);
+    for (const decl of decls) for (const m of Object.values(decl.members || {})) for (const code of m.errors || []) codes.add(code);
+    return [...codes].sort().join('\n') || 'No error references are registered for this interface.';
+  }
+  function schematicParagraphs(body) {
+    return String(body == null ? '' : body).split('\n').map(oneLine).filter(Boolean).join('\n');
+  }
+  let staticManualsCompacted = false;
+  function compactStaticManuals() {
+    if (staticManualsCompacted) return;
+    staticManualsCompacted = true;
+    for (const d of MANUALS) {
+      if (d.code) continue;
+      const sections = d.sections || [];
+      for (let i = 0; i < sections.length; i++) {
+        const sec = sections[i];
+        const body = String(sec.body == null ? '' : sec.body);
+        if (sec.mono || /^\s*(PROCEDURE|RULE|CONTROLLER|BINDING)\s+[a-z]/m.test(body)) continue;
+        const error = /\b((?:E|R|V)-[A-Z0-9]+-\d{4})\b/.exec(String(sec.h || ''));
+        if (error) {
+          const def = O.diag && O.diag.get(error[1]);
+          const meaning = body.match(/Meaning:\s*([\s\S]*?)(?:\n\s*\n|\n(?:The code|What the code|Recovery:)|$)/i);
+          const fix = body.match(/Recovery:\s*([\s\S]*)$/i);
+          const desc = oneLine(def && (def.semantics || def.title) || meaning && meaning[1] || body);
+          const action = oneLine(fix && fix[1]) || (def && def.causes && def.causes.length ? 'Inspect for ' + def.causes.join('; ') + '.' : 'Inspect the reported device and its service prerequisites.');
+          const detail = body.split(/\n\s*\n/).map(oneLine).filter((p) => p && !/^(Reported by:|Meaning:|Recovery:)/i.test(p));
+          sec.body = error[1] + '\n' + desc + '\n' + action + detail.map((p) => '\n' + p).join('');
+        } else if (i === 0) {
+          const paragraphs = body.split(/\n\s*\n/).map(oneLine).filter(Boolean);
+          sec.body = (paragraphs.length ? paragraphs.shift() : d.title) + paragraphs.map((p) => '\n' + p).join('');
+        } else {
+          sec.body = schematicParagraphs(body);
+        }
+      }
+    }
+  }
+  function autoManualFor(decl) {
+    const users = O.equip.list((e) => e.interfaces.some((i) => i.code === decl.code));
+    const votes = new Map();
+    for (const e of users) { const t = DOC_ROSTER.includes(e.docTerminal) ? e.docTerminal : SUB_DOC[e.subsystem]; if (t) votes.set(t, (votes.get(t) || 0) + 1); }
+    const prim = PRIM_TEXT[decl.code] || null;
+    const terminal = (prim && prim.terminal) || [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 'doc.ops';
+    const ms = Object.values(decl.members || {});
+    const line = (m) => '  ' + m.name + (m.kind === 'op' || m.kind === 'event' ? '(' + Object.keys(m.params || {}).join(', ') + ')' : '') + (m.type ? ' : ' + m.type : '') + (m.doc ? '   ' + m.doc : '');
+    const group = (k, h) => { const l = ms.filter((m) => m.kind === k); return l.length ? h + '\n' + l.map(line).join('\n') : ''; };
+    const eq = users.slice(0, 12).map((e) => e.id);
+    const obs = ms.find((m) => m.kind === 'obs'), set = ms.find((m) => m.kind === 'setting'), evt = ms.find((m) => m.kind === 'event');
+    // Note: the worked example is a complete procedure that validates; the SET value is the catalogue default written in its own type.
+    const lit = (m) => {
+      const d = m.default;
+      if (m.type === 'BOOL') return d === true || /^true$/i.test(String(d)) ? 'TRUE' : 'FALSE';
+      if (m.type === 'TEXT') return '"' + (d == null ? '' : d) + '"';
+      if (m.type === 'FRACTION') return (Number.isFinite(+d) ? +d : 0) + ' %';
+      if (d == null) return null;
+      return m.unit ? d + ' ' + m.unit : String(d);
+    };
+    const ex = [];
+    const exName = decl.code.toLowerCase() + '_example';
+    const setVal = set ? lit(set) : null;
+    if (eq[0] && (obs || setVal)) {
+      ex.push('PROCEDURE ' + exName, '', 'SETTINGS', '  device : ' + decl.code + ' = ' + eq[0], '', 'STEPS');
+      if (obs) ex.push('  010  READ device.' + obs.name + ' INTO reading');
+      if (setVal) ex.push('  020  SET device.' + set.name + ' VALUE ' + setVal);
+      ex.push('END');
+      if (evt) ex.push('', 'ON ' + eq[0] + ' ' + evt.name + ' RUN ' + exName + ' REPEAT BUSY');
+    }
+    const primitive = /_(DRV|SENSOR|CTR|ILK)$/.test(decl.code) || ms.some((m) => m.primitive);
+    return {
+      id: decl.manual || ifId(decl.code), code: decl.code, rev: decl.manualRev || 1, generated: true, title: (decl.title || decl.code) + ' · ' + decl.code + ' v' + decl.version, kind: 'interface', terminal,
+      covers: { interfaces: [decl.code + '@' + decl.version], equipment: eq },
+      sections: [
+        S(1, 'Overview', oneLine(decl.doc || (decl.title || decl.code) + ' interface.') + (eq.length ? ' Equipment: ' + eq.join(', ') + (users.length > eq.length ? ' and ' + (users.length - eq.length) + ' more.' : '.') : '')),
+        S(2, 'Methods and members', catalogueMembers([decl]), true),
+        S(3, 'Parameters', 'Each method lists its parameter name, type, required status and description above.'),
+        S(4, 'Worked example', ex.length ? ex.join('\n') : 'See the service manual of the equipment.', true),
+        S(5, 'Physical prerequisites', 'Supply of the equipment and a working connection to its host controller.'),
+        S(6, 'Side effects', prim ? prim.effects + (primitive ? ' Mechanical protections act regardless of any request.' : '') : primitive ? 'A setting of this interface is a request. The equipment responds with its own physical dynamics (torque and inertia, stroke speed, thermal mass), and mechanical protections act regardless of the request.' : 'As described for each member; issued operations continue when the issuing program ends.'),
+        S(7, 'Completion semantics', ms.some((m) => m.kind === 'op') ? 'Operations report done or failed through their handle and fire DONE or FAILED events (OPS-LANG §13).' : 'Settings take effect at the equipment\'s next control cycle; observations carry their sample time and quality.'),
+        S(8, 'Error references', catalogueErrors([decl], decl.errors ? { errors: decl.errors } : null)),
+      ],
+    };
+  }
+  content.registerAutoManuals = () => registerAutoManuals();
+  // Note: catalogue owners are authoritative for member names, types, descriptions and errors; authored prose supplies the physical and operational context.
+  const memberManualSignatures = new Map();
+  function completeMemberText() {
+    const mine = new Set(MANUALS.filter((d) => d.code).map((d) => d.code));
+    const byDoc = new Map();
+    for (const decl of O.catalog.list()) {
+      const m = O.docs.get(decl.manual || ifId(decl.code));
+      if (!m || m.generated || !(mine.has(decl.code) || (m.code && mine.has(m.code)))) continue;
+      if (!byDoc.has(m)) byDoc.set(m, []);
+      byDoc.get(m).push(decl);
+    }
+    for (const [m, decls] of byDoc) {
+      const signature = JSON.stringify(decls.map((d) => [d.code, d.version, d.members]));
+      if (memberManualSignatures.get(m.id) === signature) continue;
+      memberManualSignatures.set(m.id, signature);
+      const synopsis = decls.map((decl) => oneLine(decl.doc || decl.title || decl.code)).filter(Boolean).join(' ');
+      const purpose = m.sections.find((x) => x.n === '1');
+      if (purpose) purpose.body = (synopsis || oneLine(purpose.body)) + (m.covers && m.covers.equipment && m.covers.equipment.length ? '\nEquipment · ' + m.covers.equipment.join(', ') : '');
+      for (const sec of m.sections) {
+        if (sec.n === '3') { sec.h = '§3  Methods and members'; sec.body = catalogueMembers(decls); }
+        else if (sec.n === '8') sec.body = catalogueErrors(decls, m.covers);
+        else if (sec.n !== '1' && !sec.mono) sec.body = schematicParagraphs(sec.body);
+      }
+    }
+  }
+  function registerAutoManuals() {
+    compactStaticManuals();
+    completeMemberText();
+    let n = 0;
+    for (const decl of O.catalog.list()) {
+      const id = decl.manual || ifId(decl.code);
+      if (O.docs.get(id)) continue;
+      O.docs.add(autoManualFor(decl));
+      n++;
+    }
+    return n;
+  }
+
+  // Note: record types used by content; defined only when no owner has declared them.
+  const TYPES = [
+    ['PWR_CFG', 'Power management configuration record'], ['ATM_CFG', 'ECLSS configuration record'], ['WTR_CFG', 'Water plant configuration record'], ['LGT_CFG', 'Lighting configuration record'], ['RX_CFG', 'Receiver configuration record'],
+    ['ROSTER', 'Personnel register'], ['SCHEDULE', 'Schedule as configured'], ['LOG', 'Log'], ['NOTICE', 'Posted notice'], ['MESSAGE', 'Ship message'], ['MED_REC', 'Medical record (historical measurements)'], ['LAB_NB', 'Lab notebook'], ['OBS_LOG', 'Observing log'], ['RECORD', 'Any stored record'],
+  ];
+  function registerRecords() {
+    for (const [n, title] of TYPES) if (!O.types.get(n)) O.types.define(n, { title, owner: 'content' });
+    if (!done.baselines) {
+      for (const b of BASELINES) O.records.add(Object.assign({}, b, { data: typeof b.data === 'function' ? b.data() : b.data, copies: b.copies || TRIPLE(), baseline: true }));
+      done.baselines = true;
+    }
+    if (!done.records) {
+      for (const r of RECORDS) O.records.add(Object.assign({ evidence: false }, r, { copies: (r.copies || []).map((c) => Object.assign({ ok: true }, c)) }));
+      // Note: every content record also declares the generic RECORD type so REC_STORE.copy_record accepts it.
+      for (const r of RECORDS.concat(BASELINES)) { const e = O.entity.get(r.id); if (e && !e.types.includes('RECORD')) e.types.push('RECORD'); }
+      done.records = true;
+    }
+  }
+  // Note: installs every routine once; returns the ids still pending (LANG missing or install refused).
+  content.installRoutines = () => {
+    const pending = [];
+    const prog = O.prog;
+    for (const r of ROUTINES) {
+      if (done.routines.has(r.id)) continue;
+      if (!prog || typeof prog.install !== 'function') { pending.push(r.id); continue; }
+      // Note: a binding for a control another owner registers later waits until the control exists.
+      if (r._needs && !(O.controls && O.controls.get && O.controls.get(r._needs))) { pending.push(r.id); continue; }
+      try {
+        const { _needs, ...def } = r;
+        const res = prog.install(Object.assign({ terminals: [] }, def));
+        if (res && res.ok === false) { warnOnce(r.id, 'ops-content: install ' + r.id + ' refused: ' + JSON.stringify(res.diags || res.error || '').slice(0, 300)); pending.push(r.id); } else done.routines.add(r.id);
+      } catch (e) { warnOnce(r.id, 'ops-content: install ' + r.id + ' threw ' + e.message); pending.push(r.id); }
+    }
+    return pending;
+  };
+  content.pending = () => ROUTINES.filter((r) => !done.routines.has(r.id)).map((r) => r.id);
+
+  // Note: persistence holds only which one-time installs happened; manuals and records are static data, record damage belongs to SERVICES.
+  O.persist.register('content', {
+    save: () => ({ routines: [...done.routines] }),
+    load() {},
+  });
+
+  H.addModule({
+    name: 'ops-content',
+    order: 95,
+    headless: true,
+    label: 'Loading station documentation',
+    init() {
+      registerDocs('init');
+      registerRecords();
+      content.installRoutines();
+    },
+    lateInit() {
+      registerDocs('late');
+      registerAutoManuals();
+      content.installRoutines();
+      // Note: LANG or owners may register later than expected; retry installs and generated manuals on the first ticks instead of failing the boot.
+      let tries = 0;
+      const off = O.onTick('record', () => { tries++; registerAutoManuals(); if ((!content.installRoutines().length && tries > 3) || tries > 40) off(); }, 99, 'content-install');
+      if (O.native && O.native.declare) O.native.declare('record:content-install', 'runtime', 'Installs the station programs and generated manuals once at boot, then unregisters; issues no station commands.', 'content');
+    },
+  });
+})();
+} catch (e) { __halcyonFileError("86-ops-content.js", e); } }

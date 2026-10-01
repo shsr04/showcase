@@ -18,8 +18,8 @@ async function route(context, bundle) {
   await context.route(exports.ORIGIN + '/**', (r) => {
     const url = new URL(r.request().url());
     if (url.pathname === '/endurance/' || url.pathname === '/endurance/index.html') return r.fulfill({ path: bundle, contentType: 'text/html', headers: { 'cache-control': 'no-store' } });
-    const file = path.join(pub, decodeURIComponent(url.pathname));
-    if (file.startsWith(pub) && fs.existsSync(file) && fs.statSync(file).isFile()) return r.fulfill({ path: file });
+    const file = url.pathname.startsWith('/endurance/js/') ? path.resolve(path.dirname(bundle), '.' + decodeURIComponent(url.pathname.slice('/endurance'.length))) : path.join(pub, decodeURIComponent(url.pathname));
+    if ((file.startsWith(pub + path.sep) || file.startsWith(path.resolve(path.dirname(bundle)) + path.sep)) && fs.existsSync(file) && fs.statSync(file).isFile()) return r.fulfill({ path: file });
     return r.fulfill({ status: 404, body: '' });
   });
 }
