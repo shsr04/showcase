@@ -146,14 +146,18 @@ window.__halcyonFile = "87-ops-ui.js";
     srcCache.set(id, { k, f });
     return f;
   }
+  const factsByProg = new Map();
   function allPrograms() {
     const P = OPS.prog;
     if (!P || !P.list || !P.get) return [];
     const out = [];
     for (const v of safe(() => P.list(), []) || []) {
-      const g = safe(() => P.get(v.id), null);
-      const text = g && g.active ? g.active.text : '';
-      out.push({ id: v.id, name: v.name, kind: v.kind, rev: v.activeRev, host: v.host, subsystem: v.subsystem, running: v.running, f: srcFacts(v.id, v.activeRev, text) });
+      // Note: facts are cached per installed revision so a 1 Hz refresh does not rebuild every program view.
+      const hit = factsByProg.get(v.id);
+      let f;
+      if (hit && hit.rev === v.activeRev) f = hit.f;
+      else { const g = safe(() => P.get(v.id), null); f = srcFacts(v.id, v.activeRev, g && g.active ? g.active.text : ''); factsByProg.set(v.id, { rev: v.activeRev, f }); }
+      out.push({ id: v.id, name: v.name, kind: v.kind, rev: v.activeRev, host: v.host, subsystem: v.subsystem, running: v.running, f });
     }
     return out;
   }
@@ -178,6 +182,9 @@ window.__halcyonFile = "87-ops-ui.js";
     return out;
   }
   function startText(s) {
+    // Note: human control labels come from 87a-ops-progui.js (legend of the control registry); the raw form below is the fallback before it loads.
+    const hu = OPS.progui && OPS.progui.startOf ? safe(() => OPS.progui.startOf(s), null) : null;
+    if (hu && hu.text) return hu.text;
     if (s.kind === 'event' || s.kind === 'binding') return `${s.source || '?'} ${s.event || ''} → ${s.self ? 'this program' : s.name + ' r' + s.rev}${s.repeat ? ' · repeat ' + s.repeat : ''}`;
     if (s.kind === 'edge' || s.kind === 'level') return `${s.kind.toUpperCase()} condition ${s.condition}`;
     if (s.kind === 'schedule') return `schedule ${s.condition}`;
@@ -213,10 +220,11 @@ window.__halcyonFile = "87-ops-ui.js";
     for (const x of docTerminalsFor(rec.manuals, dev ? id : null)) if (!rec.docTerms.includes(x)) rec.docTerms.push(x);
     return rec;
   }
-  function controlLines(rec) {
+  function controlLines(rec, termId) {
     if (!rec) return [];
     const tl = (x) => (OPS.term.get(x) || {}).label || x;
-    const L = [`Control    ${rec.id}${rec.label && rec.label !== rec.id ? ' · ' + rec.label : ''}`, `Kind       ${rec.kind || '—'}${rec.interfaces.length ? ' · ' + rec.interfaces.join(', ') : ''}${rec.position !== null && rec.position !== undefined ? ' · position ' + rec.position : ''}`, `Events     ${rec.events.join(', ') || '—'}`, `Host       ${rec.host || '—'}${rec.hostReachable === false ? ' · NO PATH' : ''}${rec.bus ? ' · supply ' + rec.bus : ''}${rec.powered === false ? ' · UNPOWERED' : ''}`];
+    const sc = OPS.progui && OPS.progui.startControlText && rec.bindings.length ? safe(() => OPS.progui.startControlText(rec.id, termId), null) : null;
+    const L = [...(sc ? [sc] : []), `Control    ${rec.id}${rec.label && rec.label !== rec.id ? ' · ' + rec.label : ''}`, `Kind       ${rec.kind || '—'}${rec.interfaces.length ? ' · ' + rec.interfaces.join(', ') : ''}${rec.position !== null && rec.position !== undefined ? ' · position ' + rec.position : ''}`, `Events     ${rec.events.join(', ') || '—'}`, `Host       ${rec.host || '—'}${rec.hostReachable === false ? ' · NO PATH' : ''}${rec.bus ? ' · supply ' + rec.bus : ''}${rec.powered === false ? ' · UNPOWERED' : ''}`];
     if (!rec.bindings.length) L.push('Bindings   none installed · operating it starts nothing');
     rec.bindings.forEach((b, i) => L.push(`${i ? '          ' : 'Bindings  '} ${b.id}${b.program && b.program !== b.id ? ' (' + b.program + ')' : ''}${b.rev !== null && b.rev !== undefined ? ' r' + b.rev : ''} · ${b.event || '?'} → ${b.entry || b.program || '?'}${b.repeat ? ' · repeat ' + b.repeat : ''}${b.sub === false ? ' · NOT SUBSCRIBED' : ''}`));
     L.push(`Receiving  ${rec.receivers.join(', ') || '—'}`);
@@ -244,14 +252,11 @@ window.__halcyonFile = "87-ops-ui.js";
     const L = [];
     const live = R && R.list ? (safe(() => R.list({ program: id, status: ['running', 'waiting'] }), []) || []) : [];
     if (f.head === 'CONTROLLER') L.push(`Running controller: from its next cycle${f.rate ? ' (' + f.rate + ')' : ''} it executes the saved revision, so its outputs can change within seconds; physical limits still apply.`);
-    else if (f.head === 'BINDING') L.push(`${f.on.map((o) => 'The next ' + o.event + ' of ' + o.source).join('; ') || 'The next event'} runs the saved binding${f.runs[0] ? ' → ' + f.runs[0] : ''}${f.repeat ? ' (repeat ' + f.repeat + ')' : ''}. Saving is not a press: nothing runs now.`);
+    else if (f.head === 'BINDING') L.push(`The next ${f.on.map((o) => { const c = OPS.progui && OPS.progui.controlInfo ? safe(() => OPS.progui.controlInfo(o.source), null) : null; return c ? 'use of ' + c.human : o.event + ' of ' + o.source; }).join('; ') || 'event'} uses the saved binding. Saving is not a press: nothing runs now.`);
     else if (f.on.length) L.push(`Subscribes to ${f.on.map((o) => o.source + ' ' + o.event).join(', ')}; installation is not that event, only the next one starts work.`);
     else if (f.when) L.push(f.edge ? 'EDGE trigger: only a new transition starts work; a condition already true does not.' : `LEVEL condition: checked at its next evaluation; if "${f.when}" already holds it starts work then.`);
     else if (f.sched) L.push(`Schedule ${f.sched}: the next scheduled time applies; Save does not fire it.`);
-    else {
-      const st = programStarts(id).filter((s) => !s.self);
-      L.push('Save does not run this procedure. ' + (st.length ? 'It starts from: ' + st.map(startText).join('; ') + '.' : 'No binding or trigger names it; it runs only when another program RUNs it.'));
-    }
+    else L.push('Save installs the revision only. Nothing runs now.');
     if (live.length) L.push(`${live.map((r) => r.id).join(', ')} continue${live.length > 1 ? '' : 's'} on the saved revision at the next instruction boundary; issued operations continue.`);
     L.push(rev !== null ? `If Save fails, r${rev} keeps running and the draft is kept.` : 'Nothing is installed yet; a failed Save keeps the draft.');
     return L;
@@ -400,144 +405,180 @@ window.__halcyonFile = "87-ops-ui.js";
   const CSS = `
   #ops-ws { position: fixed; left: 5vw; right: 5vw; top: 5vh; bottom: 6vh; z-index: 14; display: none; flex-direction: column; color: #1b2127;
     background: rgba(240, 243, 245, 0.975); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border: 1px solid rgba(27,33,39,0.18); border-radius: 3px; box-shadow: 0 14px 50px rgba(0,0,0,0.45), 0 0 0 6px rgba(20,24,28,0.35);
-    font: 300 12px/1.45 var(--font, system-ui, sans-serif); user-select: text; -webkit-user-select: text; outline: none; }
+    font: 400 var(--t-body, 16px)/1.5 var(--font, system-ui, sans-serif); user-select: text; -webkit-user-select: text; outline: none; }
   body.ops-console #ops-ws { display: flex; }
   body.ops-console #hud-prompt, body.ops-console #hud-crosshair { visibility: hidden; }
   body.paused #ops-ws { display: none !important; }
   #ops-ws * { box-sizing: border-box; }
-  #ops-ws { --cfs: 11.5px; }
-  @media (max-width: 1400px) { #ops-ws { --cfs: 10.5px; } }
-  #ops-ws .hd { display: flex; align-items: center; gap: 16px; padding: 8px 16px 7px; border-bottom: 1px solid rgba(27,33,39,0.14); background: #fbfcfc; }
-  #ops-ws .hd .who { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; gap: 1px; }
-  #ops-ws .hd .tl { font-weight: 300; font-size: 14px; line-height: 1.25; min-width: 0; letter-spacing: 0.12em; text-transform: uppercase; overflow-wrap: anywhere; }
-  #ops-ws .hd .sub { color: #69737c; font-size: 11px; letter-spacing: 0.06em; min-width: 0; line-height: 1.3; }
-  #ops-ws .hd .st { display: flex; flex-direction: column; align-items: flex-end; flex: none; gap: 2px; }
+  #ops-ws { --t-body: 16px; --t-meta: 13px; --t-h1: 24px; --t-h2: 20px; --t-h3: 17px; --cfs: 13px; }
+  #ops-ws .hd { display: flex; align-items: center; gap: 16px; padding: 6px 16px 5px; border-bottom: 1px solid rgba(27,33,39,0.14); background: #fbfcfc; }
+  #ops-ws .hd .who { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; gap: 0; }
+  #ops-ws .hd .tl { font-weight: 500; font-size: var(--t-h3); line-height: 1.25; min-width: 0; letter-spacing: 0; text-transform: none; overflow-wrap: anywhere; }
+  #ops-ws .hd .sub { color: #5d666e; font-size: var(--t-meta); letter-spacing: 0; min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }
+  #ops-ws .hd .st { display: flex; flex-direction: column; align-items: flex-end; flex: none; gap: 0; }
   #ops-ws .hd .st .row2 { display: flex; gap: 14px; align-items: baseline; }
   #ops-ws .hd .clk, #ops-ws .hd .esc, #ops-ws .hd .st .sub { white-space: nowrap; }
   @media (max-width: 1100px) {
-    #ops-ws .hd { gap: 10px; padding: 6px 12px 5px; }
-    #ops-ws .hd .tl { font-size: 12.5px; letter-spacing: 0.07em; }
-    #ops-ws .hd .sub { font-size: 10.5px; letter-spacing: 0.03em; }
+    #ops-ws .hd { gap: 10px; padding: 4px 12px 3px; }
     #ops-ws .hd .esc .lv { display: none; }
-    #ops-ws .nav { width: 128px; } #ops-ws .nav button { padding: 6px 10px 6px 12px; letter-spacing: 0.1em; }
+    #ops-ws .nav { width: 140px; } #ops-ws .nav button { padding: 5px 8px 5px 10px; letter-spacing: 0; }
     #ops-ws .main { padding: 10px 12px 12px; }
     #ops-ws .row.split { flex-direction: column; align-items: stretch; }
     #ops-ws .row.split > .lst { width: auto !important; max-height: 22vh !important; }
     #ops-ws .row.split > .grow { max-height: none !important; overflow: visible !important; }
-    #ops-ws .cons { font-size: 10px !important; line-height: 1.35 !important; padding: 3px 6px !important; }
-    #ops-ws .man pre.draw { font-size: 11px; }
+    #ops-ws .cons { line-height: 1.35 !important; padding: 3px 6px !important; }
   }
-  #ops-ws .hd .clk { font-family: var(--mono, monospace); font-size: 12px; }
-  #ops-ws .hd .esc { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: #69737c; }
-  #ops-ws .hd .esc b { display: inline-block; padding: 1px 5px; margin-right: 6px; border: 1px solid rgba(27,33,39,0.25); border-radius: 2px; font: 500 10px var(--mono, monospace); color: #1b2127; }
+  #ops-ws .hd .clk { font-family: var(--font, system-ui, sans-serif); font-variant-numeric: tabular-nums; font-size: var(--t-meta); }
+  #ops-ws .hd .esc { font-size: var(--t-meta); letter-spacing: 0; color: #5d666e; }
+  #ops-ws .hd .esc b { display: inline-block; padding: 0 5px; margin-right: 6px; border: 1px solid rgba(27,33,39,0.25); border-radius: 2px; font: 500 var(--t-meta) var(--font, system-ui, sans-serif); color: #1b2127; }
   #ops-ws .bd { flex: 1; display: flex; min-height: 0; }
-  #ops-ws .nav { width: 150px; border-right: 1px solid rgba(27,33,39,0.12); padding: 10px 0; display: flex; flex-direction: column; gap: 1px; background: rgba(250,251,252,0.7); overflow: auto; }
-  #ops-ws .nav button { all: unset; cursor: pointer; padding: 7px 16px; font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; color: #3b444c; }
+  #ops-ws .nav { width: 168px; border-right: 1px solid rgba(27,33,39,0.12); padding: 8px 0; display: flex; flex-direction: column; gap: 1px; background: rgba(250,251,252,0.7); overflow-y: auto; overflow-x: hidden; }
+  #ops-ws .nav button { all: unset; cursor: pointer; padding: 5px 12px; font-size: var(--t-meta); line-height: 1.3; letter-spacing: 0; text-transform: none; color: #3b444c; overflow-wrap: anywhere; }
   #ops-ws .nav button:hover { background: rgba(27,33,39,0.05); }
   #ops-ws .nav button.on { box-shadow: inset 3px 0 0 #ff7a1a; color: #1b2127; font-weight: 500; background: #fff; }
   #ops-ws .main { flex: 1; min-width: 0; overflow: auto; padding: 12px 16px 16px; }
-  #ops-ws h3 { margin: 4px 0 8px; font-weight: 400; font-size: 10.5px; letter-spacing: 0.2em; text-transform: uppercase; color: #69737c; }
-  #ops-ws h4 { margin: 10px 0 4px; font-weight: 500; font-size: 11px; letter-spacing: 0.08em; }
+  #ops-ws h3 { margin: 4px 0 8px; font-weight: 500; font-size: var(--t-h2); line-height: 1.25; letter-spacing: 0; text-transform: none; color: #1b2127; overflow-wrap: anywhere; }
+  #ops-ws h4 { margin: 10px 0 4px; font-weight: 500; font-size: var(--t-h3); line-height: 1.3; letter-spacing: 0; }
   #ops-ws .card { background: #fff; border: 1px solid rgba(27,33,39,0.12); border-radius: 2px; padding: 10px 12px; margin-bottom: 10px; }
   #ops-ws table { border-collapse: collapse; width: 100%; }
-  #ops-ws th { text-align: left; font-weight: 400; font-size: 9.5px; letter-spacing: 0.16em; text-transform: uppercase; color: #69737c; padding: 3px 8px 3px 0; border-bottom: 1px solid rgba(27,33,39,0.14); }
-  #ops-ws td { padding: 2px 8px 2px 0; border-bottom: 1px solid rgba(27,33,39,0.06); vertical-align: top; }
-  #ops-ws .mono, #ops-ws td.v, #ops-ws code, #ops-ws pre { font-family: var(--mono, monospace); font-size: 11.5px; }
-  #ops-ws pre { margin: 0; white-space: pre-wrap; }
+  #ops-ws th { text-align: left; font-weight: 500; font-size: var(--t-meta); letter-spacing: 0; text-transform: none; color: #5d666e; padding: 3px 8px 3px 0; border-bottom: 1px solid rgba(27,33,39,0.14); overflow-wrap: anywhere; }
+  #ops-ws td { padding: 3px 8px 3px 0; border-bottom: 1px solid rgba(27,33,39,0.06); vertical-align: top; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+  #ops-ws .mono, #ops-ws td.v { font-family: var(--font, system-ui, sans-serif); }
+  #ops-ws code, #ops-ws pre { font-family: var(--mono, monospace); font-size: var(--t-meta); }
+  #ops-ws pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   #ops-ws .dim { color: #69737c; }
   #ops-ws .acc { color: #d45f00; }
   #ops-ws .bad { color: #b3261e; }
   #ops-ws .q-good { color: #2e6b3a; } #ops-ws .q-stale { color: #9a6a00; } #ops-ws .q-none, #ops-ws .q-bad { color: #b3261e; }
   #ops-ws .row { display: flex; gap: 12px; align-items: flex-start; }
   #ops-ws .grow { flex: 1; min-width: 0; }
-  #ops-ws button.b { font: 500 10px var(--font, sans-serif); letter-spacing: 0.14em; text-transform: uppercase; padding: 5px 10px; background: #fff; color: #1b2127; border: 1px solid rgba(27,33,39,0.22); border-radius: 2px; cursor: pointer; }
+  #ops-ws button.b { font: 500 var(--t-meta) var(--font, sans-serif); letter-spacing: 0.02em; text-transform: none; padding: 5px 10px; background: #fff; color: #1b2127; border: 1px solid rgba(27,33,39,0.22); border-radius: 2px; cursor: pointer; }
   #ops-ws button.b:hover { border-color: #ff7a1a; box-shadow: inset 3px 0 0 #ff7a1a; }
   #ops-ws button.b.pri { border-color: #ff7a1a; }
   #ops-ws button.b:disabled { opacity: 0.4; cursor: default; box-shadow: none; }
-  #ops-ws input[type=text], #ops-ws input[type=number], #ops-ws select { font: 12px var(--mono, monospace); padding: 4px 6px; border: 1px solid rgba(27,33,39,0.22); border-radius: 2px; background: #fff; color: #1b2127; letter-spacing: 0; text-transform: none; }
+  #ops-ws input[type=text], #ops-ws input[type=number], #ops-ws select { font: var(--t-meta) var(--font, system-ui, sans-serif); padding: 4px 6px; border: 1px solid rgba(27,33,39,0.22); border-radius: 2px; background: #fff; color: #1b2127; letter-spacing: 0; text-transform: none; }
   #ops-ws input:focus, #ops-ws select:focus, #ops-ws textarea:focus { outline: none; border-color: #ff7a1a; }
   #ops-ws .lst { border: 1px solid rgba(27,33,39,0.12); background: #fff; }
-  #ops-ws .lst .it { padding: 5px 9px; border-bottom: 1px solid rgba(27,33,39,0.06); cursor: pointer; }
+  #ops-ws .lst .it { padding: 5px 9px; border-bottom: 1px solid rgba(27,33,39,0.06); cursor: pointer; overflow-wrap: anywhere; }
   #ops-ws .lst .it:hover { background: rgba(27,33,39,0.04); }
   #ops-ws .lst .it.on { box-shadow: inset 3px 0 0 #ff7a1a; background: #fafbfb; }
-  #ops-ws .tag { display: inline-block; padding: 0 5px; margin-left: 6px; border: 1px solid rgba(27,33,39,0.2); border-radius: 2px; font: 9.5px var(--mono, monospace); color: #3b444c; }
-  #ops-ws .unavail { padding: 30px; text-align: center; color: #69737c; letter-spacing: 0.1em; }
-  #ops-ws .term { background: #fff; border: 1px solid rgba(27,33,39,0.14); padding: 6px 8px; height: 150px; overflow: auto; font: 11.5px/1.45 var(--mono, monospace); white-space: pre-wrap; }
+  #ops-ws .tag { display: inline-block; padding: 0 5px; margin-left: 6px; border: 1px solid rgba(27,33,39,0.2); border-radius: 2px; font: var(--t-meta) var(--font, system-ui, sans-serif); color: #3b444c; }
+  #ops-ws .unavail { padding: 30px; text-align: center; color: #5d666e; letter-spacing: 0; }
+  #ops-ws .term { background: #fff; border: 1px solid rgba(27,33,39,0.14); padding: 6px 8px; height: 150px; overflow: auto; font: var(--t-meta)/1.45 var(--mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
   #ops-ws .prompt { display: flex; gap: 6px; margin-top: 4px; } #ops-ws .prompt input { flex: 1; }
   #ops-ws .ed { display: flex; gap: 10px; min-height: 0; }
   #ops-ws .code { position: relative; flex: 1; min-width: 0; border: 1px solid rgba(27,33,39,0.16); background: #fff; display: flex; height: max(170px, calc(89vh - 292px)); }
   #ops-ws .code.ro { background: #f6f7f8; }
-  #ops-ws .gut { width: 30px; flex: none; overflow: hidden; background: #f1f3f4; border-right: 1px solid rgba(27,33,39,0.1); color: #8a939b; font: var(--cfs, 11.5px)/17px var(--mono, monospace); text-align: right; padding: 6px 5px 6px 0; white-space: pre; user-select: none; }
+  #ops-ws .gut { width: 34px; flex: none; overflow: hidden; background: #f1f3f4; border-right: 1px solid rgba(27,33,39,0.1); color: #6f7981; font: var(--cfs, 13px)/17px var(--mono, monospace); text-align: right; padding: 6px 5px 6px 0; white-space: pre; user-select: none; }
   #ops-ws .gut .s { color: #1b2127; }
   #ops-ws .gut .x { color: #b3261e; font-weight: 600; }
   #ops-ws .cw { position: relative; flex: 1; min-width: 0; overflow: hidden; }
-  #ops-ws .cw pre, #ops-ws .cw textarea { position: absolute; inset: 0; margin: 0; padding: 6px 8px; font: var(--cfs, 11.5px)/17px var(--mono, monospace); white-space: pre; overflow: auto; tab-size: 2; letter-spacing: 0; border: 0; }
+  #ops-ws .cw pre, #ops-ws .cw textarea { position: absolute; inset: 0; margin: 0; padding: 6px 8px; font: var(--cfs, 13px)/17px var(--mono, monospace); white-space: pre; overflow: auto; tab-size: 2; letter-spacing: 0; border: 0; }
   #ops-ws .cw pre { color: #1b2127; pointer-events: none; overflow: hidden; }
   #ops-ws .cw textarea { background: transparent; color: transparent; caret-color: #1b2127; resize: none; outline: none; }
   #ops-ws .cw textarea::selection { background: rgba(255,122,26,0.25); color: transparent; }
   #ops-ws .kw { font-weight: 600; color: #1b2127; } #ops-ws .num { color: #8a939b; } #ops-ws .cm { color: #8a939b; font-style: italic; }
   #ops-ws .qf { background: rgba(255,122,26,0.12); border-bottom: 1px solid #ff7a1a; }
   #ops-ws .qlayer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-  #ops-ws .qin { position: absolute; height: 17px; display: flex; align-items: stretch; pointer-events: auto; background: #fff3e8; border-bottom: 1px solid #ff7a1a; font: var(--cfs, 11.5px)/17px var(--mono, monospace); box-shadow: 0 0 0 1px rgba(255,122,26,0.25); }
-  #ops-ws .qin input { height: 17px; border: 0; padding: 0 2px; background: transparent; font: var(--cfs, 11.5px)/17px var(--mono, monospace); text-align: right; min-width: 3ch; }
-  #ops-ws .qin select { height: 17px; border: 0; border-left: 1px solid rgba(255,122,26,0.4); padding: 0 1px; background: transparent; font: 10.5px var(--mono, monospace); color: #69737c; }
+  #ops-ws .qin { position: absolute; height: 17px; display: flex; align-items: stretch; pointer-events: auto; background: #fff3e8; border-bottom: 1px solid #ff7a1a; font: var(--cfs, 13px)/17px var(--mono, monospace); box-shadow: 0 0 0 1px rgba(255,122,26,0.25); }
+  #ops-ws .qin input { height: 17px; border: 0; padding: 0 2px; background: transparent; font: var(--cfs, 13px)/17px var(--mono, monospace); text-align: right; min-width: 3ch; }
+  #ops-ws .qin select { height: 17px; border: 0; border-left: 1px solid rgba(255,122,26,0.4); padding: 0 1px; background: transparent; font: var(--cfs, 13px)/17px var(--mono, monospace); color: #5d666e; }
   #ops-ws .qin.ro { background: #f3ebe4; box-shadow: none; }
   #ops-ws .qin.ro .n { padding: 0 2px; } #ops-ws .qin.ro .u { padding: 0 3px; color: #69737c; border-left: 1px solid rgba(255,122,26,0.3); }
   #ops-ws .chiprow > button.chip { flex: none; white-space: nowrap; }
-  #ops-ws button.chip { font: 11px var(--mono, monospace); letter-spacing: 0; text-transform: none; padding: 3px 8px; background: #fff; color: #1b2127; border: 1px solid rgba(27,33,39,0.18); border-radius: 2px; cursor: pointer; }
+  #ops-ws button.chip { font: var(--t-meta) var(--font, system-ui, sans-serif); letter-spacing: 0; text-transform: none; padding: 3px 8px; background: #fff; color: #1b2127; border: 1px solid rgba(27,33,39,0.18); border-radius: 2px; cursor: pointer; }
   #ops-ws button.chip.on { box-shadow: inset 0 -2px 0 #ff7a1a; border-color: rgba(255,122,26,0.6); }
-  #ops-ws button.chip .dim { font-size: 10px; }
-  #ops-ws .diag { padding: 4px 8px; border-left: 3px solid #b3261e; background: #fff; margin: 3px 0; cursor: pointer; font-family: var(--mono, monospace); font-size: 11px; }
+  #ops-ws button.chip .dim { font-size: var(--t-meta); }
+  #ops-ws .diag { padding: 4px 8px; border-left: 3px solid #b3261e; background: #fff; margin: 3px 0; cursor: pointer; font-family: var(--font, system-ui, sans-serif); font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
   #ops-ws .diag.ok { border-left-color: #2e6b3a; cursor: default; }
-  #ops-ws .dark { position: absolute; inset: 0; background: #050607; color: #3a4046; display: flex; align-items: center; justify-content: center; font: 11px var(--mono, monospace); letter-spacing: 0.2em; text-transform: uppercase; z-index: 2; }
-  #ops-ws .man h1 { font-weight: 300; font-size: 18px; margin: 0 0 2px; letter-spacing: 0.04em; }
-  #ops-ws .man .sec { margin: 10px 0; } #ops-ws .man .sec h2 { font-size: 12px; font-weight: 600; margin: 0 0 3px; letter-spacing: 0.04em; }
-  #ops-ws .man .body { white-space: pre-wrap; line-height: 1.55; }
-  #ops-ws .man pre.draw { white-space: pre; overflow-x: auto; font: 11.5px/1.2 var(--mono, ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, monospace); letter-spacing: 0; background: #f7f8f9; border: 1px solid rgba(27,33,39,0.1); padding: 8px 10px; tab-size: 8; max-width: 100%; }
-  #ops-ws .doc-surface { font-family: var(--font, system-ui, sans-serif); font-size: 16px; line-height: 1.5; }
-  #ops-ws .doc-surface * { font-family: var(--font, system-ui, sans-serif) !important; font-size: inherit !important; letter-spacing: normal !important; overflow-wrap: anywhere; }
-  #ops-ws .doc-surface h1 { font-size: 24px !important; line-height: 1.2; font-weight: 500; margin: 0 0 8px; }
-  #ops-ws .doc-surface h2 { font-size: 20px !important; line-height: 1.25; font-weight: 600; margin: 12px 0 5px; }
-  #ops-ws .doc-surface h3 { font-size: 17px !important; line-height: 1.3; }
-  #ops-ws .doc-surface h4 { font-size: 16px !important; line-height: 1.3; }
-  #ops-ws .doc-surface pre { white-space: pre-wrap !important; overflow-wrap: anywhere; overflow-x: hidden; max-width: 100%; }
-  #ops-ws .doc-surface .body { max-width: 80ch; line-height: 1.5; }
-  #ops-ws .doc-surface .doc-table { width: 100%; max-width: 100%; table-layout: fixed; margin: 2px 0 8px; }
-  #ops-ws .doc-surface .doc-table th { text-transform: none; letter-spacing: normal; font-size: 14px !important; font-weight: 600; padding: 5px 8px 5px 0; }
-  #ops-ws .doc-surface .doc-table td { padding: 6px 10px 6px 0; vertical-align: top; border-bottom: 1px solid rgba(27,33,39,0.12); }
-  #ops-ws .doc-surface .doc-steps { max-width: 80ch; margin: 4px 0 8px; padding-left: 1.7em; }
-  #ops-ws .doc-surface .doc-steps li { padding: 0 0 7px 4px; line-height: 1.5; }
-  #ops-ws .doc-surface .row { flex-wrap: wrap; }
+  #ops-ws .dark { position: absolute; inset: 0; background: #050607; color: #6a737b; display: flex; align-items: center; justify-content: center; font: var(--t-meta) var(--font, system-ui, sans-serif); letter-spacing: 0.1em; text-transform: uppercase; z-index: 2; }
+  #ops-ws [style*="font-size"] { font-size: var(--t-meta) !important; line-height: 1.4; }
+  #ops-ws [style*="letter-spacing"] { letter-spacing: 0.02em !important; }
+  #ops-ws .pgsplit { display: flex; gap: 12px; align-items: flex-start; }
+  #ops-ws .pgsplit > .pglist { width: 240px; flex: none; max-height: calc(89vh - 190px); overflow-y: auto; overflow-x: hidden; }
+  #ops-ws .pgsplit > .pgmain { flex: 1; min-width: 0; }
+  @media (max-width: 800px) {
+    #ops-ws .pgsplit { flex-direction: column; align-items: stretch; }
+    #ops-ws .pgsplit > .pglist { width: auto; max-height: 24vh; }
+  }
+  /* G6 documentation surface: one proportional family everywhere, 16/1.5 body, 13 px metadata, 24/20/17 headings. */
+  #ops-ws .doc-surface, #ops-ws .doc-surface * { font-family: var(--font, system-ui, sans-serif) !important; letter-spacing: normal; text-transform: none; }
+  #ops-ws .doc-surface { font-size: 16px; line-height: 1.5; text-align: left; }
+  #ops-ws .doc-surface .view-title { font-size: 20px; font-weight: 500; line-height: 1.25; margin: 2px 0 8px; }
+  #ops-ws .doc-surface h1 { font-size: 24px; line-height: 1.2; font-weight: 500; margin: 0 0 4px; }
+  #ops-ws .doc-surface h2 { font-size: 20px; line-height: 1.25; font-weight: 600; margin: 18px 0 6px; }
+  #ops-ws .doc-surface h3 { font-size: 17px; line-height: 1.3; font-weight: 600; margin: 14px 0 4px; }
+  #ops-ws .doc-surface h4 { font-size: 16px; line-height: 1.3; font-weight: 600; margin: 10px 0 3px; }
+  #ops-ws .doc-surface .meta, #ops-ws .doc-surface .dim { font-size: 13px; line-height: 1.4; color: #5d666e; }
+  #ops-ws .doc-surface .body { font-size: 16px; line-height: 1.5; max-width: 80ch; white-space: normal; margin: 4px 0 8px; }
+  #ops-ws .doc-surface strong { font-weight: 600; }
+  #ops-ws .doc-surface pre, #ops-ws .doc-surface code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: inherit; max-width: 100%; }
+  #ops-ws .doc-surface .doc-page { container: docpage / inline-size; }
+  #ops-ws .doc-surface .doc-page .sec { margin: 0; }
+  #ops-ws .doc-surface .doc-table { width: 100%; max-width: 100%; table-layout: auto; margin: 4px 0 12px; border-collapse: collapse; }
+  #ops-ws .doc-surface .doc-table th { font-size: 14px; font-weight: 600; color: #3b444c; padding: 5px 12px 5px 0; text-align: left; }
+  #ops-ws .doc-surface .doc-table td { font-size: 16px; line-height: 1.45; padding: 6px 12px 6px 0; vertical-align: top; border-bottom: 1px solid rgba(27,33,39,0.12); overflow-wrap: anywhere; }
+  #ops-ws .doc-surface .kv-table td.key { width: 28%; font-size: 14px; font-weight: 600; color: #3b444c; }
+  #ops-ws .doc-surface .doc-steps, #ops-ws .doc-surface .doc-list, #ops-ws .doc-surface .doc-errors { max-width: 80ch; margin: 4px 0 10px; padding-left: 1.6em; }
+  #ops-ws .doc-surface .doc-steps li, #ops-ws .doc-surface .doc-list li, #ops-ws .doc-surface .doc-errors li { padding: 0 0 6px 4px; line-height: 1.5; }
+  #ops-ws .doc-surface .doc-example { margin: 6px 0 12px; border: 1px solid rgba(27,33,39,0.16); background: #f7f8f9; }
+  #ops-ws .doc-surface .ex-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 8px; border-bottom: 1px solid rgba(27,33,39,0.1); }
+  #ops-ws .doc-surface .ex-src { padding: 6px 8px; }
+  #ops-ws .doc-surface .ex-src .ln { display: grid; grid-template-columns: 3ch 1fr; gap: 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
+  #ops-ws .doc-surface .ex-src .ln::before { content: attr(data-n); color: #8a939b; text-align: right; user-select: none; -webkit-user-select: none; font-size: 13px; }
+  #ops-ws .doc-surface .doc-figure { margin: 8px 0 12px; }
+  #ops-ws .doc-surface .fig-title { font-weight: 600; margin-bottom: 4px; }
+  #ops-ws .doc-surface .fig-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin: 4px 0 8px; }
+  #ops-ws .doc-surface .fig-group { border: 1px solid rgba(27,33,39,0.3); border-radius: 2px; padding: 6px 8px 8px; background: #fff; }
+  #ops-ws .doc-surface .fig-label { font-size: 13px; font-weight: 600; color: #5d666e; margin-bottom: 4px; }
+  #ops-ws .doc-surface .fig-node { border: 1px solid rgba(27,33,39,0.2); border-left: 3px solid #ff7a1a; padding: 3px 8px; margin: 4px 0; background: #fafbfb; }
+  #ops-ws .doc-surface .doc-method { margin: 8px 0 14px; padding-left: 10px; border-left: 2px solid rgba(27,33,39,0.12); }
+  #ops-ws .doc-surface .doc-more > summary { cursor: pointer; font-weight: 600; margin: 14px 0 4px; }
+  #ops-ws .doc-surface .error-entry { margin-bottom: 12px; }
+  #ops-ws .doc-surface .error-field h4 { margin: 8px 0 2px; font-size: 14px; color: #3b444c; }
+  #ops-ws .doc-surface .focus { box-shadow: inset 3px 0 0 #ff7a1a; padding-left: 10px; background: #fffaf5; }
+  #ops-ws .doc-surface .doc-bar { flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+  #ops-ws .doc-surface .doc-bar input { flex: 1 1 280px; max-width: 560px; font-size: 16px; padding: 5px 8px; }
+  #ops-ws .doc-surface .ref-id { font-size: 16px; line-height: 1.3; font-weight: 500; overflow-wrap: anywhere; }
+  #ops-ws .doc-surface .matched { color: #b34f00; }
   #ops-ws .doc-surface .lst { max-width: 100%; }
-  #ops-ws .kv td:first-child { width: 150px; color: #69737c; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; }
-  #ops-ws .dirty { color: #d45f00; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; }
-  #ops-ws .edstate { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; padding: 2px 6px; border: 1px solid #c9ced3; border-radius: 2px; }
+  @container docpage (max-width: 560px) {
+    #ops-ws .doc-surface .doc-table thead { display: none; }
+    #ops-ws .doc-surface .doc-table, #ops-ws .doc-surface .doc-table tbody, #ops-ws .doc-surface .doc-table tr, #ops-ws .doc-surface .doc-table td { display: block; width: 100%; }
+    #ops-ws .doc-surface .doc-table tr { padding: 6px 0; border-bottom: 1px solid rgba(27,33,39,0.12); }
+    #ops-ws .doc-surface .doc-table td { border: 0; padding: 1px 0; }
+    #ops-ws .doc-surface .doc-table td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 600; color: #5d666e; }
+    #ops-ws .doc-surface .kv-table td.key { width: 100%; }
+  }
+  #ops-ws .kv td:first-child { width: 150px; color: #5d666e; font-size: var(--t-meta); letter-spacing: 0; text-transform: none; }
+  #ops-ws .dirty { color: #b84f00; font-size: var(--t-meta); letter-spacing: 0; text-transform: none; }
+  #ops-ws .edstate { font-size: var(--t-meta); letter-spacing: 0; text-transform: none; padding: 2px 6px; border: 1px solid #c9ced3; border-radius: 2px; overflow-wrap: anywhere; }
   #ops-ws .edstate.st-inst { color: #5d656c; }
   #ops-ws .edstate.st-unsaved { color: #d45f00; border-color: #d45f00; }
   #ops-ws .edstate.st-invalid { color: #b3261e; border-color: #b3261e; }
-  #ops-ws .cons { margin: 4px 0 6px; padding: 5px 8px; border-left: 3px solid #9aa2a9; background: #f4f6f7; font-size: 11px; line-height: 1.45; }
-  #ops-ws .cons b { font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; font-size: 10px; margin-right: 8px; }
-  #ops-ws pre.rec { font-family: var(--mono, monospace); font-size: 11px; white-space: pre-wrap; margin: 0; padding: 6px 8px; background: #fff; border: 1px solid rgba(27,33,39,0.12); }
-  #ops-ws .kc { display: inline-block; min-width: 15px; padding: 0 3px; margin-right: 6px; border: 1px solid rgba(27,33,39,0.35); border-bottom-width: 2px; border-radius: 2px; font: 600 9.5px/13px var(--mono, monospace); letter-spacing: 0; text-align: center; text-transform: uppercase; color: #1b2127; background: #fff; vertical-align: 1px; }
-  #ops-ws .nav button { display: flex; align-items: baseline; letter-spacing: 0.09em; padding-left: 12px; padding-right: 8px; }
+  #ops-ws .cons { margin: 4px 0 6px; padding: 5px 8px; border-left: 3px solid #9aa2a9; background: #f4f6f7; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+  #ops-ws .cons b { font-weight: 600; letter-spacing: 0; text-transform: none; font-size: var(--t-meta); margin-right: 8px; }
+  #ops-ws pre.rec { font-family: var(--mono, monospace); font-size: var(--t-meta); overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; padding: 6px 8px; background: #fff; border: 1px solid rgba(27,33,39,0.12); }
+  #ops-ws .kc { display: inline-block; min-width: 19px; padding: 0 3px; margin-right: 6px; border: 1px solid rgba(27,33,39,0.35); border-bottom-width: 2px; border-radius: 2px; font: 600 var(--t-meta)/17px var(--font, system-ui, sans-serif); letter-spacing: 0; text-align: center; text-transform: uppercase; color: #1b2127; background: #fff; vertical-align: 1px; }
+  #ops-ws .nav button { display: flex; align-items: baseline; letter-spacing: 0; padding-left: 12px; padding-right: 8px; }
   #ops-ws .nav button .kc { margin-right: 8px; flex: none; }
   #ops-ws button.b .kc { margin: 0 6px 0 -3px; }
   #ops-ws button.b:disabled .kc { border-color: rgba(27,33,39,0.2); color: #8a939b; }
   #ops-ws button.armed, #ops-ws button.b.armed { border-color: #ff7a1a; box-shadow: 0 0 0 2px #ff7a1a; }
   #ops-ws .armed .kc, #ops-ws .kc.armed { background: #ff7a1a; border-color: #d45f00; color: #fff; animation: skarm 0.5s steps(1, end) infinite; }
   @keyframes skarm { 50% { background: #fff; color: #d45f00; } }
-  #ops-ws .sk { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; padding: 5px 12px 6px; border-top: 2px solid rgba(27,33,39,0.2); background: #e9ecee; color: #3b444c; font: 500 9.5px/15px var(--mono, monospace); letter-spacing: 0.06em; text-transform: uppercase; }
-  #ops-ws .sk .mode { flex: none; padding: 0 8px; min-width: 44px; text-align: center; font: 700 10px/17px var(--mono, monospace); letter-spacing: 0.14em; color: #fff; background: #3b444c; border-radius: 2px; }
+  #ops-ws .sk { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; padding: 5px 12px 6px; border-top: 2px solid rgba(27,33,39,0.2); background: #e9ecee; color: #3b444c; font: 500 var(--t-meta)/18px var(--font, system-ui, sans-serif); letter-spacing: 0.02em; text-transform: uppercase; }
+  #ops-ws .sk .mode { flex: none; padding: 0 8px; min-width: 44px; text-align: center; font: 700 var(--t-meta)/18px var(--font, system-ui, sans-serif); letter-spacing: 0.06em; color: #fff; background: #3b444c; border-radius: 2px; }
   #ops-ws .sk .mode.edit { background: #ff7a1a; color: #1b2127; }
   #ops-ws .sk .k { white-space: nowrap; display: inline-flex; align-items: center; }
   #ops-ws .sk .k .kc { margin-right: 4px; }
   #ops-ws .sk .k.off { color: #9aa2a9; } #ops-ws .sk .k.off .kc { color: #9aa2a9; border-color: rgba(27,33,39,0.15); background: transparent; }
   #ops-ws .sk .k.vk .kc { border-color: rgba(212,95,0,0.55); }
   #ops-ws .sk .sep { width: 1px; align-self: stretch; background: rgba(27,33,39,0.18); }
-  #ops-ws .sk .msg { flex-basis: 100%; color: #d45f00; font-weight: 600; letter-spacing: 0.1em; }
+  #ops-ws .sk .msg { flex-basis: 100%; color: #b84f00; font-weight: 600; letter-spacing: 0.02em; overflow-wrap: anywhere; }
   #ops-ws .sk .msg:empty { display: none; }
-  #ops-ws .kmap { position: absolute; right: 16px; bottom: 44px; z-index: 5; max-height: calc(100% - 120px); overflow: auto; width: min(560px, calc(100% - 32px)); background: #fbfcfc; border: 1px solid rgba(27,33,39,0.3); box-shadow: 0 10px 30px rgba(0,0,0,0.25); padding: 10px 14px 12px; font: 500 10px/1.5 var(--mono, monospace); letter-spacing: 0.04em; }
-  #ops-ws .kmap h4 { margin: 8px 0 3px; font: 600 9.5px var(--mono, monospace); letter-spacing: 0.18em; color: #69737c; text-transform: uppercase; }
+  #ops-ws .kmap { position: absolute; right: 16px; bottom: 44px; z-index: 5; max-height: calc(100% - 120px); overflow: auto; width: min(560px, calc(100% - 32px)); background: #fbfcfc; border: 1px solid rgba(27,33,39,0.3); box-shadow: 0 10px 30px rgba(0,0,0,0.25); padding: 10px 14px 12px; font: 500 var(--t-meta)/1.5 var(--font, system-ui, sans-serif); letter-spacing: 0; }
+  #ops-ws .kmap h4 { margin: 8px 0 3px; font: 600 var(--t-meta) var(--font, system-ui, sans-serif); letter-spacing: 0.04em; color: #5d666e; text-transform: uppercase; }
   #ops-ws .kmap table td { padding: 1px 10px 1px 0; border: 0; vertical-align: top; }
   #ops-ws .kmap table td:first-child { white-space: nowrap; width: 1%; }
   #ops-ws [data-sec].secon { box-shadow: inset 3px 0 0 #ff7a1a; padding-left: 10px; background: #fffaf5; }
@@ -555,10 +596,10 @@ window.__halcyonFile = "87-ops-ui.js";
   #ops-ws .qin:focus-within { box-shadow: 0 0 0 2px #ff7a1a; background: #fff; z-index: 1; }
   #ops-ws .qin input:focus, #ops-ws .qin select:focus { box-shadow: none; background: rgba(255,122,26,0.18); }
   #ops-ws tr .pid { display: none; } #ops-ws tr:focus .pid { display: inline; }
-  #ops-ws .cws { display: none; align-items: center; gap: 10px; padding: 3px 16px; font: 600 10.5px var(--font, sans-serif); letter-spacing: 0.1em; border: 0; border-bottom: 1px solid rgba(27,33,39,0.14); text-align: left; width: 100%; }
+  #ops-ws .cws { display: none; align-items: center; gap: 10px; padding: 3px 16px; font: 600 var(--t-meta) var(--font, sans-serif); letter-spacing: 0.04em; border: 0; border-bottom: 1px solid rgba(27,33,39,0.14); text-align: left; width: 100%; }
   #ops-ws .cws.on { display: flex; }
   #ops-ws button.cws { cursor: pointer; }
-  #ops-ws .cws .n { margin-left: auto; font: 500 10px var(--mono, monospace); letter-spacing: 0.04em; opacity: 0.85; }
+  #ops-ws .cws .n { margin-left: auto; font: 500 var(--t-meta) var(--font, system-ui, sans-serif); letter-spacing: 0; opacity: 0.85; }
   #ops-ws .cw-emergency { background: #d93a2b; color: #fff; } #ops-ws .cw-warning { background: #f08c00; color: #1b2127; } #ops-ws .cw-caution { background: #f2cf1d; color: #1b2127; }
   #ops-ws .cws.flash { animation: cwblink 1s steps(1, end) infinite; }
   @keyframes cwblink { 50% { background: #fff; color: #1b2127; } }
@@ -713,7 +754,8 @@ window.__halcyonFile = "87-ops-ui.js";
     ui.openedAt = performance.now();
     if (!ui.sel[id]) ui.sel[id] = {};
     const t = v.t;
-    ui.view = ui.sel[id].view || VIEWS[t.role][0][0];
+    // Note: a programming terminal opens on Work the first time; later openings restore the player's last view (spec G2).
+    ui.view = ui.sel[id].view || (t.role === 'prog' && VIEWS.prog.some((v) => v[0] === 'work') ? 'work' : VIEWS[t.role][0][0]);
     H.app.console = id;
     if (H.input) {
       if (H.input.capture) safe(() => H.input.capture(true));
@@ -999,15 +1041,42 @@ window.__halcyonFile = "87-ops-ui.js";
     }
     const sel = S(ui.open);
     const h = sel.hist && sel.hist.pop();
-    if (h) { Object.assign(sel, { q: h.q, open: h.open, man: h.man }); switchView(h.view, { detail: true }); return true; }
+    if (h) {
+      Object.assign(sel, { q: h.q, open: h.open, man: h.man, ef: h.ef });
+      switchView(h.view, { detail: true });
+      restoreDocScroll(h.scroll);
+      return true;
+    }
     return false;
+  }
+  // Note: Back returns to the same filter and scroll positions of the page it left (G7).
+  function docScroll() {
+    const m = ui.main;
+    if (!m) return null;
+    const pick = (sel) => { const e = m.querySelector(sel); return e ? e.scrollTop : 0; };
+    return { main: m.scrollTop, list: pick('[data-list]'), detail: pick('[data-detail]') };
+  }
+  function restoreDocScroll(sc) {
+    if (!sc) return;
+    const apply = () => {
+      const m = ui.main;
+      if (!m) return;
+      m.scrollTop = sc.main;
+      const l = m.querySelector('[data-list]'), d = m.querySelector('[data-detail]');
+      if (l) l.scrollTop = sc.list;
+      if (d) d.scrollTop = sc.detail;
+    };
+    apply();
+    setTimeout(apply, 50);
   }
   // Note: manual references and error codes inside documentation are followed at this documentation terminal (search), never opened inline elsewhere.
   function followRef(ref) {
     const sel = S(ui.open);
     sel.hist = sel.hist || [];
-    sel.hist.push({ view: ui.view, q: sel.q, open: sel.open, man: sel.man });
+    sel.hist.push({ view: ui.view, q: sel.q, open: sel.open, man: sel.man, ef: sel.ef, scroll: docScroll() });
     if (sel.hist.length > 20) sel.hist.shift();
+    // Note: a code followed inside the catalogue stays there, filtered to that entry.
+    if (ui.view === 'errors' && /^[EVR]-[A-Z]+-\d{4}$/.test(ref)) { sel.ef = ref; switchView('errors', { detail: true }); return; }
     sel.q = ref; sel.open = null;
     switchView('search', { detail: true });
   }
@@ -1322,6 +1391,149 @@ window.__halcyonFile = "87-ops-ui.js";
   function sectionTitle(txt, extra) { return el('h3', null, txt, extra || null); }
   function unavailable(main, what) { main.innerHTML = ''; main.appendChild(el('div', { class: 'unavail' }, what)); }
 
+  // -- Ops: unresolved conditions (OPS.faults, 87b): C&W annunciations plus device conditions still observed; ACK never removes a condition from this list.
+  const faultCache = new Map(), faultPending = new Set();
+  function faultLabel(id) {
+    const d = OPS.equip.get(id), doc = d && d.docTerminal ? OPS.term.get(d.docTerminal) : null;
+    return { label: d ? d.label : null, room: d && d.location && d.location.room || null, doc: doc ? { id: doc.id, label: doc.label, where: [doc.area, doc.room].filter(Boolean).join(' / ') } : null };
+  }
+  function faultFieldFor(devId) {
+    const dev = OPS.equip.get(devId);
+    if (!dev) return null;
+    const names = membersOf(dev, ['obs']).map((m) => m.name);
+    return names.find((n) => /link|status|state/i.test(n)) || names[0] || null;
+  }
+  function faultCompose(raw) {
+    const F = OPS.faults;
+    const diag = F.fromOperations(raw.ops, (code) => (OPS.diag.get(code) || {}).title || code);
+    const items = F.build({ active: raw.active, history: raw.history, diag, checks: raw.checks, label: faultLabel });
+    return { items, diag, related: {}, adapter: {}, sampledAt: OPS.clock.t };
+  }
+  function faultRelatedRows(item) { return item && item.device && OPS.faults ? OPS.faults.related(item.device) : []; }
+  function faultData(t) {
+    const F = OPS.faults;
+    if (!F) return null;
+    const id = t.id, worker = H.simThread;
+    if (worker && worker.mode === 'worker' && worker.ready && typeof worker.read === 'function') {
+      const cached = faultCache.get(id) || null;
+      if ((!cached || performance.now() - cached.at >= 900) && !faultPending.has(id)) {
+        faultPending.add(id);
+        const read = (path, args) => worker.read(path, args).then((value) => value, () => null);
+        const observe = (dev, field) => (dev && field ? read('equip.observe', [dev, field, { terminal: id }]) : Promise.resolve(null));
+        Promise.all([read('cw.active', []), read('cw.history', [30]), read('op.list', [])]).then(async ([active, history, ops]) => {
+          const raw = { active: Array.isArray(active) ? active : null, history: Array.isArray(history) ? history : [], ops: Array.isArray(ops) ? ops : [], checks: {} };
+          const devs = F.candidateDevices(F.fromOperations(raw.ops), 8);
+          const got = await Promise.all(devs.map((d) => observe(d, faultFieldFor(d))));
+          devs.forEach((d, i) => { if (got[i]) raw.checks[d] = { reachable: !!got[i].reachable, sample: got[i].sample || null, field: faultFieldFor(d) }; });
+          const out = faultCompose(raw);
+          out.ok = !!raw.active;
+          const rel = out.items.slice(0, 6).map((it) => [it.key, faultRelatedRows(it)]);
+          await Promise.all(rel.map(async ([key, rows]) => {
+            out.related[key] = await Promise.all(rows.slice(0, 8).map(async (r) => { const o = await observe(r.device, r.field); return { row: r, reachable: !!(o && o.reachable), sample: o && o.sample || null }; }));
+          }));
+          // Note: category adapter views (thermal) answer by device id; unknown views read as null and the item shows no adapter card.
+          await Promise.all(out.items.slice(0, 6).filter((it) => it.device).map(async (it) => { const e = await read('thermview.get', [it.device, id]); if (e) out.adapter[it.key] = e; }));
+          out.at = performance.now();
+          faultCache.set(id, out);
+        }).finally(() => {
+          faultPending.delete(id);
+          if (ui.open === id && ui.view === 'overview' && ui.main && ui.main.isConnected) renderView(true);
+        });
+      }
+      return cached;
+    }
+    const cached = faultCache.get(id) || null;
+    if (cached && performance.now() - cached.at < 900) return cached;
+    const raw = { active: safe(() => OPS.cw.active(), null), history: safe(() => OPS.cw.history(30), []) || [], ops: safe(() => OPS.op.list(), []) || [], checks: {} };
+    for (const d of F.candidateDevices(F.fromOperations(raw.ops), 8)) {
+      const dev = OPS.equip.get(d), field = faultFieldFor(d);
+      if (dev && field) { const r = readField(id, dev, field); raw.checks[d] = { reachable: !!r.reach, sample: r.s || null, field }; }
+    }
+    const out = faultCompose(raw);
+    out.ok = !!raw.active;
+    for (const it of out.items.slice(0, 6)) {
+      out.related[it.key] = faultRelatedRows(it).slice(0, 8).map((r) => { const dev = OPS.equip.get(r.device); const x = dev ? readField(id, dev, r.field) : { s: null, reach: false }; return { row: r, reachable: !!x.reach, sample: x.s || null }; });
+    }
+    for (const it of out.items.slice(0, 6)) {
+      const e = it.device && OPS.thermview && OPS.thermview.get ? safe(() => OPS.thermview.get(it.device, id), null) : null;
+      if (e) out.adapter[it.key] = e;
+    }
+    out.at = performance.now();
+    faultCache.set(id, out);
+    return out;
+  }
+  function sampleRow(label, o) {
+    const s = o && o.sample;
+    return el('tr', null,
+      el('td', { class: 'v' }, label),
+      el('td', { class: 'v' }, s ? fmtVal(s.v) : (o && o.reachable === false ? 'Unknown' : '—')),
+      el('td', { class: 'v dim' }, s ? s.src || '—' : '—'),
+      el('td', { class: 'v' }, s ? fmtT(s.t) : '—'),
+      el('td', { class: 'v' }, s ? fmtAge(OPS.age(s)) : '—'),
+      el('td', { class: 'v ' + qualClass(s ? s.quality : 'none') }, s ? s.quality : (o && o.reachable === false ? 'no path' : 'none')));
+  }
+  function renderFaults(main, t, fd, redraw) {
+    const sel = S(t.id), F = OPS.faults;
+    if (!fd) { main.appendChild(el('div', { class: 'card dim' }, 'Reading current C&W and device state from the simulation.')); return; }
+    if (!fd.ok) { main.appendChild(el('div', { class: 'card dim' }, 'Current C&W state is unavailable from the simulation.')); return; }
+    const items = fd.items;
+    // Note: a view older than 5 s says so instead of presenting its values as current.
+    if (performance.now() - fd.at > 5000) main.appendChild(el('div', { class: 'dim mono' }, `Last sample ${fmtT(fd.sampledAt)} · refresh pending`));
+    if (!items.length) { main.appendChild(el('div', { class: 'card dim' }, 'No annunciated conditions and no reported device condition remain.')); return; }
+    const selected = items.find((x) => x.key === sel.fault) || items[0];
+    sel.fault = selected.key;
+    const list = el('div', { class: 'lst', style: 'max-height: 32vh; overflow: auto; margin-bottom: 8px', 'data-list': '', 'data-region': '' });
+    for (const a of items) {
+      const on = a.key === selected.key;
+      const pick = () => { S(t.id).fault = a.key; redraw(); };
+      list.appendChild(el('div', { class: 'it' + (on ? ' on' : ''), role: 'button', tabindex: '0', 'aria-pressed': on ? 'true' : 'false', 'data-item': '', 'data-k': 'fault:' + a.key,
+        onclick: pick, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } } },
+        el('div', { class: 'mono' }, `${F.classText(a)} · ${F.headline(a)}`, el('span', { class: 'tag' }, F.ackText(a))),
+        el('div', { class: 'dim mono', style: 'font-size:10.5px' }, `${a.where || 'Location not reported'} · ${fmtT(a.t)} · ${a.stateText}`)));
+    }
+    main.appendChild(list);
+    const diagLines = selected.diags.map((d) => el('div', { class: 'dim mono', style: 'margin-top:4px' }, `${d.code} · ${d.title || ''}${d.detail ? ' · ' + d.detail : ''} · reported ${fmtT(d.t)}${d.device ? ' by ' + d.device : ''}`));
+    const chk = selected.check;
+    const checkLine = !selected.device ? null : !chk
+      ? el('div', { class: 'dim mono', style: 'margin-top:4px' }, `CURRENT CHECK · ${selected.device} · no readable status field from this console · Unknown`)
+      : chk.reachable
+        ? el('div', { class: 'dim mono', style: 'margin-top:4px' }, `CURRENT CHECK · ${selected.device}.${chk.field} · responding${chk.sample ? ' · sampled ' + fmtT(chk.sample.t) + ' · ' + chk.sample.quality : ''}`)
+        : el('div', { class: 'mono', style: 'margin-top:4px; font-weight:700' }, `CURRENT CHECK · ${selected.device}.${chk.field} · no response from this console${chk.sample ? ' · last sample ' + fmtT(chk.sample.t) : ' · Unknown'}`);
+    const doc = selected.doc;
+    const trace = selected.diags.find((d) => d.run);
+    main.appendChild(el('div', { class: 'card', style: 'border-left: 4px solid #c28a00; margin-bottom: 12px' },
+      el('div', { class: 'mono', style: 'font-weight:700; color:#8b6100' }, `${F.classText(selected)} · ${F.ackText(selected).toUpperCase()}${selected.annunciated ? ' · ANNUNCIATION ACTIVE' : ''}`),
+      el('div', { style: 'margin-top:6px' }, F.headline(selected)),
+      el('div', { class: 'dim mono', style: 'margin-top:4px' }, `${selected.state === 'present' ? 'CURRENT' : selected.state === 'unknown' ? 'CURRENT STATE UNKNOWN' : 'EVENT REPORT'} · ${selected.stateText}`),
+      el('div', { class: 'dim mono', style: 'margin-top:4px' }, `Source ${selected.src || 'Unknown'} · observed ${fmtT(selected.t)}${selected.where ? ' · ' + selected.where : ''}`),
+      diagLines, checkLine,
+      selected.deviceLabel ? el('div', { class: 'dim mono', style: 'margin-top:4px' }, `Location: ${selected.deviceLabel}${selected.where ? ' · ' + selected.where : ''}`) : null,
+      doc ? el('div', { class: 'dim mono', style: 'margin-top:4px' }, `Documentation: ${doc.label}${doc.where ? ' · ' + doc.where : ''}`) : null,
+      trace ? el('div', { style: 'margin-top:6px' }, el('button', { class: 'b', onclick: () => { S(t.id).run = trace.run; switchView('runs', { detail: true }); } }, `Open run trace ${trace.run}`)) : null));
+    const adapter = fd.adapter[selected.key];
+    if (adapter && H.opsThermalUi && typeof H.opsThermalUi.deviceCard === 'function') {
+      const card = safe(() => H.opsThermalUi.deviceCard(adapter, { terminal: t.id }), null);
+      if (card) { main.appendChild(el('h4', null, 'Related measurements')); main.appendChild(card); }
+    } else if (adapter && Array.isArray(adapter.entries) && adapter.entries.length) {
+      // Note: until the category card exists, show the adapter's own samples with source, age and quality.
+      const tbl = el('table');
+      tbl.appendChild(el('tr', null, el('th', null, 'Equipment · field'), el('th', null, 'Value'), el('th', null, 'Source'), el('th', null, 'Observed'), el('th', null, 'Age'), el('th', null, 'Quality')));
+      for (const e of adapter.entries) for (const [k, s] of Object.entries(e.samples || {})) {
+        tbl.appendChild(sampleRow(`${e.label || e.loop} · ${k}`, { reachable: s.reachable, sample: s.has ? { v: s.text || s.v, src: s.src, t: s.t, quality: s.quality } : null }));
+      }
+      main.appendChild(el('h4', null, 'Related measurements'));
+      main.appendChild(el('div', { class: 'card' }, tbl));
+    }
+    const rel = fd.related[selected.key] || [];
+    if (rel.length) {
+      const tbl = el('table');
+      tbl.appendChild(el('tr', null, el('th', null, 'Equipment · field'), el('th', null, 'Value'), el('th', null, 'Source'), el('th', null, 'Observed'), el('th', null, 'Age'), el('th', null, 'Quality')));
+      for (const o of rel) tbl.appendChild(sampleRow(o.row.label || `${o.row.device}.${o.row.field}`, o));
+      main.appendChild(el('h4', null, 'Related measurements'));
+      main.appendChild(el('div', { class: 'card' }, tbl));
+    }
+  }
+
   // -- Ops: subsystem overview from telemetry
   RENDER.overview = (main, t, full) => {
     if (!full && busy()) return;
@@ -1330,50 +1542,9 @@ window.__halcyonFile = "87-ops-ui.js";
     const keep = main.scrollTop;
     main.innerHTML = '';
     const data = overviewData(t);
-    const faults = data && Array.isArray(data.active) ? data.active.slice() : [];
-    const severity = { emergency: 3, warning: 2, caution: 1 };
-    faults.sort((a, b) => (severity[b.cls] || 0) - (severity[a.cls] || 0) || b.t - a.t);
+    const fd = faultData(t);
     main.appendChild(sectionTitle('Active faults'));
-    if (!data) main.appendChild(el('div', { class: 'card dim' }, 'Reading current C&W and work state from the simulation.'));
-    else if (!Array.isArray(data.active)) main.appendChild(el('div', { class: 'card dim' }, 'Current C&W state is unavailable from the simulation.'));
-    else if (!faults.length) main.appendChild(el('div', { class: 'card dim' }, 'No unresolved C&W conditions are reported.'));
-    else {
-      const selected = faults.find((a) => a.id === sel.fault) || faults[0];
-      sel.fault = selected.id;
-      const list = el('div', { class: 'lst', style: 'max-height: 32vh; overflow: auto; margin-bottom: 8px', 'data-list': '', 'data-region': '' });
-      for (const a of faults) {
-        const active = a.id === selected.id;
-        list.appendChild(el('div', { class: 'it' + (active ? ' on' : ''), role: 'button', tabindex: '0', 'aria-pressed': active ? 'true' : 'false', 'data-item': '', 'data-k': 'fault:' + a.id,
-          onclick: () => { S(t.id).fault = a.id; RENDER.overview(main, t, true); },
-          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); S(t.id).fault = a.id; RENDER.overview(main, t, true); } } },
-          el('div', { class: 'mono' }, `${(CW_CLS[a.cls] || String(a.cls || 'FAULT').toUpperCase())} · ${a.title || a.code || a.id}`, el('span', { class: 'tag' }, a.acked ? 'ACKNOWLEDGED · ANNUNCIATED' : 'UNACKNOWLEDGED · ANNUNCIATED')),
-          el('div', { class: 'dim mono', style: 'font-size:10.5px' }, `${a.where || 'Location not reported'} · ${fmtT(a.t)}`)));
-      }
-      main.appendChild(list);
-      main.appendChild(el('div', { class: 'card', style: 'border-left: 4px solid #c28a00; margin-bottom: 12px' },
-        el('div', { class: 'mono', style: 'font-weight:700; color:#8b6100' }, `${CW_CLS[selected.cls] || String(selected.cls || 'FAULT').toUpperCase()} · ${selected.acked ? 'ACKNOWLEDGED' : 'UNACKNOWLEDGED'} · ANNUNCIATION ACTIVE`),
-        el('div', { style: 'margin-top:6px' }, selected.title || selected.code || selected.id),
-        el('div', { class: 'dim mono', style: 'margin-top:4px' }, selected.cond ? 'CURRENT CONDITION PRESENT' : 'NO CONTINUOUS CONDITION REPORTED'),
-        el('div', { class: 'dim mono', style: 'margin-top:4px' }, `${selected.where || 'Location not reported'} · SOURCE ${selected.src || 'Unknown'} · OBSERVED ${fmtT(selected.t)}`)));
-    }
-    main.appendChild(sectionTitle('Loop B · independent measurements'));
-    if (!data) main.appendChild(el('div', { class: 'card dim' }, 'Reading loop sensors from the simulation.'));
-    else if (!data.loopReachable) main.appendChild(el('div', { class: 'card dim' }, 'No current path from this console to the loop sensors.'));
-    else {
-      const tbl = el('table');
-      tbl.appendChild(el('tr', null, el('th', null, 'Equipment · field'), el('th', null, 'Value'), el('th', null, 'Source'), el('th', null, 'Observed'), el('th', null, 'Age'), el('th', null, 'Quality')));
-      for (const field of ['flow', 'outlet_temperature']) {
-        const sample = data.loop && data.loop[field];
-        tbl.appendChild(el('tr', null,
-          el('td', { class: 'v' }, 'thermal.loop_b.' + field),
-          el('td', { class: 'v' }, sample ? fmtVal(sample.v) : '—'),
-          el('td', { class: 'v dim' }, sample ? sample.src || '—' : '—'),
-          el('td', { class: 'v' }, sample ? fmtT(sample.t) : '—'),
-          el('td', { class: 'v' }, sample ? fmtAge(OPS.age(sample)) : '—'),
-          el('td', { class: 'v ' + qualClass(sample ? sample.quality : 'none') }, sample ? sample.quality : 'none')));
-      }
-      main.appendChild(el('div', { class: 'card' }, tbl));
-    }
+    renderFaults(main, t, fd, () => RENDER.overview(main, t, true));
     main.appendChild(sectionTitle('Recent C&W history'));
     if (!data || !Array.isArray(data.history)) main.appendChild(el('div', { class: 'card dim' }, 'C&W history is unavailable from the simulation.'));
     else if (!data.history.length) main.appendChild(el('div', { class: 'card dim' }, 'No recent C&W history is recorded.'));
@@ -1396,11 +1567,11 @@ window.__halcyonFile = "87-ops-ui.js";
       }
       main.appendChild(el('div', { class: 'card' }, tbl));
     }
-    const allWork = data ? workRowsFor(t, data) : null;
-    const currentWork = Array.isArray(allWork) ? allWork.filter((r) => !['completed', 'failed'].includes(r.state)) : [];
+    const allWork = workRowsFor(t);
+    const currentWork = Array.isArray(allWork) ? allWork.filter((r) => r.group !== 'recent') : [];
     main.appendChild(sectionTitle('Current work'));
-    if (!data || !Array.isArray(data.runs)) main.appendChild(el('div', { class: 'card dim' }, 'Reading current procedure and work-order state from the simulation.'));
-    else if (!currentWork.length) main.appendChild(el('div', { class: 'card dim' }, 'No procedures are running or waiting.'));
+    if (!Array.isArray(allWork)) main.appendChild(el('div', { class: 'card dim' }, 'Reading current procedure and work-order state from the simulation.'));
+    else if (!currentWork.length) main.appendChild(el('div', { class: 'card dim' }, 'No work is running, queued or blocked.'));
     else {
       main.appendChild(workRowsTable(currentWork, t, () => RENDER.overview(main, t, true)));
       const selected = workDetailFor(t, data, S(t.id).work || workKey(currentWork[0]));
@@ -1441,300 +1612,170 @@ window.__halcyonFile = "87-ops-ui.js";
     main.scrollTop = keep;
   };
 
-  // Note: shared read-only Work rows: event → installed binding → caller run → entry operation → robot observation.
-  function workRowsFor(t, data) {
-    if (!data || !Array.isArray(data.runs)) return null;
-    const runs = data.runs, operations = Array.isArray(data.operations) ? data.operations : [];
-    const jobs = Array.isArray(data.robotJobs) ? data.robotJobs : [], robots = Array.isArray(data.robots) ? data.robots : [];
-    const events = Array.isArray(data.events) ? data.events : [];
-    const runById = new Map(runs.map((r) => [r.id, r])), eventById = new Map(events.map((e) => [e.id, e]));
-    const jobById = new Map(jobs.map((j) => [j.id, j])), robotById = new Map(robots.map((r) => [r.id, r]));
-    const sampledAt = Number.isFinite(data.sampledAt) ? data.sampledAt : null;
-    const targetNames = { 'comms.service_connection_b': 'Loop B main-link', 'comms.service_connection_b2': 'Loop B backup-link' };
-    const workName = (op, run) => {
-      const target = op && op.args && op.args.target || run && run.args && run.args.slot && run.args.slot.ref;
-      if (op && op.member === 'replace_module' && target) return `Replace ${targetNames[target] || target} module`;
-      if (op && op.kind === 'FABRICATE') return 'Fabrication work';
-      if (op && op.kind === 'RECEIVE') return 'Contact reception';
-      if (op && op.kind === 'COPY_RECORD') return 'Record copy';
-      return (run && run.name) || (op && (op.member || op.kind)) || 'Work request';
-    };
-    const rows = [], representedRuns = new Set();
-    const makeRow = (op, caller, event, job) => {
-      const origin = (op && op.origin) || (caller && caller.origin) || {};
-      const robot = job && robotById.get(job.robot) || null;
-      const controlId = event && event.origin && event.origin.control || origin.control || null;
-      const bindingId = origin.binding || caller && caller.origin && caller.origin.binding || null;
-      const record = controlId && data.controlRecords ? data.controlRecords[controlId] : null;
-      const binding = record && Array.isArray(record.bindings) ? record.bindings.find((b) => b.id === bindingId) : null;
-      const opStatus = op && op.status || null;
-      const failed = !!(op && (op.status === 'failed' || op.status === 'rejected'));
-      const completed = !!(op && op.status === 'done');
-      const blocked = !!(job && job.blocked || robot && robot.move && robot.move.blocked);
-      let state = 'unknown';
-      if (failed) state = 'failed';
-      else if (completed) state = 'completed';
-      else if (blocked) state = 'blocked';
-      else if (!op && event && event.status === 'delivered' && caller) state = 'requesting';
-      else if (job && (job.phase === 'queued' || opStatus === 'accepted')) state = 'queued';
-      else if (job && (opStatus === 'running' || opStatus === 'accepted')) state = 'working';
-      else if (op && opStatus === 'running') state = 'unknown';
-      const createdAt = op && Number.isFinite(op.created) ? op.created : event && Number.isFinite(event.t) ? event.t : caller && caller.started;
-      const updatedAt = op && Number.isFinite(op.updated) ? op.updated : event && Number.isFinite(event.t) ? event.t : createdAt;
-      const elapsedEnd = completed || failed ? updatedAt : sampledAt;
-      const eventBinding = event && Array.isArray(event.delivered) ? event.delivered.find((d) => d.sub === bindingId || d.program === bindingId) : null;
-      const locationQuality = 'none';
-      const targetId = op && op.args && op.args.target || caller && caller.args && caller.args.slot && caller.args.slot.ref || null;
-      const stockId = op && op.args && op.args.replacement || caller && caller.args && caller.args.spare && caller.args.spare.ref || null;
-      const phaseLabel = job ? (blocked ? 'blocked' : job.phase || 'unknown') : state === 'requesting' ? 'awaiting work order' : caller && caller.status || 'unknown';
-      const error = op && op.error || null;
-      const resultRefs = op ? [op.id].concat(error && error.diag ? [error.diag] : []) : event ? [event.id] : [];
-      return {
-        operationId: op && op.id || null,
-        eventId: event && event.id || origin.event || null,
-        runId: caller && caller.id || origin.run || null,
-        programId: caller && caller.program || origin.program || null,
-        revision: caller && caller.rev !== undefined ? caller.rev : origin.rev || null,
-        controlId,
-        bindingId,
-        bindingRevision: binding && binding.rev !== undefined ? binding.rev : eventBinding && eventBinding.rev !== undefined ? eventBinding.rev : caller && caller.origin && caller.origin.rev || null,
-        operationProgramRevision: op && op.origin && op.origin.rev || null,
-        robotRunId: job && job.run || null,
-        label: workName(op, caller),
-        targetId,
-        stockId,
-        robotId: job && job.robot || null,
-        robotLabel: robot && robot.label || job && job.robot || null,
-        robotState: robot && robot.state || null,
-        locationLabel: robot && robot.location || null,
-        phaseLabel,
-        state,
-        statusLabel: state === 'requesting' ? 'Request accepted' : state.toUpperCase(),
-        operationStatus: opStatus || null,
-        eventStatus: event && event.status || null,
-        callerStatus: caller && caller.status || null,
-        callerStep: caller && caller.step !== undefined ? caller.step : null,
-        callerTimeoutSeconds: caller && caller.wait && Number.isFinite(caller.wait.timeout) ? caller.wait.timeout : null,
-        createdAt: Number.isFinite(createdAt) ? createdAt : null,
-        updatedAt: Number.isFinite(updatedAt) ? updatedAt : null,
-        elapsedSeconds: Number.isFinite(elapsedEnd) && Number.isFinite(createdAt) ? Math.max(0, elapsedEnd - createdAt) : null,
-        sampledAt: job && robot ? sampledAt : null,
-        sampleQuality: locationQuality,
-        sampleSource: data.sampleSource || 'robots.list · snapshot source unknown',
-        estimatedRemainingSeconds: null,
-        result: op && op.result || null,
-        errorCode: error && error.code || null,
-        errorDetail: error && error.detail || null,
-        resultRefs,
-        controlLabel: record && record.label || controlId,
-        controlRecord: record,
-        controlLocation: controlId && OPS.consoles && OPS.consoles.controlRecord ? (safe(() => OPS.consoles.controlRecord(controlId), null) || {}).where || null : null,
-        eventName: event && event.event || null,
-        eventBindingStatus: eventBinding ? eventBinding.error || 'delivered' : null,
-      };
-    };
-    const entryOps = operations.filter((op) => {
-      if (!op || !op.origin || !runById.has(op.origin.run)) return false;
-      const job = jobById.get(op.id);
-      return !!(job || op.keep);
-    });
-    for (const op of entryOps) {
-      const caller = runById.get(op.origin.run);
-      const event = eventById.get(op.origin.event || caller && caller.origin && caller.origin.event) || null;
-      const job = jobById.get(op.id) || null;
-      const row = makeRow(op, caller, event, job);
-      rows.push(row);
-      if (caller) representedRuns.add(caller.id);
-      if (job && job.run) representedRuns.add(job.run);
-    }
-    for (const run of runs) {
-      if (representedRuns.has(run.id) || !(run.status === 'running' || run.status === 'waiting')) continue;
-      const event = run.origin && run.origin.event ? eventById.get(run.origin.event) : null;
-      if (event && event.origin && event.origin.control) {
-        const delivered = (event.delivered || []).some((d) => !d.error && (d.result === run.id || d.program === run.program || d.sub === run.origin.binding));
-        if (event.status === 'delivered' && delivered) {
-          rows.push(makeRow(null, run, event, null));
-          representedRuns.add(run.id);
-          continue;
-        }
+  // Note: shared read-only Work rows come from OPS.work (87w-ops-work.js): press event -> installed binding -> caller run -> accepted order -> executor; category-neutral, never the newest robot job.
+  const workCache = new Map(), workPending = new Set();
+  function workModelRows(t) {
+    const worker = H.simThread;
+    if (worker && worker.mode === 'worker' && worker.ready && typeof worker.readSnapshot === 'function') {
+      const c = workCache.get(t.id) || null;
+      if ((!c || performance.now() - c.at >= 900) && !workPending.has(t.id)) {
+        workPending.add(t.id);
+        worker.readSnapshot('work.list', [{ terminal: t.id }]).then((r) => { workCache.set(t.id, { rows: Array.isArray(r.value) ? r.value : null, at: performance.now(), sampledAt: r.sampledAt }); }, () => {}).finally(() => {
+          workPending.delete(t.id);
+          if (ui.open === t.id && ['overview', 'work', 'runs'].includes(ui.view) && ui.main && ui.main.isConnected) renderView(false);
+        });
       }
-      rows.push(makeRow(null, run, event, null));
-      representedRuns.add(run.id);
+      return c ? c.rows : null;
     }
-    if (t.role === 'prog') {
-      const P = prog();
-      const held = P ? new Set((safe(() => P.list(t.id), []) || []).map((p) => p.id)) : null;
-      if (held) return rows.filter((r) => held.has(r.programId) || r.controlRecord && (r.controlRecord.programmingTerminals || []).includes(t.id));
-    }
-    const rank = (r) => r.state === 'failed' || r.state === 'blocked' ? 0 : ['requesting', 'queued', 'working', 'unknown'].includes(r.state) ? 1 : 2;
-    return rows.sort((a, b) => rank(a) - rank(b) || (b.createdAt || 0) - (a.createdAt || 0)).filter((r, i, all) => rank(r) < 2 || i < all.findIndex((x) => rank(x) === 2) + 10);
+    return OPS.work && OPS.work.list ? safe(() => OPS.work.list({ terminal: t.id }), null) : null;
   }
+  function workRowsFor(t) { return workModelRows(t); }
   function workKey(row) { return row && (row.operationId || row.eventId || row.runId) || null; }
   function workDetailFor(t, data, id) {
-    const rows = workRowsFor(t, data) || [];
+    const rows = workRowsFor(t) || [];
     return rows.find((row) => row.operationId === id || row.eventId === id || workKey(row) === id) || null;
   }
   function workRows(terminalId) {
     const t = OPS.term.get(terminalId);
-    return t ? workRowsFor(t, overviewData(t)) : null;
+    return t ? workRowsFor(t) : null;
   }
   function workDetail(terminalId, operationId) {
     const t = OPS.term.get(terminalId);
-    return t ? workDetailFor(t, overviewData(t), operationId) : null;
+    return t ? workDetailFor(t, null, operationId) : null;
   }
   OPS.ui.workRows = workRows;
   OPS.ui.workDetail = workDetail;
+  // Note: one text map per row feeds both the first render and the in-place 1 Hz patch, so focus, selection and scroll survive refreshes.
+  function workFields(row) {
+    const F = {};
+    const age = (x) => (x && Number.isFinite(x.sampledAt) ? fmtAge(OPS.clock.t - x.sampledAt) : '—');
+    F.name = row.label || 'Work request';
+    F.order = row.operationId ? row.operationId : 'No work order reported' + (row.eventId ? ' · event ' + row.eventId : '');
+    F.status = (row.statusLabel || 'Unknown') + (row.operationStatus ? ' · operation ' + row.operationStatus : '');
+    F.inputs = (row.inputs || []).map((i) => `${i.label}: ${i.text}${i.ref && i.ref !== i.text ? ' (' + i.ref + ')' : ''}`).join(' · ') || (row.kind === 'event' ? 'None accepted yet' : 'None reported');
+    const loc = row.location;
+    F.executor = row.executorId
+      ? `${row.executorLabel || row.executorId}${row.executorKind ? ' (' + row.executorKind + ')' : ''} · ${loc ? (loc.current ? '' : 'Last sample · ') + loc.text + ' · ' + age(loc) + ' ago' : 'Unknown location'}`
+      : 'None reported';
+    F.time = row.createdAt === null || row.createdAt === undefined ? 'Unknown' : `${fmtT(row.createdAt)} · ${row.elapsedSeconds === null ? 'elapsed unavailable' : fmtDur(row.elapsedSeconds)}`;
+    F.estimate = Number.isFinite(row.estimatedRemainingSeconds) ? 'About ' + fmtDur(row.estimatedRemainingSeconds) : 'Completion time unavailable';
+    if (row.progress) F.estimate += ' · ' + [row.progress.label, row.progress.done !== undefined ? fmtVal(row.progress.done) + (row.progress.of !== undefined ? ' of ' + fmtVal(row.progress.of) : '') + ' ' + (row.progress.unit || '') : Number.isFinite(row.progress.fraction) ? Math.round(row.progress.fraction * 100) + ' %' : ''].filter(Boolean).join(' ');
+    if (row.runId || row.callerStatus) {
+      F.caller = `${row.programId || 'program unknown'} r${row.revision === null || row.revision === undefined ? '?' : row.revision} · ${row.runId || 'run unknown'} · ${String(row.callerStatus || 'unknown').toUpperCase()}${row.callerStep !== null && row.callerStep !== undefined ? ' · step ' + String(row.callerStep).padStart(3, '0') : ''}${row.callerTimeoutSeconds ? ' · waits at most ' + fmtDur(row.callerTimeoutSeconds) + ' (a timeout, not an estimate)' : ''}${row.callerDeadline ? ' · until ' + fmtT(row.callerDeadline) : ''}${row.callerTimedOut ? ' · CALLER TIMED OUT — work continues' : ''}`;
+    } else F.caller = 'No caller run reported';
+    const res = row.errorCode ? `${row.errorCode} · ${row.errorDetail || 'failure detail unavailable'}` : row.cause ? row.cause : row.result ? (typeof row.result === 'string' ? row.result : safe(() => JSON.stringify(row.result), 'Recorded result')) : row.state === 'completed' ? 'Completed · no result detail recorded' : 'No result reported yet';
+    F.result = res;
+    F.origin = `${row.startControl ? (row.startControl.event || 'event') + ' · ' : ''}${row.eventId || 'event unknown'} → ${row.bindingId ? row.bindingId + (row.bindingRevision === null || row.bindingRevision === undefined ? '' : ' r' + row.bindingRevision) : 'no binding'} → ${row.programId ? row.programId + ' r' + row.revision : 'no procedure'}${row.runId ? ' → ' + row.runId : ''}${row.operationId ? ' → ' + row.operationId : ''}${row.jobRunId ? ' → job run ' + row.jobRunId : ''}`;
+    F.wait = row.jobWait ? `Job program ${row.jobRunId || ''} step ${String(row.jobWait.step).padStart(3, '0')} since ${fmtT(row.jobWait.since)}: ${row.jobWait.text}` : '';
+    F.start = row.startControl ? `${row.startControl.label}${row.startControl.where ? ' — ' + row.startControl.where : ''} · ${row.startControl.id}` : row.kind === 'event' ? 'Unknown' : 'Automatic start (no physical control)';
+    F.abort = row.abort && ['requested', 'queued', 'working', 'blocked'].includes(row.state) ? row.abort.label : '';
+    const fu = row.followUps;
+    F.followups = fu ? [...fu.started.map((x) => `${x.program || 'program'} (${x.outcome}) → ${x.runId || 'not started'}${x.runStatus ? ' ' + String(x.runStatus).toUpperCase() : ''}${x.error ? ' · ' + x.error : ''}`), ...fu.waiting.map((x) => `Installed: ${x.program} starts when this order reports DONE`)].join(' · ') : '';
+    return F;
+  }
+  const WORK_ORDER = [['order', 'Work order'], ['status', 'Status'], ['inputs', 'Accepted inputs'], ['executor', 'Executor / location'], ['time', 'Started / elapsed'], ['estimate', 'Estimate'], ['caller', 'Caller'], ['result', 'Result / cause'], ['start', 'Start control'], ['origin', 'Origin chain'], ['wait', 'Program wait'], ['followups', 'Follow-up'], ['abort', 'Stop']];
+  function workSig(rows) { return rows.map((r) => workKey(r) + ':' + r.group).join('|'); }
+  function workDetailSig(row) { return [workKey(row), row.controlId, row.bindingProgramId, row.programId, (row.timeline || []).map((x) => x.key + x.state).join(','), (row.conditions || []).map((c) => c.id + c.state).join(','), Object.keys(workFields(row)).filter((k) => workFields(row)[k]).join(',')].join('#'); }
+  function workTimeline(row) {
+    const GL = { completed: '✓ done', current: '▶ now', blocked: '■ blocked', pending: '○ pending', failed: '✗ failed' };
+    const ol = el('ol', { style: 'margin:4px 0 4px 18px; padding:0' });
+    for (const x of row.timeline) ol.appendChild(el('li', { class: x.state === 'failed' || x.state === 'blocked' ? 'bad' : x.state === 'pending' ? 'dim' : '' }, `${GL[x.state] || x.state} · ${x.label}${x.error ? ' · ' + x.error : ''}`));
+    return ol;
+  }
   function workRowsTable(rows, t, rerender) {
     const tbl = el('table', { 'data-list': '', 'data-region': '' });
-    tbl.appendChild(el('tr', null, el('th', null, 'Work'), el('th', null, 'Status'), el('th', null, 'Target / spare'), el('th', null, 'Robot / location'), el('th', null, 'Started')));
+    tbl.appendChild(el('tr', null, el('th', null, 'Work'), el('th', null, 'Status'), el('th', null, 'Inputs'), el('th', null, 'Executor / location'), el('th', null, 'Started')));
     for (const row of rows) {
-      const key = workKey(row), selected = S(t.id).work === key;
+      const key = workKey(row), selected = S(t.id).work === key, F = workFields(row);
       tbl.appendChild(el('tr', { class: selected ? 'on' : '', 'data-item': '', 'data-k': 'work:' + key, tabindex: '-1', style: 'cursor:pointer', 'aria-selected': selected ? 'true' : 'false', onclick: () => { S(t.id).work = key; rerender(); } },
         el('td', { class: 'v' }, row.label),
-        el('td', { class: 'v' }, `${row.statusLabel}${row.operationStatus ? ' · operation ' + row.operationStatus : ''}${row.phaseLabel ? ' · ' + row.phaseLabel : ''}`),
-        el('td', { class: 'v dim' }, [row.targetId, row.stockId].filter(Boolean).join(' / ') || '—'),
-        el('td', { class: 'v dim' }, [row.robotLabel, row.locationLabel].filter(Boolean).join(' · ') || 'Unknown'),
+        el('td', { class: 'v' + (row.state === 'failed' || row.state === 'blocked' ? ' bad' : ''), 'data-wf': 'status:' + key }, row.statusLabel || 'Unknown'),
+        el('td', { class: 'v dim' }, F.inputs),
+        el('td', { class: 'v dim' }, row.executorId ? `${row.executorLabel || row.executorId} · ${row.location ? row.location.text : 'Unknown'}` : '—'),
         el('td', { class: 'v' }, fmtT(row.createdAt))));
     }
     return el('div', { class: 'card' }, tbl);
   }
   function workDetailCard(row, t) {
-    const card = el('div', { class: 'card', 'data-work-detail': row.operationId || row.eventId || row.runId });
-    const addField = (name, value) => card.appendChild(el('div', { style: 'margin:3px 0' }, el('b', { style: 'display:inline-block; width:128px' }, name), value || 'Unknown'));
-    card.appendChild(el('h4', { style: 'margin:0 0 6px' }, row.label));
-    if (row.operationId) addField('Work order', row.operationId);
-    addField('Status', `${row.statusLabel}${row.operationStatus ? ' · operation ' + row.operationStatus : ''}${row.phaseLabel ? ' · phase ' + row.phaseLabel : ''}`);
-    addField('Target / spare', [row.targetId, row.stockId].filter(Boolean).join(' / ') || 'Unknown');
-    addField('Robot / location', row.robotId ? `${row.robotLabel} (${row.robotId}) · ${row.locationLabel || 'Unknown'} · state ${row.robotState || 'Unknown'}` : 'Unknown · no robot allocation reported');
-    if (row.robotId) addField('Observation', `source ${row.sampleSource || 'snapshot source unknown'} · subject ${row.robotId} · ${row.sampledAt === null ? 'time unknown' : fmtT(row.sampledAt)} · quality ${row.sampleQuality}`);
-    addField('Started / elapsed', `${fmtT(row.createdAt)} · ${row.elapsedSeconds === null ? 'elapsed unavailable' : fmtDur(row.elapsedSeconds)}`);
-    addField('Estimate', Number.isFinite(row.estimatedRemainingSeconds) ? fmtDur(row.estimatedRemainingSeconds) : 'Completion time unavailable');
-    addField('Caller', row.runId ? `${row.programId || 'program unknown'} r${row.revision === null ? '?' : row.revision} · ${row.runId} · ${String(row.callerStatus || 'unknown').toUpperCase()}${row.callerStep !== null ? ' · step ' + String(row.callerStep).padStart(3, '0') : ''}${row.callerTimeoutSeconds === null ? '' : ' · timeout ' + fmtDur(row.callerTimeoutSeconds)}` : 'No caller run reported');
-    const resultText = row.errorCode ? `${row.errorCode} · ${row.errorDetail || 'failure detail unavailable'}` : row.result ? (typeof row.result === 'string' ? row.result : safe(() => JSON.stringify(row.result), 'Recorded result')) : row.state === 'completed' ? 'Completed · no result detail recorded' : 'No result reported yet';
-    addField('Result / cause', resultText);
-    const bindingText = row.bindingId ? `${row.bindingId}${row.bindingRevision === null ? '' : ' r' + row.bindingRevision}` : 'No installed binding reported';
-    const procedureText = row.programId ? `${row.programId}${row.revision === null ? '' : ' r' + row.revision}` : 'No procedure reported';
-    addField('Origin', `${row.eventName || 'event unknown'} · ${row.eventId || 'event ID unknown'} · ${row.controlId || 'control unknown'} · ${bindingText} · ${procedureText}`);
+    const card = el('div', { class: 'card', 'data-work-detail': workKey(row), 'data-sig': workDetailSig(row) });
+    const F = workFields(row);
+    // Note: opening the detail of a control's work stops that control's local pulse (presentation acknowledgement only, G4).
+    if (row.controlId && OPS.panelControls && OPS.panelControls.acknowledgeView) safe(() => OPS.panelControls.acknowledgeView(row.controlId));
+    card.appendChild(el('h4', { style: 'margin:0 0 6px' }, F.name));
+    for (const [k, name] of WORK_ORDER) {
+      if (!F[k]) continue;
+      card.appendChild(el('div', { style: 'margin:3px 0' }, el('b', { style: 'display:inline-block; width:150px; vertical-align:top' }, name), el('span', { 'data-wf': k, class: k === 'status' && (row.state === 'failed' || row.state === 'blocked') ? 'bad' : '' }, F[k])));
+    }
+    if (row.timeline && row.timeline.length) { card.appendChild(el('h4', { style: 'margin:8px 0 2px' }, 'Phases')); card.appendChild(workTimeline(row)); }
+    if (row.conditions && row.conditions.length) {
+      card.appendChild(el('h4', { style: 'margin:8px 0 2px' }, 'Conditions'));
+      for (const c of row.conditions) card.appendChild(el('div', { style: 'margin:2px 0' }, `${c.state === 'met' ? 'Met' : c.state === 'unmet' ? 'Not met' : 'Unknown'} · ${c.label}${c.detail ? ' — ' + c.detail : ''}${c.source ? ' · source ' + c.source : ''}${Number.isFinite(c.sampledAt) ? ' · ' + fmtT(c.sampledAt) : ''}`));
+    }
     if (row.controlId) {
-      const panelControl = OPS.panelControls && typeof OPS.panelControls.record === 'function' ? safe(() => OPS.panelControls.record(row.controlId), null) : null;
-      const anchor = panelControl && panelControl.anchor && OPS.term ? safe(() => OPS.term.get(panelControl.anchor), null) : null;
-      const startCue = panelControl && panelControl.legend || row.controlLabel || row.controlId;
-      const panelLocation = [panelControl && panelControl.stationLabel, anchor && anchor.label ? `beside ${anchor.label}` : null].filter(Boolean).join(' · ');
-      const startLabel = `${startCue}${panelLocation ? ' — ' + panelLocation : ''} · ${row.controlId} · ${row.eventName || 'event'} · ${row.eventId || 'event ID unknown'}`;
-      card.appendChild(el('div', { style: 'margin-top:8px' }, el('b', null, 'Start control: '), startLabel));
       const localRec = OPS.consoles && OPS.consoles.controlRecord ? safe(() => OPS.consoles.controlRecord(row.controlId), null) : null;
-      const where = row.controlLocation || localRec && localRec.where || (localRec && localRec.progTerms || []).map(termWhere).join(' · ') || 'Location unavailable';
-      const controlLink = el('button', { class: 'b', style: 'margin:5px 5px 0 0', onclick: () => { S(t.id).ctl = row.controlId; switchView('controls'); } }, `Control record · location: ${where}`);
-      card.appendChild(controlLink);
-      const list = prog() ? safe(() => prog().list(t.id), []) || [] : [];
-      if (t.role === 'prog' && row.bindingId && list.some((p) => p.id === row.bindingId)) {
-        card.appendChild(el('button', { class: 'b', style: 'margin:5px 5px 0 0', onclick: () => { stashEditor(); S(t.id).prog = row.bindingId; switchView('editor'); } }, 'Edit control binding'));
-      }
-      if (t.role === 'prog' && row.programId && list.some((p) => p.id === row.programId)) {
-        card.appendChild(el('button', { class: 'b', style: 'margin:5px 5px 0 0', onclick: () => { stashEditor(); S(t.id).prog = row.programId; switchView('editor'); } }, 'Inspect procedure'));
-      }
+      const where = row.startControl && row.startControl.where || localRec && localRec.where || (localRec && localRec.progTerms || []).map(termWhere).join(' · ') || 'Location unavailable';
+      card.appendChild(el('button', { class: 'b', style: 'margin:5px 5px 0 0', onclick: () => { S(t.id).ctl = row.controlId; switchView('controls'); } }, `Control record · location: ${where}`));
+    }
+    const list = prog() ? safe(() => prog().list(t.id), []) || [] : [];
+    if (t.role === 'prog' && row.bindingProgramId && list.some((p) => p.id === row.bindingProgramId)) {
+      card.appendChild(el('button', { class: 'b', style: 'margin:5px 5px 0 0', onclick: () => { stashEditor(); S(t.id).prog = row.bindingProgramId; if (row.controlId) S(t.id).pgctl = row.controlId; S(t.id).bind = row.bindingProgramId; switchView('editor'); } }, 'Edit control binding'));
+    }
+    if (t.role === 'prog' && row.programId && list.some((p) => p.id === row.programId)) {
+      card.appendChild(el('button', { class: 'b', style: 'margin:5px 5px 0 0', onclick: () => { stashEditor(); S(t.id).prog = row.programId; if (row.controlId) S(t.id).pgctl = row.controlId; if (row.bindingProgramId) S(t.id).bind = row.bindingProgramId; switchView('editor'); } }, 'Inspect procedure'));
     }
     return card;
   }
-  function loopBServicePathsCard(data, t) {
-    const targets = [
-      { label: 'Loop B main link', id: 'comms.service_connection_b', controlId: 'comms.receiver_b.repair_button', bindingId: 'bind.receiver_b_repair_button' },
-      { label: 'Loop B backup link', id: 'comms.service_connection_b2', controlId: 'comms.receiver_b.repair_backup_button', bindingId: 'bind.receiver_b2_repair_button' },
-    ];
-    const serviceProcedure = data && data.serviceProcedure;
-    const defaultSpareLine = serviceProcedure && serviceProcedure.active && typeof serviceProcedure.active.text === 'string'
-      ? serviceProcedure.active.text.split(/\r?\n/).find((line) => /^\s*spare\s*:/.test(line))
-      : null;
-    const procedureDefault = defaultSpareLine ? defaultSpareLine.trim() : 'spare default unavailable';
-    const card = el('div', { class: 'card' }, el('div', { style: 'margin-bottom:8px' }, 'Either link provides controller access; both provide redundancy.'));
-    const table = el('table');
-    table.appendChild(el('tr', null, el('th', null, 'Target'), el('th', null, 'Condition'), el('th', null, 'Physical repair control'), el('th', null, 'Current binding')));
-    for (const target of targets) {
-      const record = data && data.controlRecords && data.controlRecords[target.controlId];
-      const binding = record && Array.isArray(record.bindings) ? record.bindings.find((entry) => entry.id === target.bindingId) : null;
-      const program = data && data.bindingPrograms && data.bindingPrograms[target.bindingId];
-      const currentBinding = program && Array.isArray(program.bindings) ? program.bindings.find((entry) => entry.id === target.bindingId) : null;
-      const effectiveOperands = currentBinding && Array.isArray(currentBinding.operands) ? currentBinding.operands.map((operand) => `${operand.name} = ${operand.value}`).join(' · ') : 'operands unknown';
-      const local = OPS.consoles && OPS.consoles.controlRecord ? safe(() => OPS.consoles.controlRecord(target.controlId), null) : null;
-      const panelControl = OPS.panelControls && typeof OPS.panelControls.record === 'function' ? safe(() => OPS.panelControls.record(target.controlId), null) : null;
-      const panelLegend = panelControl && panelControl.legend || '';
-      const controlLabel = record && record.label || local && local.label || target.controlId;
-      const where = local && local.where || 'location unavailable';
-      const bindingText = currentBinding ? `${currentBinding.id} r${currentBinding.rev === undefined ? '?' : currentBinding.rev} · ${currentBinding.targetName || currentBinding.target || binding && binding.entry || 'entry unknown'} · ${effectiveOperands}` : binding ? `${binding.id} r${binding.rev === undefined ? '?' : binding.rev} · ${binding.entry || 'entry unknown'} · operands unknown` : 'Unknown · no installed binding record';
-      const controlText = [panelLegend, controlLabel, target.controlId, where].filter(Boolean).join(' · ');
-      table.appendChild(el('tr', null,
-        el('td', { class: 'v' }, target.label, el('div', { class: 'dim mono' }, target.id)),
-        el('td', { class: 'v dim' }, 'Condition · UNKNOWN · no independent per-link observation reported'),
-        el('td', { class: 'v dim' }, controlText),
-        el('td', { class: 'v dim' }, bindingText, el('div', { class: 'dim', style: 'margin-top:4px' }, 'Procedure default · ' + procedureDefault))));
+  // Note: in-place patch of the changing text fields; returns false when the structure changed and the caller must rebuild.
+  function patchWork(main, rows, t) {
+    const sig = workSig(rows);
+    if (main.getAttribute('data-work-sig') !== sig || !main.querySelector('[data-wf]')) return false;
+    for (const row of rows) {
+      const cell = main.querySelector(`[data-wf="status:${workKey(row)}"]`);
+      if (cell) cell.textContent = row.statusLabel || 'Unknown';
     }
-    card.appendChild(table);
-    return card;
+    const sel = S(t.id).work || workKey(rows[0]);
+    const row = rows.find((r) => workKey(r) === sel) || null;
+    const card = main.querySelector('[data-work-detail]');
+    if (!row || !card) return !row && !card;
+    if (card.getAttribute('data-work-detail') !== workKey(row) || card.getAttribute('data-sig') !== workDetailSig(row)) return false;
+    const F = workFields(row);
+    for (const [k] of WORK_ORDER) { const e = card.querySelector(`[data-wf="${k}"]`); if (e && e.textContent !== F[k]) e.textContent = F[k]; }
+    return true;
   }
   RENDER.work = (main, t, full) => {
     if (!full && busy()) return;
+    const rows = workRowsFor(t);
+    // Note: unchanged structure: patch the changing fields in place so focus, selection and scroll stay put.
+    if (!full && rows && rows.length && main.getAttribute('data-work-view') === t.id && patchWork(main, rows, t)) return;
     const keep = main.scrollTop;
     main.innerHTML = '';
-    const data = overviewData(t);
+    main.setAttribute('data-work-view', t.id);
+    main.setAttribute('data-work-sig', rows ? workSig(rows) : '');
     main.appendChild(sectionTitle('Work · operations and their actual origin'));
-    if (!data) main.appendChild(el('div', { class: 'card dim' }, 'Reading run, fault and equipment state from the simulation.'));
-    const rows = workRowsFor(t, data);
-    if (!rows) main.appendChild(el('div', { class: 'card dim' }, 'Run and work records are unavailable from the simulation.'));
+    if (!rows) main.appendChild(el('div', { class: 'card dim' }, 'Reading work orders from the simulation.'));
     else {
-      const live = rows.filter((r) => !['completed', 'failed'].includes(r.state));
-      const recent = rows.filter((r) => r.state === 'completed' || r.state === 'failed').slice(0, 10);
-      main.appendChild(sectionTitle('Current work'));
-      if (!live.length) main.appendChild(el('div', { class: 'card dim' }, 'No current work is reported at this terminal.'));
-      else main.appendChild(workRowsTable(live, t, () => RENDER.work(main, t, true)));
-      main.appendChild(sectionTitle('Recent work'));
-      if (recent.length) main.appendChild(workRowsTable(recent, t, () => RENDER.work(main, t, true)));
-      const selected = workDetailFor(t, data, S(t.id).work || workKey(live[0] || recent[0]));
+      const rerender = () => RENDER.work(main, t, true);
+      for (const [group, title, none] of [['attention', 'Needs attention', null], ['current', 'Current work', 'No current work is reported at this terminal.'], ['recent', 'Recent work', null]]) {
+        const part = rows.filter((r) => r.group === group);
+        if (!part.length && !none) continue;
+        main.appendChild(sectionTitle(title));
+        main.appendChild(part.length ? workRowsTable(part, t, rerender) : el('div', { class: 'card dim' }, none));
+      }
+      const selected = workDetailFor(t, null, S(t.id).work || workKey(rows[0]));
       if (selected) main.appendChild(workDetailCard(selected, t));
     }
-    if (t.id === 'term.robotics.prog') {
-      main.appendChild(sectionTitle('Loop B service links'));
-      main.appendChild(loopBServicePathsCard(data, t));
-    }
-    if (['term.ops.main', 'term.ops.alt', 'term.thermal.prog'].includes(t.id)) {
-      main.appendChild(sectionTitle('Loop B · controller path and independent measurements'));
-      if (!data) main.appendChild(el('div', { class: 'card dim' }, 'Controller-path and loop state are being read from the simulation.'));
-      else {
-        const path = data.controllerPath;
-        const pathQuality = path ? path.quality || 'none' : 'none';
-        const pathStatus = data.controllerPathReachable
-          ? (path ? fmtVal(path.v) : 'NO CURRENT SAMPLE')
-          : 'NO CURRENT PATH · no controller reply available';
-        main.appendChild(el('div', { class: 'card' }, el('h4', { style: 'margin-top:0' }, 'Controller path'),
-          el('div', { class: 'mono' }, 'thermal.controller_b.link_status · ' + pathStatus),
-          el('div', { class: 'dim mono', style: 'margin-top:4px' }, `SOURCE ${path ? path.src || 'thermal.controller_b' : 'thermal.controller_b'} · OBSERVED ${path ? fmtT(path.t) : '—'} · AGE ${path ? fmtAge(OPS.age(path)) : '—'} · QUALITY ${pathQuality}`)));
-        main.appendChild(sectionTitle('Independent Loop B samples'));
-        if (!data.loopReachable) main.appendChild(el('div', { class: 'card dim' }, 'No current path from this terminal to both loop sensors.'));
-        else {
-          const tbl = el('table');
-          tbl.appendChild(el('tr', null, el('th', null, 'Equipment · field'), el('th', null, 'Value'), el('th', null, 'Source'), el('th', null, 'Observed'), el('th', null, 'Age'), el('th', null, 'Quality')));
-          for (const field of ['flow', 'outlet_temperature']) {
-            const sample = data.loop && data.loop[field];
-            tbl.appendChild(el('tr', null, el('td', { class: 'v' }, 'thermal.loop_b.' + field), el('td', { class: 'v' }, sample ? fmtVal(sample.v) : '—'),
-              el('td', { class: 'v dim' }, sample ? sample.src || '—' : '—'), el('td', { class: 'v' }, sample ? fmtT(sample.t) : '—'),
-              el('td', { class: 'v' }, sample ? fmtAge(OPS.age(sample)) : '—'), el('td', { class: 'v ' + qualClass(sample ? sample.quality : 'none') }, sample ? sample.quality : 'none')));
-          }
-          main.appendChild(el('div', { class: 'card' }, tbl));
-        }
-        const active = Array.isArray(data.active) ? data.active : [];
-        const hullTrip = active.find((a) => a.src === 'power.cb.s4.hull' || a.code === 'TRIP' && a.where === 'power.cb.s4.hull');
-        if (hullTrip) {
-          main.appendChild(sectionTitle('Observed hull-service supply · physical locations'));
-          main.appendChild(el('div', { class: 'card' },
-            el('div', { class: 'mono' }, `${hullTrip.id} · ${hullTrip.title || hullTrip.code} · ${hullTrip.acked ? 'ACKNOWLEDGED' : 'UNACKNOWLEDGED'} · ANNUNCIATION ACTIVE · ${fmtT(hullTrip.t)}`),
-            el('div', { style: 'margin-top:6px' }, 'power.cb.s4.hull supplies power.cable.s4.hull and the sector 4 hull-service circuit for bnd.hull_door_4, the robot airlock. This door does not admit people.'),
-            el('div', { class: 'dim', style: 'margin-top:4px' }, 'Inspect power.cable.s4.hull.fault and breaker supply before reclose. The physical CLOSE handle is at panel.power.cb.s4.hull in Switchgear & Storage; follow POWER-SERVICE §3 at doc.power. Loop B troubleshooting is in THERM-SERVICE §6 at doc.thermal, Machine Hall 1.')));
-        }
-        main.appendChild(sectionTitle('Separate service effects'));
-        main.appendChild(el('div', { class: 'card dim' }, 'If the existing CLOSE succeeds, it restores robot-airlock power only; it does not repair either Loop B data link.'));
-      }
-    }
+    const bottom = el('div', { 'data-work-bottom': '' });
+    main.appendChild(bottom);
+    workBottom(bottom, t);
     main.scrollTop = keep;
   };
+  // Note: equipment context below the generic rows is mounted once from the thermal view module (it self-refreshes at most once a second while attached); no Loop B literals here.
+  function workBottom(main, t) {
+    const T = H.opsThermalUi;
+    if (!T || typeof T.mount !== 'function') return;
+    if ((t.caps || []).includes('robotics')) main.appendChild(T.mount(t.id, { view: 'links' }));
+    if (t.role === 'ops' || t.role === 'altops' || (t.caps || []).includes('thermal')) main.appendChild(T.mount(t.id, { view: 'diagnosis' }));
+  }
   // -- runs and traces (Ops: all runs; programming terminals: runs of listed programs)
   function traceBlock(r, tid) {
     const box = el('div', { class: 'card' });
@@ -1764,7 +1805,7 @@ window.__halcyonFile = "87-ops-ui.js";
     const chain = OPS.runs && OPS.runs.chainLines ? safe(() => OPS.runs.chainLines(r.id), []) || [] : [];
     if (chain.length > 1) { box.appendChild(el('h4', null, 'Causal chain')); box.appendChild(el('pre', { class: 'rec' }, chain.join('\n'))); }
     const terminal = OPS.term.get(tid), workData = terminal ? overviewData(terminal) : null;
-    const relatedWork = terminal && workData ? (workRowsFor(terminal, workData) || []).find((w) => w.runId === r.id || w.robotRunId === r.id) : null;
+    const relatedWork = terminal && workData ? (workRowsFor(terminal) || []).find((w) => w.runId === r.id || w.jobRunId === r.id) : null;
     if (relatedWork) { box.appendChild(el('h4', null, 'Work detail')); box.appendChild(workDetailCard(relatedWork, terminal)); }
     // Note: no terminal stop: work is cancelled through its physical control or automatic condition and the installed logic (spec §12.5).
     if (code) {
@@ -1877,7 +1918,7 @@ window.__halcyonFile = "87-ops-ui.js";
     b.innerHTML = '';
     if (!L) return;
     b.appendChild(el('span', null, L.text));
-    b.appendChild(el('span', { class: 'n' }, (L.count > 1 ? L.count + ' alarms · ' : '') + (L.unacked ? L.unacked + ' not acknowledged' : 'acknowledged') + (b.tagName === 'BUTTON' && t ? ' · K: C&W' : '')));
+    b.appendChild(el('span', { class: 'n' }, (L.count > 1 ? L.count + ' active · ' : '') + (L.unacked ? L.unacked + ' not acknowledged' : 'all acknowledged · not cleared') + (b.tagName === 'BUTTON' && t ? ' · K: C&W' : '')));
   }
   RENDER.cw = (main, t, full) => {
     if (!full && busy()) return;
@@ -2079,16 +2120,13 @@ window.__halcyonFile = "87-ops-ui.js";
     if (!list.length) { main.appendChild(el('div', { class: 'card dim' }, 'No programs listed for this console.')); return; }
     const sel = S(t.id);
     if (!sel.pview || !list.some((p) => p.id === sel.pview)) sel.pview = list[0].id;
-    const row = el('div', { class: 'row split' });
-    const lst = el('div', { class: 'lst', style: 'width: 290px; flex: none; max-height: 60vh; overflow: auto', 'data-list': '', 'data-region': '', 'data-keep': 'prog-list' });
-    for (const p of list) {
-      lst.appendChild(el('div', { class: 'it' + (p.id === sel.pview ? ' on' : ''), 'data-item': '', 'data-opens': '', 'data-k': 'pv:' + p.id, tabindex: '-1', onclick: () => { sel.pview = p.id; RENDER.programs(main, t, true); } },
-        el('div', { class: 'mono' }, p.name || p.id, p.running ? el('span', { class: 'tag' }, 'running') : null),
-        el('div', { class: 'dim mono', style: 'font-size:10.5px' }, `${p.kind || 'procedure'} · r${p.activeRev || '—'} · ${p.host || '—'}`)));
-    }
+    // Note: same grouped, searchable vertical list as the programming terminals (87a-ops-progui.js).
+    const U = OPS.progui && OPS.progui.ui;
+    const row = el('div', { class: 'pgsplit' });
+    const lst = U ? U.railList(progKit(), t, sel, 'pview', (id) => { sel.pview = id; RENDER.programs(main, t, true); }).rail : el('div', { class: 'pglist' });
     row.appendChild(lst);
     const g = safe(() => P.get(sel.pview), null);
-    const det = el('div', { class: 'grow', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'prog-detail', 'aria-label': 'Program record' });
+    const det = el('div', { class: 'pgmain', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'prog-detail', 'aria-label': 'Program record' });
     if (g) {
       const K = OPS.consoles;
       const st = K.programStarts(g.id);
@@ -2115,7 +2153,7 @@ window.__halcyonFile = "87-ops-ui.js";
     main.appendChild(sectionTitle('Physical controls · records'));
     const all = K.controls();
     if (!all.length) { main.appendChild(el('div', { class: 'card dim' }, 'No physical controls registered.')); return; }
-    const q = el('input', { type: 'text', placeholder: 'filter by control id, label or subsystem', style: 'width: 280px; margin-bottom: 8px', 'data-slash': '', 'data-results': '', 'data-region': '', 'aria-label': 'Filter the controls', value: sel.cf || '' });
+    const q = el('input', { type: 'text', placeholder: 'Search control label, legend, panel or ID', style: 'width: 280px; max-width: 100%; margin-bottom: 8px', 'data-slash': '', 'data-results': '', 'data-region': '', 'aria-label': 'Filter the controls', value: sel.cf || '' });
     const row = el('div', { class: 'row split' });
     const lst = el('div', { class: 'lst', style: 'width: 300px; flex: none; max-height: 60vh; overflow: auto', 'data-list': '', 'data-region': '', 'data-keep': 'ctl-list' });
     const det = el('div', { class: 'grow', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'ctl-detail', 'aria-label': 'Control record' });
@@ -2123,18 +2161,33 @@ window.__halcyonFile = "87-ops-ui.js";
       det.innerHTML = '';
       const rec = sel.ctl ? K.controlRecord(sel.ctl) : null;
       if (!rec) { det.appendChild(el('div', { class: 'dim' }, 'Select a control.')); return; }
-      const lines = K.controlLines(rec);
-      if (rec.where) lines.splice(1, 0, `Location   ${rec.where}`);
+      const lines = K.controlLines(rec, t.id);
+      if (rec.where) lines.splice(lines.findIndex((x) => x.startsWith('Control ')) + 1, 0, `Location   ${rec.where}`);
+      const ci = OPS.progui && OPS.progui.controlInfo ? safe(() => OPS.progui.controlInfo(rec.id), null) : null;
+      if (ci) det.appendChild(el('h4', null, ci.human));
+      // Note: G4 persistent status text for the selected control (OPS.panelControls.status, real event and run state).
+      const stt = OPS.panelControls && OPS.panelControls.status ? safe(() => OPS.panelControls.status(rec.id), null) : null;
+      if (stt) det.appendChild(el('div', { 'data-fk': 'ctl-status', role: 'status' }, 'Status: ' + stt.text));
       det.appendChild(el('pre', { class: 'rec' }, lines.join('\n')));
+      // Note: bindings and procedures open in this terminal's Programs view when it can edit them.
+      const here = new Set((safe(() => prog().list(t.id), []) || []).map((p) => p.id));
+      const acts = el('div', { class: 'row', style: 'gap: 6px; flex-wrap: wrap; margin-top: 6px' });
+      for (const b of rec.bindings) {
+        if (b.program && here.has(b.program)) acts.appendChild(el('button', { class: 'b', type: 'button', onclick: () => { stashEditor(); Object.assign(S(t.id), { prog: b.program, node: 'binding', nodeSet: b.program, bind: null, pgctl: rec.id, diags: null, save: null }); switchView('editor'); } }, 'Edit control binding'));
+        if (b.entry && here.has(b.entry)) acts.appendChild(el('button', { class: 'b', type: 'button', onclick: () => { stashEditor(); Object.assign(S(t.id), { prog: b.entry, node: 'procedure', nodeSet: b.entry, bind: b.program, pgctl: rec.id, diags: null, save: null }); switchView('editor'); } }, 'Inspect procedure'));
+      }
+      if (stt && stt.state !== 'ready' && VIEWS[t.role].some((v) => v[0] === 'work')) acts.appendChild(el('button', { class: 'b', type: 'button', onclick: () => { if (OPS.panelControls.acknowledgeView) safe(() => OPS.panelControls.acknowledgeView(rec.id)); switchView('work'); } }, 'Open Work'));
+      if (acts.childElementCount) det.appendChild(acts);
     };
     const draw = () => {
       lst.innerHTML = '';
       const f = q.value.trim().toLowerCase();
       sel.cf = q.value;
-      const shown = all.filter((c) => !f || `${c.id} ${c.label || ''} ${c.subsystem || ''}`.toLowerCase().includes(f));
+      const info = (c) => (OPS.progui && OPS.progui.controlInfo ? safe(() => OPS.progui.controlInfo(c.id), null) : null);
+      const shown = all.filter((c) => { if (!f) return true; const i = info(c); return `${c.id} ${c.label || ''} ${c.subsystem || ''} ${i ? i.legend + ' ' + (i.place || '') : ''}`.toLowerCase().includes(f); });
       if (!sel.ctl || !all.some((c) => c.id === sel.ctl)) sel.ctl = shown.length ? shown[0].id : null;
       for (const c of shown) lst.appendChild(el('div', { class: 'it' + (c.id === sel.ctl ? ' on' : ''), 'data-item': '', 'data-opens': '', 'data-k': 'ctl:' + c.id, tabindex: '-1', onclick: () => { sel.ctl = c.id; for (const x of lst.children) x.classList.toggle('on', x.getAttribute('data-k') === 'ctl:' + c.id); drawDet(); } },
-        el('div', { class: 'mono' }, c.id), el('div', { class: 'dim', style: 'font-size:10.5px' }, `${c.label || ''}${c.kind ? ' · ' + c.kind : ''}${c.subsystem ? ' · ' + c.subsystem : ''}`)));
+        el('div', null, (info(c) || {}).human || c.label || c.id), el('div', { class: 'dim' }, `${c.id}${c.subsystem ? ' · ' + c.subsystem : ''}`)));
       if (!shown.length) lst.appendChild(el('div', { class: 'dim' }, 'no match'));
     };
     q.addEventListener('input', () => { draw(); drawDet(); roveAll(); });
@@ -2365,137 +2418,12 @@ window.__halcyonFile = "87-ops-ui.js";
     // Note: only real edits become unsaved buffers; an untouched draft equals its saved baseline.
     if (ed && ed.progId && ed.view && ed.view.ta) { if (ed.view.ta.value !== ed.base) ui.buffers.set(ed.progId, ed.view.ta.value); else ui.buffers.delete(ed.progId); }
   }
+  // Note: the Programs view (searchable list, control/binding/procedure chain, exact Save feedback) lives in 87a-ops-progui.js; this hands it the console internals.
+  const progKit = () => ({ prog, lang, runs, S, ui, stashEditor, codeView, traceBlock, busy, unavailable, fmtDiag, switchView, roveAll, focusEl });
   RENDER.editor = (main, t, full) => {
-    const P = prog();
-    if (!full) { if (ui.editor && ui.editor.side && !busy()) ui.editor.side(); return; }
-    main.innerHTML = '';
-    if (!P) return unavailable(main, 'controller unavailable · procedure store not responding');
-    const sel = S(t.id);
-    const list = safe(() => P.list(t.id), []) || [];
-    // Note: fixed program list as a row above the editor so both code panes get the width.
-    const bar = el('div', { class: 'row', style: 'align-items: center; gap: 6px; flex-wrap: nowrap; margin-bottom: 6px' });
-    bar.appendChild(el('span', { class: 'dim', style: 'font-size:10px; letter-spacing:.18em; text-transform:uppercase; margin-right: 4px' }, 'Programs'));
-    if (!sel.prog || !list.some((p) => p.id === sel.prog)) sel.prog = list.length ? list[0].id : null;
-    // Note: the program list selects source for inspection and editing only (one Tab stop; Left/Right/Up/Down choose, Enter opens).
-    // Note: one scrolling line keeps the Save row and both panes on screen however many programs a terminal holds.
-    const chips = el('span', { class: 'row chiprow', style: 'gap: 6px; flex-wrap: nowrap; align-items: center; flex: 1; min-width: 0; overflow-x: auto; padding-bottom: 2px', 'data-list': 'h', 'data-region': '', role: 'listbox', 'aria-label': 'Programs' });
-    bar.appendChild(chips);
-    for (const p of list) {
-      chips.appendChild(el('button', { class: 'chip' + (p.id === sel.prog ? ' on' : ''), 'data-prog': p.id, 'data-item': '', 'data-opens': '', 'data-autofocus': p.id === sel.prog ? '' : null, tabindex: '-1', title: `${p.kind || 'procedure'} · host ${p.host || '—'}`, onclick: () => { stashEditor(); sel.prog = p.id; sel.diags = null; sel.msg = null; RENDER.editor(main, t, true); } },
-        p.name || p.id, el('span', { class: 'dim' }, ` r${p.activeRev || '—'}${p.kind && p.kind !== 'procedure' ? ' · ' + p.kind : ''}${ui.buffers.has(p.id) ? ' · unsaved' : p.hasDraft ? ' · not installed' : ''}${p.running ? ' · running' : ''}`)));
-    }
-    if (!list.length) bar.appendChild(el('span', { class: 'dim' }, 'none listed for this console'));
-    const nn = el('input', { type: 'text', placeholder: 'new_procedure_name', spellcheck: 'false', autocomplete: 'off', style: 'width: 170px', 'data-fk': 'newproc', 'data-sk': 'n', 'data-sl': 'NEW PROC', 'aria-label': 'New procedure name' });
-    const create = () => {
-      const name = nn.value.trim();
-      if (!name) return;
-      const r = safe(() => P.create(name, t.id), null);
-      if (r && r.ok) { sel.prog = r.id; sel.msg = 'Created ' + r.id; sel.diags = null; } else { sel.diags = (r && r.diags) || [{ code: '—', msg: 'create refused' }]; sel.msg = 'Create refused'; }
-      RENDER.editor(main, t, true);
-    };
-    nn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
-    bar.appendChild(el('span', { style: 'display: inline-flex; align-items: center; white-space: nowrap' }, nn));
-    bar.appendChild(el('button', { class: 'b', onclick: create }, 'New'));
-    main.appendChild(bar);
-    // Note: the selected program's chip is scrolled into the visible part of its line.
-    const onChip = chips.querySelector('button.chip.on');
-    if (onChip) chips.scrollLeft = Math.max(0, onChip.offsetLeft - chips.offsetLeft - 24);
-    ui.editor = { progId: null, view: null, side: null };
-    if (!sel.prog) { main.appendChild(el('div', { class: 'card dim' }, 'Select a program.')); return; }
-    const pg = safe(() => P.get(sel.prog), null);
-    if (!pg) { main.appendChild(el('div', { class: 'card dim' }, 'Procedure record unavailable.')); return; }
-    const activeText = pg.active ? pg.active.text || '' : '';
-    // Note: three editor states (spec §12.4): installed source, unsaved edits, and a kept draft that Save refused.
-    const kept = pg.draft && pg.draft.text !== activeText ? pg.draft : null;
-    const savedText = kept ? kept.text : activeText;
-    const draftText = ui.buffers.has(pg.id) ? ui.buffers.get(pg.id) : savedText;
-    const K = OPS.consoles;
-    const ls = K.lastSave(pg.id);
-    if (kept && !sel.diags) {
-      // Note: a kept draft shows its diagnostics again after leaving and reopening (LANG's stored ones, this session's Save, or a fresh check).
-      if (Array.isArray(kept.diags)) sel.diags = kept.diags;
-      else if (ls && ls.text === kept.text) sel.diags = ls.diags;
-      else { const L = lang(); const v = L ? safe(() => L.validate(kept.text, { terminal: t.id, program: pg.id }), null) : null; sel.diags = v ? v.diags || [] : []; }
-    }
-    const dirty = el('span', { class: 'dirty' });
-    const bad = new Set((sel.diags || []).filter((d) => d.line).map((d) => d.line));
-    const lbl = (txt) => el('div', { class: 'dim', style: 'font-size:10px; letter-spacing:.14em; text-transform:uppercase; margin-bottom:3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis' }, txt);
-    const edRow = el('div', { class: 'ed' });
-    const cons = el('div', { class: 'cons', 'data-fk': 'consequence', role: 'note', 'aria-label': 'On Save' });
-    let consT = 0;
-    const drawCons = (text) => { cons.innerHTML = ''; cons.appendChild(el('b', null, 'On Save')); for (const l of safe(() => K.consequence(pg.id, text), []) || []) cons.appendChild(el('div', null, l)); };
-    const ed = codeView(draftText, { readonly: false, badLines: bad, fk: 'draft', onChange: (v) => { if (v !== savedText) ui.buffers.set(pg.id, v); else ui.buffers.delete(pg.id); setDirty(); clearTimeout(consT); consT = setTimeout(() => drawCons(v), 400); } });
-    const stateEl = el('span', { class: 'edstate', 'data-fk': 'edstate', role: 'status' });
-    function setDirty() {
-      const unsaved = ed.ta.value !== savedText;
-      dirty.textContent = unsaved ? '· unsaved edits' : '';
-      const rv = pg.active ? 'r' + pg.active.rev : 'nothing';
-      stateEl.className = 'edstate ' + (unsaved ? 'st-unsaved' : kept ? 'st-invalid' : 'st-inst');
-      stateEl.textContent = unsaved ? `UNSAVED EDITS · ${rv} installed and running` : kept ? `DRAFT NOT INSTALLED · Save refused · ${rv} keeps running` : `INSTALLED ${rv} · draft is the installed source`;
-    }
-    // Note: the installed revision pane can be folded so long SETTINGS lines of the draft fit on narrow screens.
-    const fold = (v) => { stashEditor(); sel.foldActive = v; RENDER.editor(main, t, true); };
-    const aLbl = `Installed r${pg.active ? pg.active.rev : '—'} · ${pg.host || 'host'}${pg.active && pg.active.appliedAt !== undefined && pg.active.appliedAt !== null ? ' · since ' + fmtT(pg.active.appliedAt) : ''}`;
-    if (sel.foldActive) edRow.appendChild(el('button', { class: 'b', title: aLbl, 'data-sk': 'f', 'data-sl': 'UNFOLD INSTALLED', style: 'flex: none; writing-mode: vertical-rl; padding: 8px 3px; letter-spacing: 0.12em', onclick: () => fold(false) }, 'Installed r' + (pg.active ? pg.active.rev : '—') + ' ▸'));
-    else edRow.appendChild(el('div', { style: 'flex: 1; min-width: 0' }, el('div', { class: 'row', style: 'gap: 6px; align-items: baseline' }, el('div', { style: 'flex: 1; min-width: 0' }, lbl(aLbl)), el('button', { class: 'chip', 'data-sk': 'f', 'data-sl': 'FOLD INSTALLED', style: 'padding: 0 6px; font-size: 10px; flex: none', title: 'Fold the installed revision', onclick: () => fold(true) }, '◂ fold')), codeView(activeText, { readonly: true, fk: 'active' })));
-    edRow.appendChild(el('div', { style: 'flex: 1; min-width: 0' }, el('div', { class: 'row', style: 'gap: 6px' }, lbl(`Draft${kept && kept.savedAt !== undefined && kept.savedAt !== null ? ' · kept ' + fmtT(kept.savedAt) : ''}`), dirty, el('span', { class: 'grow' })), ed));
-    ui.editor = { progId: pg.id, view: ed, side: null, base: savedText };
-    setDirty();
-    drawCons(draftText);
-    // Note: the one editing action is Save: validate and, if valid and compatible with live state, install at the next interpreter boundary.
-    const act = (what) => {
-      ed.renumber();
-      stashEditor();
-      const text = ed.ta.value;
-      if (what === 'save') {
-        const r = K.save(pg.id, text, t.id);
-        const g2 = safe(() => P.get(pg.id), null);
-        if (r.ok || (g2 && g2.draft && g2.draft.text === text)) ui.buffers.delete(pg.id);
-        const errs = (r.diags || []).filter((d) => d.severity !== 'warning');
-        if (r.ok) {
-          sel.diags = r.diags && r.diags.length ? r.diags : null;
-          // Note: LANG's note may repeat the revision and host; print each fact once.
-          const hm = new RegExp('^r' + r.rev + ' installed on ([^·]+?)\\s*(?:·\\s*|$)').exec(r.note || '');
-          const rest = hm ? (r.note || '').slice(hm[0].length) : r.note || '';
-          sel.msg = r.installed === false || /no change/.test(r.note || '') ? `No change · r${r.rev} remains installed · nothing reissued` : `Saved · installed r${r.rev}${hm ? ' on ' + hm[1] : ''}${rest ? ' · ' + rest : ''}`;
-        }
-        else {
-          sel.diags = r.diags || [];
-          const nt = r.note || '';
-          sel.msg = ['Save refused', /keeps running|nothing installed/.test(nt) ? null : pg.active ? 'r' + pg.active.rev + ' keeps running' : 'nothing installed', /draft/.test(nt) ? null : 'draft kept', errs.length ? errs.length + ' diagnostic(s)' : null, r.diagId && !nt.includes(r.diagId) ? r.diagId : null, nt || null].filter(Boolean).join(' · ');
-        }
-      } else if (what === 'copy') { ed.ta.value = activeText; ed.refresh(); ui.buffers.set(pg.id, activeText); sel.msg = 'Draft replaced with the installed revision (not saved)'; sel.diags = null; }
-      RENDER.editor(main, t, true);
-    };
-    ui.editor.act = act;
-    // Note: S is the only installing key; C replaces the draft (discards edits) and is armed.
-    main.appendChild(el('div', { class: 'row', style: 'margin: 8px 0 4px; gap: 6px; flex-wrap: wrap; align-items: center', 'data-region': '' },
-      el('button', { class: 'b pri', 'data-act': 'save', 'data-sk': 's', 'data-sl': 'SAVE', onclick: () => act('save') }, 'Save'),
-      el('button', { class: 'b', 'data-act': 'copy', 'data-sk': 'c', 'data-sl': 'REVERT DRAFT', 'data-arm': '', onclick: () => act('copy') }, 'Revert draft to installed'),
-      stateEl,
-      sel.msg ? el('span', { class: 'mono', role: 'status', 'data-fk': 'save-msg', style: 'margin-left: 8px; font-size: 11px' }, sel.msg) : null));
-    main.appendChild(cons);
-    main.appendChild(edRow);
-    // Note: diagnostics are a keyboard list; Enter jumps to the offending draft line.
-    const dl = el('div', { 'data-list': '', 'data-region': '' });
-    (sel.diags || []).forEach((d, i) => dl.appendChild(el('div', { class: 'diag', 'data-item': '', 'data-k': 'dg:' + i + ':' + d.code, tabindex: '-1', role: 'button', onclick: () => { if (d.line) ed.gotoLine(d.line); } }, fmtDiag(d))));
-    // Note: diagnostics sit between the Save row and the panes so a refused Save is visible without scrolling.
-    main.insertBefore(dl, edRow);
-    // Note: the latest run of this procedure, refreshed live under the editor.
-    const side = el('div', { tabindex: '0', 'data-scroll': '', 'data-region': '', 'data-fk': 'latest-run', 'aria-label': 'Latest run' });
-    main.appendChild(side);
-    const drawSide = () => {
-      const R = runs();
-      side.innerHTML = '';
-      if (!R) return;
-      const rs = (safe(() => R.list({ program: pg.id, limit: 5 }), []) || []).slice().sort((a, b) => (b.started || 0) - (a.started || 0));
-      if (!rs.length) return;
-      const cur = safe(() => R.get(rs[0].id), null) || rs[0];
-      side.appendChild(el('h3', { style: 'margin-top: 10px' }, 'Latest run'));
-      side.appendChild(traceBlock(cur, t.id));
-    };
-    drawSide();
-    ui.editor.side = drawSide;
+    const U = OPS.progui && OPS.progui.ui;
+    if (!U) { if (full) unavailable(main, 'programming view not loaded'); return; }
+    return U.editor(main, t, full, progKit());
   };
 
   // -- programming terminal: readings and command history
@@ -2598,299 +2526,57 @@ window.__halcyonFile = "87-ops-ui.js";
   };
 
   // -- documentation terminal
+  // Note: the DOC renderers live in 87d-ops-docview.js; this file hands over its DOM helpers and keeps search, navigation and views.
+  let docViewApi = null;
+  function dv() {
+    if (!docViewApi) docViewApi = OPS.docview.make({ el, refNodes, fmtVal, fmtT, recText, safe, followRef });
+    return docViewApi;
+  }
+  const renderManual = (d, focusSec) => dv().renderManual(d, focusSec);
+  const renderIface = (c) => dv().renderIface(c);
+  const renderMember = (c, m) => dv().renderMember(c, m);
+  const renderEquip = (e) => dv().renderEquip(e);
+  const renderDiagDef = (value, tag) => dv().renderDiagDef(value, tag);
   function heldHere(tid) {
     const best = new Map();
     for (const d of OPS.docs.atTerminal(tid)) if (!d.aliasOf && (!best.has(d.id) || best.get(d.id).rev < d.rev)) best.set(d.id, d);
     return [...best.values()];
   }
-  function ifaceHere(tid, code, version) {
-    const d = OPS.catalog.get(code, version);
-    if (!d || !d.manual) return false;
-    const m = OPS.docs.get(d.manual, d.manualRev) || OPS.docs.get(d.manual);
-    return !!m && (m.terminal === tid || (m.terminals || []).includes(tid));
+  // Note: the search itself is pure data in 86a-ops-docs.js (content.docs.search); this file renders its rows.
+  const docSearch = (tid, q) => OPS.content.docs.search(tid, q);
+  const KIND_LABEL = { manual: 'Manual', interface: 'Interface', member: 'Member', equipment: 'Equipment', error: 'Error', record: 'Record', remote: 'Other terminal', unavailable: 'Not found' };
+  function remoteCard(r) {
+    const d = r.rr && (OPS.docs.get(r.rr.manual, r.rr.rev) || OPS.docs.get(r.rr.manual));
+    const rows = [['Reference', r.rr ? r.rr.matchedRef : r.id], ['Resolves to', r.id], ['Held at', r.title || '—'], ['Store', d ? (OPS.docs.readable(d) ? 'responding' : 'not responding') : '—'], ['At this terminal', 'No local copy']];
+    const card = el('div', { class: 'card man doc-page' }, el('h1', null, r.id), el('div', { class: 'meta' }, 'Held at another documentation terminal'));
+    card.appendChild(dv().table({ rows }));
+    return card;
   }
-  function docSearch(tid, q) {
-    const Q = q.trim().toLowerCase();
-    const res = [];
-    if (!Q) return res;
-    const man = heldHere(tid);
-    const rr = OPS.content && OPS.content.resolveRef ? safe(() => OPS.content.resolveRef(q.trim()), null) : null;
-    if (rr && rr.section) {
-      const d = man.find((x) => x.id === rr.manual);
-      if (d) {
-        const target = d.id + ' §' + rr.section;
-        const matched = rr.matchedRef && rr.matchedRef !== target ? rr.matchedRef + ' → ' + target : null;
-        res.push({ kind: 'manual', id: target, title: rr.heading || d.title, d, sec: rr.section, matchLabel: matched });
-      }
-    }
-    for (const d of man) if (!(rr && rr.section && d.id === rr.manual) && [d.id, d.ref, d.code, d.title, ...(d.aliases || [])].some((x) => x && String(x).toLowerCase().includes(Q))) res.push({ kind: 'manual', id: d.id, title: d.title, d });
-    for (const c of OPS.catalog.list()) {
-      if (!ifaceHere(tid, c.code, c.version)) continue;
-      if (c.code.toLowerCase().includes(Q) || String(c.title).toLowerCase().includes(Q)) res.push({ kind: 'interface', id: c.code + ' v' + c.version, title: c.title, c });
-      for (const m of Object.values(c.members)) if (m.name.toLowerCase() === Q || (Q.length > 3 && m.name.toLowerCase().includes(Q))) res.push({ kind: 'member', id: c.code + ' v' + c.version + ' · ' + m.name, title: m.kind, c, m });
-    }
-    for (const e of OPS.equip.list()) {
-      if (!e.id.toLowerCase().includes(Q) && !String(e.label || '').toLowerCase().includes(Q)) continue;
-      const here = e.docTerminal === tid || (e.interfaces || []).some((i) => ifaceHere(tid, i.code, i.version)) || (e.manual && man.some((d) => String(e.manual).startsWith(d.id)));
-      if (here) res.push({ kind: 'equipment', id: e.id, title: e.label, e });
-    }
-    for (const g of OPS.diag.defs()) {
-      if (!g.code.toLowerCase().includes(Q) && !String(g.title).toLowerCase().includes(Q)) continue;
-      const here = (g.refs || []).some((r) => manualsFor(r).some((d) => d.terminal === tid || (d.terminals || []).includes(tid))) || man.some((d) => d.covers && (d.covers.errors || []).includes(g.code)) || (g.manual && man.some((d) => d.id === g.manual));
-      if (here) res.push({ kind: 'error', id: g.code, title: g.title, g });
-    }
-    for (const r of OPS.records.list((x) => x.type === 'DRAWING' || x.kind === 'drawing')) if (String(r.id).toLowerCase().includes(Q)) res.push({ kind: 'record', id: r.id, title: r.title, r });
-    return res.slice(0, 80);
-  }
-  const schematicGroups = new Set(['METHODS', 'EVENTS', 'OBSERVATIONS', 'SETTINGS', 'OTHER MEMBERS', 'ERROR CODES']);
-  function renderSchematicBody(text) {
-    const pre = el('pre', { class: 'mono draw schematic-doc' });
-    let group = '';
-    const methodNames = new Set(OPS.catalog.list().flatMap((c) => Object.entries(c.members || {}).filter(([, m]) => m.kind === 'op').map(([name]) => name)));
-    const lines = String(text == null ? '' : text).split('\n');
-    lines.forEach((raw, i) => {
-      const line = raw.trim();
-      if (schematicGroups.has(line)) {
-        group = line;
-        pre.appendChild(el('strong', { class: 'schematic-heading' }, line));
-      } else if (group === 'METHODS' && methodNames.has(line) && raw === line) {
-        pre.appendChild(el('strong', { class: 'schematic-method' }, line));
-      } else {
-        pre.append(...refNodes(raw));
-      }
-      if (i < lines.length - 1) pre.appendChild(document.createTextNode('\n'));
-    });
-    return pre;
-  }
-  function renderDocTable(spec) {
-    const table = el('table', { class: 'doc-table' });
-    const head = el('thead'), header = el('tr');
-    for (const column of spec.columns || []) header.appendChild(el('th', { scope: 'col' }, column));
-    head.appendChild(header);
-    table.appendChild(head);
-    const body = el('tbody');
-    for (const row of spec.rows || []) {
-      const tr = el('tr');
-      for (const value of row) {
-        const cell = el('td', { class: 'body' });
-        cell.append(...refNodes(String(value == null ? '' : value)));
-        tr.appendChild(cell);
-      }
-      body.appendChild(tr);
-    }
-    table.appendChild(body);
-    return table;
-  }
-  function renderDocSteps(steps) {
-    const list = el('ol', { class: 'doc-steps' });
-    for (const step of steps || []) {
-      const item = el('li');
-      item.append(...refNodes(String(step)));
-      list.appendChild(item);
-    }
-    return list;
-  }
-  function renderManual(d, focusSec) {
-    if (d && d.aliasOf && OPS.content && OPS.content.resolveRef) {
-      const alias = safe(() => OPS.content.resolveRef(d.id), null);
-      const canonical = alias && OPS.docs.get(alias.manual, alias.rev);
-      if (canonical && canonical.id !== d.id) return renderManual(canonical, alias.section);
-    }
-    const box = el('div', { class: 'card man' });
-    box.appendChild(el('h1', null, d.title || d.id));
-    box.appendChild(el('div', { class: 'mono dim' }, `${d.ref || d.id} · revision ${d.rev}${d.kind ? ' · ' + d.kind : ''}`));
-    if (!OPS.docs.readable(d)) { box.appendChild(el('div', { class: 'bad mono', style: 'margin-top:10px' }, `Manual store ${d.store} not responding · contents unreadable`)); return box; }
-    const cv = d.covers || {};
-    const cl = [cv.interfaces && cv.interfaces.length ? 'Interfaces ' + cv.interfaces.join(', ') : null, cv.equipment && cv.equipment.length ? 'Equipment ' + cv.equipment.join(', ') : null, cv.errors && cv.errors.length ? 'Errors ' + cv.errors.join(', ') : null].filter(Boolean);
-    if (cl.length) box.appendChild(el('div', { class: 'mono dim', style: 'font-size:10.5px; margin-top:3px' }, cl.join(' · ')));
-    for (const s of d.sections || []) {
-      // Note: CONTENT headings already carry their number ("§4.2  …"); prefix it only when missing.
-      const hd = String(s.h || '');
-      const title = hd.startsWith('§') || !s.n ? hd : '§' + s.n + '  ' + hd;
-      const bodyTxt = Array.isArray(s.body) ? s.body.join('\n') : String(s.body === undefined || s.body === null ? '' : s.body);
-      const schematic = /^(?:[^\n]*\n)?(?:METHODS|ERROR CODES)(?:\n|$)/m.test(bodyTxt);
-      const body = s.table ? renderDocTable(s.table) : s.steps ? renderDocSteps(s.steps) : schematic ? renderSchematicBody(bodyTxt) : s.mono ? el('pre', { class: 'mono draw' }, refNodes(bodyTxt)) : el('div', { class: 'body' }, refNodes(bodyTxt));
-      const sec = el('div', { class: 'sec', 'data-sec': s.n || '' }, title ? el('h2', null, title) : null, body);
-      if (d.id === 'ROBOT-SERVICE' && String(s.n) === '8') {
-        const robotService = OPS.catalog.get('ROB_SVC', 1);
-        if (robotService) sec.appendChild(renderIface(robotService));
-      }
-      if (focusSec && String(s.n) === String(focusSec)) { sec.style.boxShadow = 'inset 3px 0 0 #ff7a1a'; sec.style.paddingLeft = '10px'; sec.id = 'ops-focus-sec'; }
-      box.appendChild(sec);
-    }
-    for (const c of OPS.catalog.list()) if (c.manual === d.id) box.appendChild(renderIface(c));
-    return box;
-  }
-  function typeTxt(p) {
-    let s = p.type || (p.dim ? p.dim : '');
-    if (p.unit) s += ' [' + p.unit + ']';
-    if (p.values || p.enum) s += ' {' + (p.values || p.enum).join(' | ') + '}';
-    return s || '—';
-  }
-  function rangeTxt(p) {
-    const r = p.range || p.recommended || p.limits;
-    if (!r) return '';
-    if (Array.isArray(r)) return fmtVal(r[0]) + ' … ' + fmtVal(r[1]);
-    if (typeof r === 'object') return [r.min !== undefined ? 'min ' + fmtVal(r.min) : '', r.max !== undefined ? 'max ' + fmtVal(r.max) : '', r.note || ''].filter(Boolean).join(' · ');
-    return String(r);
-  }
-  const docLine = (value) => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
-  function diagnosticChecks(g) {
-    const direct = g && g.checks;
-    if (Array.isArray(direct) && direct.length) return direct.map(docLine).filter(Boolean);
-    if (typeof direct === 'string' && direct.trim()) return [direct.trim()];
-    const refs = g && Array.isArray(g.refs) ? g.refs : [];
-    const checks = [], seen = new Set();
-    const action = /\b(check|inspect|verify|confirm|read|measure|test|compare|look for)\b/i;
-    for (const ref of refs) {
-      const rr = OPS.content && OPS.content.resolveRef ? safe(() => OPS.content.resolveRef(ref), null) : null;
-      if (!rr || !rr.section) continue;
-      const d = OPS.docs.get(rr.manual, rr.rev);
-      const s = d && (d.sections || []).find((x) => String(x.n) === String(rr.section));
-      if (!s) continue;
-      const base = String(rr.section).split('.')[0];
-      const sections = [s, ...(d.sections || []).filter((x) => String(x.n) !== String(s.n) && String(x.n).startsWith(base + '.') && /read|check|inspect|verify|failed|error|troubleshoot/i.test(String(x.h || '')))];
-      for (const section of sections) {
-        const raw = Array.isArray(section.body) ? section.body.join('\n') : String(section.body == null ? '' : section.body);
-        const sentences = raw.split(/\n+/).flatMap((line) => line.split(/(?<=[.!?])\s+/));
-        for (const sentence of sentences) {
-          const text = docLine(sentence);
-          if (!text || !action.test(text)) continue;
-          const checkRef = d.id + ' §' + section.n;
-          const check = checkRef + ' · ' + text;
-          if (seen.has(check)) continue;
-          seen.add(check);
-          checks.push(check);
-          if (checks.length >= 5) return checks;
-        }
-      }
-    }
-    return checks;
-  }
-  function renderErrorCodes(codes) {
-    const unique = [...new Set((codes || []).map((x) => typeof x === 'string' ? x : x && x.code).filter(Boolean))].sort();
-    if (!unique.length) return null;
-    const box = el('div', { class: 'sec related-errors' }, el('h2', null, 'Related errors'));
-    for (const code of unique) box.appendChild(renderDiagDef(OPS.diag.get(code) || code, 'h3'));
-    return box;
-  }
-  function renderMethodMember(c, m, showErrors) {
-    const box = el('div', { class: 'sec' });
-    box.appendChild(el('strong', { class: 'mono schematic-method' }, m.name));
-    if (m.doc || m.title) box.appendChild(el('div', { class: 'body' }, docLine(m.doc || m.title)));
-    const params = Object.entries(m.params || {});
-    const lines = [];
-    for (const [name, p] of params) {
-      const detail = docLine(p.doc) || 'No parameter description is registered.';
-      const optional = p.required === false || p.optional;
-      const extra = optional ? ' (optional' + (p.default !== undefined ? '; default ' + fmtVal(p.default) : '') + ')' : p.default !== undefined ? ' (default ' + fmtVal(p.default) + ')' : '';
-      const rr = rangeTxt(p);
-      const range = rr ? ' · range ' + rr + ' (informative; not a representation limit)' : '';
-      lines.push('  PARAM ' + name + ' : ' + typeTxt(p) + ' · ' + detail + extra + range);
-    }
-    const outcome = docLine(m.completion) || Object.entries(m.flags || {}).map(([k, v]) => k + ': ' + docLine(v)).join('; ') || 'Operation status is reported by its handle.';
-    lines.push('  RETURN : ' + (m.result || '—') + ' · ' + outcome);
-    box.appendChild(el('pre', { class: 'mono draw' }, refNodes(lines.join('\n'))));
-    if (showErrors && m.errors && m.errors.length) box.appendChild(renderErrorCodes(m.errors));
-    if (m.refs && m.refs.length) box.appendChild(el('div', { class: 'mono dim' }, refNodes(m.refs.join(' · '))));
-    return box;
-  }
-  function renderMember(c, m) {
-    if (m.kind === 'op') return el('div', { class: 'sec' }, el('h4', null, 'METHODS'), renderMethodMember(c, m, true));
-    const box = el('div', { class: 'sec' });
-    box.appendChild(el('h2', { class: 'mono' }, `${c.code} v${c.version} · ${m.name}`, el('span', { class: 'tag' }, m.kind), m.cap ? el('span', { class: 'tag' }, 'capability ' + m.cap) : null));
-    if (m.doc || m.title) box.appendChild(el('div', { class: 'body' }, docLine(m.doc || m.title)));
-    const lines = [];
-    if (m.kind !== 'op') {
-      lines.push(`Type · ${typeTxt(m)}`);
-      if (m.default !== undefined) lines.push(`Default · ${fmtVal(m.default)}`);
-      const rr = rangeTxt(m);
-      if (rr) lines.push(`Range · ${rr}`);
-      if (m.semantics || m.reports) lines.push(`${m.semantics || m.reports}`);
-      if (m.protection) lines.push(`Protection · ${m.protection}`);
-    }
-    if (m.refs && m.refs.length) lines.push('', 'Refs · ' + m.refs.join(' · '));
-    box.appendChild(el('pre', null, refNodes(lines.join('\n'))));
-    return box;
-  }
-  function renderIface(c) {
-    const box = el('div', { class: 'card man' });
-    box.appendChild(el('h1', null, `${c.code} v${c.version} · ${c.title || ''}`));
-    const alias = c.manual && OPS.content && OPS.content.resolveRef ? safe(() => OPS.content.resolveRef(c.manual), null) : null;
-    const canonical = alias && alias.aliased && alias.section ? ` · documented under ${alias.manual} §${alias.section}` : '';
-    box.appendChild(el('div', { class: 'mono dim' }, `Interface reference${c.manual ? ' · ' + c.manual + ' · revision ' + (c.manualRev || 1) + canonical : ''} · versions aboard: ${OPS.catalog.versions(c.code).map((v) => 'v' + v).join(', ')}`));
-    if (c.doc) box.appendChild(el('div', { class: 'body', style: 'margin-top:6px' }, docLine(c.doc)));
-    const methods = Object.values(c.members).filter((m) => m.kind === 'op');
-    if (methods.length) {
-      box.appendChild(el('h4', null, 'METHODS'));
-      for (const m of methods) box.appendChild(renderMethodMember(c, m, false));
-    }
-    const errors = renderErrorCodes(methods.flatMap((m) => m.errors || []).concat(c.errors || []));
-    if (errors) box.appendChild(errors);
-    for (const kind of ['obs', 'setting', 'event']) {
-      const ms = Object.values(c.members).filter((m) => m.kind === kind);
-      if (!ms.length) continue;
-      box.appendChild(el('h4', null, kind === 'obs' ? 'OBSERVATIONS' : kind === 'setting' ? 'SETTINGS' : 'EVENTS'));
-      for (const m of ms) box.appendChild(renderMember(c, m));
-    }
-    return box;
-  }
-  function renderEquip(e) {
-    const box = el('div', { class: 'card man' });
-    box.appendChild(el('h1', null, e.id));
-    const rows = [['Designation', e.label || '—'], ['Kind', e.kind || '—'], ['Subsystem', e.subsystem || '—'], ['Location', [e.location && e.location.area, e.location && e.location.room].filter(Boolean).join(' · ') || '—'], ['Host controller', e.host || '—'], ['Groups', (e.groups || []).join(', ') || '—']];
-    for (const i of e.interfaces || []) { const c = OPS.catalog.get(i.code, i.version); rows.push(['Installed interface', `${i.code} v${i.version}${c ? ' · ' + c.title : ''}`]); rows.push(['Manual', c && c.manual ? `${c.manual} · revision ${c.manualRev || 1}` : e.manual || '—']); }
-    if (e.manual) rows.push(['Equipment manual', e.manual]);
-    if (e.record) rows.push(['Installation record', typeof e.record === 'string' ? e.record : safe(() => JSON.stringify(e.record), '')]);
-    const tbl = el('table', { class: 'kv' });
-    for (const [k, v] of rows) tbl.appendChild(el('tr', null, el('td', null, k), el('td', { class: 'v' }, v)));
-    box.appendChild(tbl);
-    box.appendChild(el('div', { class: 'dim', style: 'margin-top:6px; font-size:10.5px' }, 'Installation register entry. Present condition and reachability are not established by this record.'));
-    return box;
-  }
-  function renderDiagDef(value, headingTag) {
-    const code = typeof value === 'string' ? value : value && value.code;
-    if (!code) return el('div', { class: 'card man' }, el('h1', null, 'Definition unavailable'));
-    const g = typeof value === 'string' ? OPS.diag.get(code) : value;
-    const registered = !!g;
-    const title = registered && g.title && g.title !== code ? g.title : 'Definition unavailable';
-    const box = el('div', { class: 'card man' });
-    box.appendChild(el(headingTag || 'h1', null, `${code} · ${title}`));
-    const sec = el('div', { class: 'sec error-fields' });
-    const checks = registered ? diagnosticChecks(g) : [];
-    const fields = registered ? [
-      ['Meaning', docLine(g.semantics) || 'Meaning is not registered.'],
-      ['Possible causes', Array.isArray(g.causes) && g.causes.length ? g.causes.join('; ') : 'No possible causes are registered.'],
-      ['Checks', checks.length ? checks.join('\n') : 'No specific checks are registered.'],
-      ['References', Array.isArray(g.refs) && g.refs.length ? g.refs.join(' · ') : 'No references are registered.'],
-    ] : ['Meaning', 'Possible causes', 'Checks', 'References'].map((label) => [label, 'Definition unavailable.']);
-    for (const [label, text] of fields) {
-      const field = el('div', { class: 'body error-field' }, el('strong', null, label), el('div', null, refNodes(text)));
-      sec.appendChild(field);
-    }
-    box.appendChild(sec);
-    return box;
+  function unavailableCard(r) {
+    return el('div', { class: 'card man doc-page' }, el('h1', null, 'Reference unavailable'), el('div', { class: 'body' }, 'Requested: ' + r.id), el('div', { class: 'body' }, 'No manual or section with this reference is registered.'));
   }
   RENDER.search = (main, t, full) => {
     if (!full) return;
     const sel = S(t.id);
     main.innerHTML = '';
-    main.appendChild(sectionTitle('Search · equipment ID, interface code, operation name, manual reference or error code'));
-    const q = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'aria-label': 'Search', placeholder: 'e.g. ROB_SVC · robots.service_unit_a · replace_module · CTRL-LINK · E-LINK-0217', style: 'width: 100%; max-width: 560px' });
+    main.appendChild(el('h2', { class: 'view-title' }, 'Search documents'));
+    const q = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'aria-label': 'Search', placeholder: 'Equipment, interface, operation, manual reference or error code' });
     q.value = sel.q || '';
-    const res = el('div', { class: 'row split', style: 'margin-top: 8px' });
-    const lst = el('div', { class: 'lst', style: 'width: 280px; flex: none; max-height: 60vh; overflow: auto', 'data-list': '', 'data-region': '', 'aria-label': 'Results' });
-    const body = el('div', { class: 'grow', style: 'max-height: 64vh; overflow: auto; min-width: 0', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'doc-detail', 'aria-label': 'Document' });
+    const res = el('div', { class: 'pgsplit' });
+    const lst = el('div', { class: 'lst pglist', 'data-list': '', 'data-region': '', 'aria-label': 'Results' });
+    const body = el('div', { class: 'pgmain', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'doc-detail', 'aria-label': 'Document' });
     res.appendChild(lst); res.appendChild(body);
     const open = (r) => {
-      sel.open = r.kind + ':' + r.id;
+      sel.open = r.key;
       body.innerHTML = '';
       if (r.kind === 'manual') { body.appendChild(renderManual(r.d, r.sec)); const f = body.querySelector('#ops-focus-sec'); if (f) setTimeout(() => safe(() => f.scrollIntoView({ block: 'start' })), 0); }
       else if (r.kind === 'interface') body.appendChild(renderIface(r.c));
-      else if (r.kind === 'member') { const b = el('div', { class: 'card man' }, el('h1', null, `${r.c.code} v${r.c.version} · ${r.m.name}`), el('div', { class: 'mono dim' }, `${r.c.manual || ''} · revision ${r.c.manualRev || 1}`)); b.appendChild(renderMember(r.c, r.m)); body.appendChild(b); }
+      else if (r.kind === 'member') body.appendChild(renderMember(r.c, r.m));
       else if (r.kind === 'equipment') body.appendChild(renderEquip(r.e));
-      else if (r.kind === 'error') body.appendChild(renderDiagDef(r.g));
-      else if (r.kind === 'record') body.appendChild(el('div', { class: 'card' }, el('pre', null, fmtRecord(r.r))));
+      else if (r.kind === 'error') body.appendChild(renderDiagDef(r.g || r.id));
+      else if (r.kind === 'record') body.appendChild(dv().renderRecord(r.r));
+      else if (r.kind === 'remote') body.appendChild(remoteCard(r));
+      else body.appendChild(unavailableCard(r));
       for (const c of lst.children) c.classList.toggle('on', c.dataset.k === sel.open);
       roveAll();
     };
@@ -2899,13 +2585,13 @@ window.__halcyonFile = "87-ops-ui.js";
       lst.innerHTML = '';
       const rs = docSearch(t.id, q.value);
       if (!q.value.trim()) { lst.appendChild(el('div', { class: 'it dim' }, 'Enter a reference.')); body.innerHTML = ''; return; }
-      if (!rs.length) { lst.appendChild(el('div', { class: 'it dim' }, 'Not held at this terminal. The shared index at Operations lists every manual and its terminal.')); body.innerHTML = ''; return; }
-      for (const r of rs) lst.appendChild(el('div', { class: 'it', 'data-k': r.kind + ':' + r.id, 'data-item': '', 'data-opens': '', tabindex: '-1', onclick: () => open(r) }, el('div', { class: 'mono' }, r.matchLabel || r.id), el('div', { class: 'dim', style: 'font-size:10px; text-transform: uppercase; letter-spacing:.12em' }, r.kind + (r.title ? ' · ' + r.title : ''))));
-      open(rs.find((r) => r.kind + ':' + r.id === sel.open) || rs[0]);
+      if (!rs.length) { lst.appendChild(el('div', { class: 'it dim' }, 'Nothing held at this terminal matches. The shared index at Operations lists every manual and its terminal.')); body.innerHTML = ''; return; }
+      for (const r of rs) lst.appendChild(el('div', { class: 'it', 'data-k': r.key, 'data-item': '', 'data-opens': '', tabindex: '-1', onclick: () => open(r) }, el('div', { class: 'ref-id' }, r.id), el('div', { class: 'meta' }, KIND_LABEL[r.kind] + (r.title ? ' · ' + r.title : '')), r.matched.length ? el('div', { class: 'meta matched' }, 'Matched ' + r.matched.join(' · ')) : null));
+      open(rs.find((r) => r.key === sel.open) || rs[0]);
     };
     q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(q._t); run(); } });
     q.addEventListener('input', () => { clearTimeout(q._t); q._t = setTimeout(run, 160); });
-    main.appendChild(el('div', { class: 'row', 'data-region': '' }, q, el('button', { class: 'b', onclick: run }, 'Search')));
+    main.appendChild(el('div', { class: 'row doc-bar', 'data-region': '' }, q, el('button', { class: 'b', onclick: run }, 'Search')));
     main.appendChild(res);
     run();
   };
@@ -2913,30 +2599,46 @@ window.__halcyonFile = "87-ops-ui.js";
     if (!full) return;
     const sel = S(t.id);
     main.innerHTML = '';
-    const man = heldHere(t.id);
-    main.appendChild(sectionTitle('Manuals held at this terminal'));
+    const man = heldHere(t.id).sort((a, b) => a.id.localeCompare(b.id));
+    main.appendChild(el('h2', { class: 'view-title' }, 'Manuals held here'));
     if (!man.length) { main.appendChild(el('div', { class: 'card dim' }, 'No manuals held here.')); return; }
-    const row = el('div', { class: 'row split' });
-    const lst = el('div', { class: 'lst', style: 'width: 280px; flex: none; max-height: 64vh; overflow: auto', 'data-list': '', 'data-region': '', 'data-keep': 'man-list', 'aria-label': 'Manuals' });
-    const body = el('div', { class: 'grow', style: 'max-height: 64vh; overflow: auto; min-width: 0', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'man-detail', 'aria-label': 'Manual' });
+    const row = el('div', { class: 'pgsplit' });
+    const lst = el('div', { class: 'lst pglist', 'data-list': '', 'data-region': '', 'data-keep': 'man-list', 'aria-label': 'Manuals' });
+    const body = el('div', { class: 'pgmain', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'man-detail', 'aria-label': 'Manual' });
     if (!sel.man || !man.some((d) => d.id === sel.man)) sel.man = man[0].id;
-    for (const d of man) lst.appendChild(el('div', { class: 'it' + (d.id === sel.man ? ' on' : ''), 'data-item': '', 'data-opens': '', 'data-k': 'man:' + d.id, tabindex: '-1', onclick: () => { sel.man = d.id; RENDER.manuals(main, t, true); } }, el('div', { class: 'mono' }, (d.ref || d.id) + ' · r' + d.rev), el('div', { class: 'dim', style: 'font-size:10.5px' }, d.title)));
+    const show = () => { body.innerHTML = ''; body.appendChild(renderManual(man.find((d) => d.id === sel.man))); body.scrollTop = 0; for (const c of lst.children) c.classList.toggle('on', c.dataset.k === 'man:' + sel.man); roveAll(); };
+    for (const d of man) lst.appendChild(el('div', { class: 'it' + (d.id === sel.man ? ' on' : ''), 'data-item': '', 'data-opens': '', 'data-k': 'man:' + d.id, tabindex: '-1', onclick: () => { sel.man = d.id; show(); } }, el('div', { class: 'ref-id' }, d.ref || d.id), el('div', { class: 'meta' }, d.title + ' · rev ' + d.rev)));
     body.appendChild(renderManual(man.find((d) => d.id === sel.man)));
     row.appendChild(lst); row.appendChild(body);
     main.appendChild(row);
   };
+  // Note: one "Error catalogue" heading for the view; each entry is "[code] · [title]"; the filter is kept in the terminal selection so Back restores it.
   RENDER.errors = (main, t, full) => {
     if (!full) return;
+    const sel = S(t.id);
     main.innerHTML = '';
-    main.appendChild(sectionTitle('Error catalogue · codes documented by manuals held here'));
-    const man = heldHere(t.id);
-    const codes = new Set();
-    for (const g of OPS.diag.defs()) if ((g.refs || []).some((r) => manualsFor(r).some((d) => d.terminal === t.id || (d.terminals || []).includes(t.id))) || man.some((d) => d.covers && (d.covers.errors || []).includes(g.code))) codes.add(g.code);
-    for (const d of man) for (const code of d.covers && d.covers.errors || []) codes.add(code);
-    if (!codes.size) { main.appendChild(el('div', { class: 'card dim' }, 'No error references held here.')); return; }
+    main.appendChild(el('h2', { class: 'view-title' }, 'Error catalogue'));
+    const D = OPS.content.docs;
+    const codes = D.heldErrors(t.id);
+    if (!codes.length) { main.appendChild(el('div', { class: 'card dim' }, 'No error references held here.')); return; }
+    const f = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'aria-label': 'Filter errors', placeholder: 'Filter by code, title or device' });
+    f.value = sel.ef || '';
+    const count = el('div', { class: 'meta' });
     const box = el('div', { 'data-list': '', 'data-region': '' });
-    for (const code of [...codes].sort()) { const c = renderDiagDef(OPS.diag.get(code) || code, 'h2'); c.setAttribute('data-item', ''); c.setAttribute('data-k', 'err:' + code); c.setAttribute('tabindex', '-1'); box.appendChild(c); }
+    const draw = () => {
+      sel.ef = f.value;
+      box.innerHTML = '';
+      const shown = codes.filter((c) => D.errorMatches(c, f.value));
+      count.textContent = shown.length === codes.length ? codes.length + ' entries' : shown.length + ' of ' + codes.length + ' entries';
+      if (!shown.length) box.appendChild(el('div', { class: 'card dim' }, 'No entry matches the filter.'));
+      for (const code of shown) { const c = renderDiagDef(OPS.diag.get(code) || code, 'h3'); c.setAttribute('data-item', ''); c.setAttribute('data-k', 'err:' + code); c.setAttribute('tabindex', '-1'); box.appendChild(c); }
+      roveAll();
+    };
+    f.addEventListener('input', () => { clearTimeout(f._t); f._t = setTimeout(draw, 120); });
+    f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(f._t); draw(); } });
+    main.appendChild(el('div', { class: 'row doc-bar', 'data-region': '' }, f, count));
     main.appendChild(box);
+    draw();
   };
 
   // -- stores terminal
@@ -2966,8 +2668,13 @@ window.__halcyonFile = "87-ops-ui.js";
       const spec = it.spec && typeof it.spec === 'object' ? Object.entries(it.spec).map(([k, v]) => k + ' ' + fmtVal(v)).join(' · ') : it.spec || '—';
       const res = Array.isArray(it.reservation) ? (it.reservation.length ? it.reservation.map((r) => r.text || [r.state, r.job, r.by, fmtT(r.t)].filter(Boolean).join(' · ')).join('\n') : 'none') : it.reservation ? (typeof it.reservation === 'object' ? [it.reservation.by || it.reservation.op || it.reservation.job, it.reservation.qty !== undefined ? 'qty ' + it.reservation.qty : null, it.reservation.t !== undefined ? fmtT(it.reservation.t) : null].filter(Boolean).join(' · ') : String(it.reservation)) : 'none';
       const loc = it.location && typeof it.location === 'object' ? [it.location.store, it.location.locker, it.location.slot, it.location.area, it.location.room].filter(Boolean).join(' · ') : it.location || '—';
-      for (const [k, v] of [['Item', it.name || '—'], ['Model', it.model || '—'], ['Category', it.category || '—'], ['Declared types', (it.types || []).join(', ') || '—'], ['Specification', spec], ['Recorded quantity', fmtVal(it.qty)], ['Location', loc], ['Reservation', res]]) tbl.appendChild(el('tr', null, el('td', null, k), el('td', { class: 'v' }, v)));
+      for (const [k, v] of [['Item', it.name || '—'], ['Model', it.model || '—'], ['Category', it.category || '—'], ['Declared types', (it.types || []).join(', ') || '—'], ['Specification', spec], ['Compatibility', it.compatibility ? [it.compatibility.class ? 'class ' + it.compatibility.class : null, it.compatibility.connector ? 'connector ' + it.compatibility.connector : null, it.compatibility.for ? 'for ' + it.compatibility.for : null].filter(Boolean).join(' · ') || '—' : '—'], ['Recorded quantity', fmtVal(it.qty) + ' (record, not a fresh count)'], ['Locker', it.lockerLabel ? it.lockerLabel + (it.store ? ' · ' + it.store : '') : loc], ['Consulted at', it.consult ? it.consult.label : '—'], ['Reservation', res], ['Last test (record)', it.lastTest ? [it.lastTest.result, it.lastTest.when, it.lastTest.source].filter(Boolean).join(' · ') : 'none recorded'], ['Last count (record)', it.lastCount ? [it.lastCount.result, it.lastCount.when, it.lastCount.source].filter(Boolean).join(' · ') : 'none recorded']]) tbl.appendChild(el('tr', null, el('td', null, k), el('td', { class: 'v' }, v)));
       box.appendChild(tbl);
+      // Note: H4a: a failed retrieval shows what was requested and the count corrected by that observation, and nothing before it.
+      if (Array.isArray(it.retrievalFailures) && it.retrievalFailures.length) {
+        box.appendChild(el('h4', null, 'Failed retrieval'));
+        for (const f of it.retrievalFailures) box.appendChild(el('div', { class: 'bad' }, `E-STO-0303 · requested ${f.requested} · found none at recorded location · record corrected ${f.recordedBefore} → ${f.correctedTo} · ${f.when} · ${f.job || f.op}`));
+      }
       box.appendChild(el('h4', null, 'Condition and test history'));
       const ch = (it.condition || []).slice().sort((a, b) => (b.t || 0) - (a.t || 0));
       if (!ch.length) box.appendChild(el('div', { class: 'dim' }, 'No condition reports recorded.'));
@@ -3185,6 +2892,11 @@ window.__halcyonFile = "87-ops-ui.js";
   function roomCandidates(r, OFF = 0.62) {
     const out = [], inw = r.inw, yH = r.y1 - 1.5 * inw, depth = Math.max(3, 2 * Math.abs(r.yc - yH)), yF = yH + inw * depth;
     const ref = r.door === null || r.door === undefined ? r.sc : r.door;
+    // Note: F4: consoles first on the door axis (far wall, then mid-room in deep rooms) so the screen and its role plate face the doorway; panels (small) keep the wall spots.
+    if (OFF > 0.5) {
+      if (depth >= 4.5) for (const ds of [0, 2.6, -2.6, 4.2, -4.2]) { const s = ref + ds; if (s >= r.s0 + 1.2 && s <= r.s1 - 1.2) out.push({ s, y: yF - inw * OFF, n: [0, -inw] }); }
+      if (depth >= 8) for (const dy of [3.6, 4.4]) for (const ds of [0, 2.6, -2.6]) { const s = ref + ds; if (s >= r.s0 + 1.2 && s <= r.s1 - 1.2) out.push({ s, y: yH + inw * dy, n: [0, -inw], mid: true }); }
+    }
     for (const ds of [2.6, -2.6, 3.8, -3.8, 5.2, -5.2, 7, -7, 9, -9]) {
       const s = ref + ds;
       if (s < r.s0 + 1.2 || s > r.s1 - 1.2) continue;
@@ -3273,7 +2985,7 @@ window.__halcyonFile = "87-ops-ui.js";
       placeDbg[label] = dbg;
       // Note: prefer a spot seen straight from the door, then a short walk, then any reachable spot.
       // Note: the Operations room's far wall carries the big wall display; keep its console off that wall.
-      const okP = label === 'term.ops.main' && ok.some((x) => x.c.n[1] !== -room.inw) ? ok.filter((x) => x.c.n[1] !== -room.inw) : ok;
+      const okP = label === 'term.ops.main' && ok.some((x) => x.c.n[1] !== -room.inw || x.c.mid) ? ok.filter((x) => x.c.n[1] !== -room.inw || x.c.mid) : ok;
       const pick = okP.find((x) => x.w.los) || okP.find((x) => x.w.len <= 2.5 * x.w.straight + 4) || okP[0];
       if (pick) return pick.c;
       H.warn('ops-ui: no console spot reachable from the door for ' + label);
@@ -3310,6 +3022,12 @@ window.__halcyonFile = "87-ops-ui.js";
         if (!r) { H.warn('ops-ui: room not found for ' + id + ' (' + t.wing + ' / ' + t.room + ')'); continue; }
         base = w.deck ? R : FR;
         cands = roomCandidates(r, small ? 0.36 : 0.62);
+        // Note: F4: a service panel in a room that holds a console stands beside it (recognizable group), before the wall spots; a manuals terminal stands beside its programs terminal.
+        if (small || t.role === 'doc') {
+          const mates = taken.filter((q) => !q.small && Math.abs(q.base - base) < 1 && q.s > r.s0 && q.s < r.s1 && Math.abs(q.y - r.yc) < Math.abs(r.yc - (r.y1 - 1.5 * r.inw)) + 0.5), g = [];
+          for (const q of mates) for (const off of (small ? [1.5, -1.5, 2.2, -2.2, 3.0, -3.0] : [2.7, -2.7, 3.4, -3.4])) g.push({ s: q.s - q.n[1] * off, y: q.y + q.n[0] * off, n: q.n.slice() });
+          cands = g.concat(cands);
+        }
         room = r;
       }
       const c = choose(cands, base, id, small, room);
@@ -3405,6 +3123,8 @@ window.__halcyonFile = "87-ops-ui.js";
         col(0x6a7178, 0.5); mb.box([0.215, 1.08, 0.27], [0.015, 0.05, 0.025]);
       }
       mb.popTransform();
+      // Note: F4 role plate (PROGRAMS / MANUALS / machinery name) on top of the display post, readable from the room doorway.
+      if (!panel && H.ringKit && H.ringKit.consolePlate) H.ringKit.consolePlate(mb, c, base, t);
       const sp = v3.add([0, 0, 0], pos, v3.scale([0, 0, 0], up, panel ? 1.44 : 1.4));
       v3.add(sp, sp, v3.scale([0, 0, 0], N, panel ? 0.212 : -0.33 + 0.03));
       const standD = panel ? 1.0 : 1.15;
@@ -3468,8 +3188,12 @@ window.__halcyonFile = "87-ops-ui.js";
         if (e && e.paused && ui.open && performance.now() - ui.openedAt < 800 && !H.app.consolePauseGuard) H.app.setPaused(false);
       });
       OPS.persist.register('ui', {
-        save: () => ({ buffers: Object.fromEntries(ui.buffers) }),
-        load(d) { ui.buffers = new Map(Object.entries((d && d.buffers) || {})); },
+        save: () => ({ buffers: Object.fromEntries(ui.buffers), views: Object.fromEntries(Object.entries(ui.sel).filter(([, v]) => v && v.view).map(([k, v]) => [k, v.view])) }),
+        load(d) {
+          ui.buffers = new Map(Object.entries((d && d.buffers) || {}));
+          // Note: the last view of each terminal survives save and reload.
+          for (const [k, v] of Object.entries((d && d.views) || {})) (ui.sel[k] || (ui.sel[k] = {})).view = v;
+        },
       });
     },
     update() {

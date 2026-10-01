@@ -21,7 +21,7 @@ probe({ file: __filename, log: (argv) => 'guided-shift-timeline' + (argv.include
     const sc = F.scenario(), deb = sc.events.find((e) => e.kind === 'debris' && e.zone === 'ext.ring.s4');
     const cs = O.content.scenario && (typeof O.content.scenario === 'function' ? O.content.scenario() : O.content.scenario);
     const cdeb = cs && cs.events.find((e) => e.id === 'evt.debris_s4');
-    const rec = O.records.get('records.ops.wayfinding');
+    const rec = O.records.get('records.ops.wayfinding') || null;
     const find = (o, key, depth = 0) => { if (!o || typeof o !== 'object' || depth > 6) return undefined; if (key in o) return o[key]; for (const v of Object.values(o)) { const x = find(v, key, depth + 1); if (x !== undefined) return x; } return undefined; };
     const snap = O.persist.snapshot();
     const nextRandom = find(snap.parts, 'nextRandom');
@@ -50,8 +50,8 @@ probe({ file: __filename, log: (argv) => 'guided-shift-timeline' + (argv.include
   h.check('A: merged opening debris event at t=' + OPEN.INCIDENT_T + ' keeps the tuned canonical geometry', r.deb && near(r.deb.t, OPEN.INCIDENT_T, 1e-9) && r.deb.canon && r.deb.fragments === 520, r.deb);
   h.check('A: content scenario evt.debris_s4 at t=' + OPEN.INCIDENT_T, near(r.cdebT, OPEN.INCIDENT_T, 1e-9), r.cdebT);
   h.check('A: impact logged at ' + OPEN.IMPACT_CLOCK, r.impactLog.some((e) => e.clock === OPEN.IMPACT_CLOCK && near(e.t, OPEN.INCIDENT_T, 0.25)), r.impactLog);
-  // Note: the debris report record was removed (E-008); the wayfinding notice is the surviving calendar-keyed record, stamped at(214,10,5) = t=1.
-  h.check('A: wayfinding record provenance and copies at t=' + OPEN.INCIDENT_T + ' (' + OPEN.IMPACT_CLOCK + ')', r.rec && r.rec.provT === OPEN.INCIDENT_T && r.rec.copiesT.length > 0 && r.rec.copiesT.every((x) => x === OPEN.INCIDENT_T), r.rec);
+  // Note: E4 removed both convenience records; no navigation record carries the opening clock any more.
+  h.check('A: wayfinding record is absent (E4)', r.rec === null, r.rec);
   h.check('A: flare (SPE) at t=36001, D214 20:05:00', r.spe === 36001 && r.speClock === 'D214 20:05:00', { t: r.spe, clock: r.speClock });
   h.check('A: next micro-impact draw on the same 10-min clock grid (D214 10:10:00, t=301)', r.nextRandom === 301 && r.nextRandomClock === 'D214 10:10:00', { t: r.nextRandom, clock: r.nextRandomClock });
   // Note: group B, calendar helpers.

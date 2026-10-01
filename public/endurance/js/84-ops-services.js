@@ -468,8 +468,11 @@ window.__halcyonFile = "84-ops-services.js";
   // Note: sector 4 robot hatch leads to the exterior service conduit that carries comms.service_connection_b and _b2 (DWG-SVC-CONDUIT-S4).
   node('bnd.hull_door_4', NODES['trk.hull4'].s, 'Hull service door 4', 'door');
   link('trk.hull4', 'bnd.hull_door_4', 'indoor', 10);
+  // Note: G9: indoor link bay of the Machine Hall 1 thermal controllers (service connections A, C, D); reached from the Machine Hall 1 lane junction.
+  node('site.link_bay_mh1', NODES['trk.mh1'].s + 12, 'Machine Hall 1 · controller link bay', 'site', { area: 'Machine Hall 1' });
+  link('trk.mh1', 'site.link_bay_mh1', 'indoor', 18);
   const HU = NODES['trk.hull'].s;
-  const EXT_S = [segMid(0), segMid(1), segMid(2), NODES['trk.hull4'].s + 10, segMid(4), HU];
+  const EXT_S =[segMid(0), segMid(1), segMid(2), NODES['trk.hull4'].s + 10, segMid(4), HU];
   for (let k = 0; k < 6; k++) node('ext.ring.s' + (k + 1), EXT_S[k], 'Exterior lower hull sector ' + (k + 1), 'ext', { exterior: true });
   ringLink([0, 1, 2, 3, 4, 5].map((k) => 'ext.ring.s' + (k + 1)), 'ext');
   link('bnd.hull_door_4', 'ext.ring.s4', 'ext', 10, { boundary: 'bnd.hull_door_4' });
@@ -658,17 +661,28 @@ window.__halcyonFile = "84-ops-services.js";
     'comms.service_connection_b': {
       label: 'Service connection B (control link, exterior conduit)', accepts: 'CTL_LINK', class: 'CL-2', exposure: 'ext.ring.s4', site: 'site.service_conduit_s4',
       room: 'Exterior service conduit · sector 4', docTerminal: 'doc.thermal', initial: 'mod.link_b', serves: 'thermal.controller_b ↔ net.sector.4',
+      controller: 'thermal.controller_b', role: 'main', repairControl: 'comms.receiver_b.repair_button', repairBinding: 'bind.receiver_b_repair_button', legacyBinding: true,
     },
     // Note: backup link of controller B, about 1 m from the main slot in the same conduit bay (design waiver DW-0317-04: one hull pass, no route separation).
     'comms.service_connection_b2': {
       label: 'Service connection B2 (backup control link, exterior conduit)', accepts: 'CTL_LINK', class: 'CL-2', exposure: 'ext.ring.s4', site: 'site.service_conduit_s4',
       room: 'Exterior service conduit · sector 4', docTerminal: 'doc.thermal', initial: 'mod.link_b2', serves: 'thermal.controller_b ↔ net.sector.4 (backup)',
+      controller: 'thermal.controller_b', role: 'backup', repairControl: 'comms.receiver_b.repair_backup_button', repairBinding: 'bind.receiver_b2_repair_button', legacyBinding: true,
     },
   };
   const MODULE0 = {
     'mod.link_b': { label: 'Control-link module B (installed)', spec: { class: 'CL-2', model: 'CLM-2 Rev B', connector: 'SC-12' }, slot: 'comms.service_connection_b', installedAt: EPOCH0 - 412 * DAY },
     'mod.link_b2': { label: 'Control-link module B2 (installed, backup)', spec: { class: 'CL-2', model: 'CLM-2 Rev B', connector: 'SC-12' }, slot: 'comms.service_connection_b2', installedAt: EPOCH0 - 412 * DAY },
   };
+  // Note: G9: controllers A, C and D each reach their sector switch through one primary plug-in link in the Machine Hall 1 link bay (indoor, no exterior exposure); same slot/module/robot model as B.
+  for (const [k, sector] of [['a', 4], ['c', 5], ['d', 6]]) {
+    SLOTS['comms.service_connection_' + k] = {
+      label: 'Service connection ' + k.toUpperCase() + ' (control link, Machine Hall 1 link bay)', accepts: 'CTL_LINK', class: 'CL-2', exposure: null, area: 'Machine Hall 1', site: 'site.link_bay_mh1',
+      room: 'Machine Hall 1 · controller link bay', docTerminal: 'doc.thermal', initial: 'mod.link_' + k, serves: 'thermal.controller_' + k + ' ↔ net.sector.' + sector,
+      controller: 'thermal.controller_' + k, role: 'primary', repairControl: 'comms.service_connection_' + k + '.repair_button', repairBinding: 'bind.service_connection_' + k + '_repair_button',
+    };
+    MODULE0['mod.link_' + k] = { label: 'Control-link module ' + k.toUpperCase() + ' (installed)', spec: { class: 'CL-2', model: 'CLM-2 Rev B', connector: 'SC-12' }, slot: 'comms.service_connection_' + k, installedAt: EPOCH0 - 400 * DAY };
+  }
   const modAlive = (m) => { const st = S.modules[m]; return !!st && st.integrity > 0.2 && !st.fault; };
   function registerModule(mid) {
     const st = S.modules[mid];
@@ -676,7 +690,7 @@ window.__halcyonFile = "84-ops-services.js";
     const slot = SLOTS[st.slot];
     const e = O.equip.add({
       id: mid, label: st.label || mid, kind: 'module', subsystem: 'robotics', interfaces: [], exposure: slot && st.slot && slotInstalled(st.slot) === mid ? slot.exposure : null,
-      location: slot ? { area: 'Exterior', room: slot.room } : {}, docTerminal: slot ? slot.docTerminal : null,
+      location: slot ? { area: slot.area || 'Exterior', room: slot.room } : {}, docTerminal: slot ? slot.docTerminal : null,
       impl: { alive: () => modAlive(mid), damage: (sev, info) => applyDamage(mid, sev, info), inspect: () => ({ slot: st.slot, spec: st.spec.class + ' ' + st.spec.model }) },
     });
     const ent = O.entity.get(mid);
@@ -695,7 +709,7 @@ window.__halcyonFile = "84-ops-services.js";
     const d = SLOTS[sid];
     O.equip.add({
       id: sid, label: d.label, kind: 'slot', subsystem: 'robotics', interfaces: [], exposure: d.exposure,
-      location: { area: 'Exterior', room: d.room, sector: 3 }, docTerminal: d.docTerminal,
+      location: { area: d.area || 'Exterior', room: d.room, sector: 3 }, docTerminal: d.docTerminal,
       impl: {
         alive: () => { const m = slotInstalled(sid); return !!m && modAlive(m); },
         damage: (sev, info) => { const m = slotInstalled(sid); return m ? applyDamage(m, sev, info) : 'slot empty'; },
@@ -807,7 +821,19 @@ window.__halcyonFile = "84-ops-services.js";
     const L = LOC[st.loc];
     let access = null;
     try { if (O.world && typeof O.world.areaPowered === 'function' && L) { const area = L.node === 'stores.aqua' ? 'ring.s3' : 'ring.s6'; access = 'area supply ' + (O.world.areaPowered(area) ? 'on' : 'off') + ' (' + area + ') · reachability not verified by the record'; } } catch (e) { access = null; }
+    // Note: H4a: consultation terminal and locker are separate facts; a test or count entry is a record, never a fresh physical count.
+    const consultId = L ? (L.store.startsWith('Aquaponics') ? 'term.stores' : L.store.startsWith('Spares Vault') ? 'term.stores.vault' : null) : null;
+    const consultT = consultId && O.term && O.term.get ? O.term.get(consultId) : null;
+    const entry = (c) => (c ? { t: c.t, when: fmtT(c.t), result: c.result, source: c.source, note: c.note || '', kind: 'record' } : null);
+    const tests = st.condition.filter((c) => /test|pass|fail|connection check|calibrat|inspect|continuity/i.test(c.result) && !/not found/i.test(c.result));
+    const counts = st.condition.filter((c) => /^counted$|physical count|not found/i.test(c.result));
     return {
+      consult: consultId ? { terminal: consultId, label: consultT && consultT.label ? consultT.label : consultId } : null,
+      lockerLabel: L ? L.where : String(st.loc), store: L ? L.store : null,
+      compatibility: { types: d.types.filter((t) => t !== 'STOCK'), class: d.spec.class || null, connector: d.spec.connector || null, model: d.model, for: d.spec.for || null },
+      recordNote: 'Recorded quantity and test result are inventory records, not a fresh physical count.',
+      lastTest: entry(tests[tests.length - 1]), lastCount: entry(counts[counts.length - 1]),
+      retrievalFailures: (st.retrievalFailures || []).map((f) => ({ op: f.op, job: f.job, robot: f.robot, t: f.t, when: fmtT(f.t), requested: f.requested, recordedBefore: f.recordedBefore, correctedTo: f.correctedTo, text: 'retrieval of ' + f.requested + ' failed · recorded ' + f.recordedBefore + ' · corrected to ' + f.correctedTo + ' · ' + (f.job || f.op) })),
       id, name: d.name, model: d.model, category: d.category, spec: Object.assign({}, d.spec), types: d.types.filter((t) => t !== 'STOCK'),
       qty: st.qty, unit: d.unit, location: locText(st), locker: st.loc,
       available: st.qty - reservedQty(st),
@@ -827,7 +853,9 @@ window.__halcyonFile = "84-ops-services.js";
         const d = stockDef(id);
         if (!d) continue;
         const hay = (id + ' ' + d.name + ' ' + d.model + ' ' + d.category + ' ' + d.types.join(' ') + ' ' + JSON.stringify(d.spec)).toLowerCase();
-        if (toks.every((t) => hay.includes(t))) out.push(itemView(id));
+        // Note: H4a: hyphen/space-insensitive second form so "cl2", "cl-2", "control link" and "link module" all match.
+        const flat = hay.replace(/[-_\s]/g, '');
+        if (toks.every((t) => hay.includes(t) || flat.includes(t.replace(/[-_]/g, '')))) out.push(itemView(id));
       }
       return out.sort((a, b) => a.category.localeCompare(b.category) || a.id.localeCompare(b.id));
     },
@@ -1451,6 +1479,8 @@ window.__halcyonFile = "84-ops-services.js";
         if (job) release(k.item, job, 'item not found');
         st.condition.push({ t: now(), result: 'not found at recorded location', source: id + ' retrieval · ' + (job || k.op), note: 'physical count 0; record corrected from ' + st.qty });
         st.history.push({ t: now(), event: 'physical count 0 (' + id + '); recorded quantity ' + st.qty + ' corrected to 0' });
+        // Note: H4a: structured observation of the failed retrieval; the physical count becomes known only here.
+        (st.retrievalFailures = st.retrievalFailures || []).push({ op: k.op, job: job || null, t: now(), robot: id, requested: 1, recordedBefore: st.qty, correctedTo: 0 });
         st.qty = 0; stockChanged();
         return taskEnd(id, 'failed', 'E-STO-0303', k.item + ' not found at ' + locText(st));
       }
@@ -2626,6 +2656,32 @@ window.__halcyonFile = "84-ops-services.js";
     fallbackHosts: () => fallbackHosts.slice(),
     reset: resetAll,
     NODES, EDGES, SLOTS, RSTORES, FAB_JOBS, ROBOTS,
+    // Note: read-only record of a slot: installed module, its installation event and the last recorded connection check (separate from controller reachability).
+    linkRecord(slot) {
+      const sl = S.slots[slot];
+      if (!sl) return null;
+      const mid = sl.installed, m = mid ? S.modules[mid] : null;
+      const inst = sl.history.filter((h) => /^installed /.test(h.event) && h.module === mid).slice(-1)[0] || null;
+      const st = m && m.stock ? S.stock[m.stock] : null;
+      const chk = st ? st.condition.filter((c) => /connection check/i.test(c.result) && c.note === 'installed in ' + slot).slice(-1)[0] : null;
+      return {
+        slot, module: mid || null, installedAt: m ? m.installedAt : null,
+        install: inst ? { t: inst.t, event: inst.event, job: inst.job || null } : null,
+        lastCheck: chk ? { kind: 'record', t: chk.t, result: chk.result, source: chk.source, passed: /passed/i.test(chk.result) } : null,
+      };
+    },
+    // Note: G8/G9 read-only: the route a robot able to work at a site would plan from its dock (boundaries and airlocks on it); robot null = first capable service robot.
+    serviceRoute(robotId, site) {
+      const nd = NODES[site];
+      if (!nd) return null;
+      const id = robotId || Object.keys(ROBOTS).find((r) => !ROBOTS[r].exteriorOnly && ROBOTS[r].tools.includes('TH-3') && (!nd.exterior || ROBOTS[r].tools.includes('exterior_tether')));
+      if (!id) return null;
+      const path = planRoute(id, ROBOTS[id].dock, site, null);
+      if (!path) return { robot: id, path: null, edges: [] };
+      const edges = [];
+      for (let i = 0; i + 1 < path.length; i++) { const e = edgeBetween(path[i], path[i + 1]); if (e && (e.boundary || e.airlock)) edges.push({ a: path[i], b: path[i + 1], boundary: e.boundary || (e.hatch ? e.hatch.replace(/_(inner|outer|vent|equal)$/, '') : null), airlock: e.airlock || null }); }
+      return { robot: id, path, edges };
+    },
   };
 
   // Note: supervisory hosts of other subsystems; registered as NET_CTL nodes on their sector switch only when their owner did not register or cable them.

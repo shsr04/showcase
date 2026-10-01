@@ -1,0 +1,218 @@
+
+=== LEG: C-09 cabin -> Operations (A1) ===
+PASS C-09 cabin -> Operations (A1): grid/graph path exists over all doorways and thresholds (0.2 m cells, capsule r 0.35 + 0.07) :: {"points":1429,"lengthM":890,"doors":5}
+Doors/boundaries on the path with settled-start state:
+  {"kind":"building/room door (local presence, no plant part)","collider":"ring-door-1","axis":"s","s":849,"y":4,"width":1,"openAtStart":false}
+  {"kind":"pedestrian gate leaf","collider":"structure-gate-0-1","leaf":"bnd.gate_a1_door_1","membrane":"bnd.gate_a1_membrane","gate":"A1","mode":"auto","requested":0,"position":0,"powered":true,"blocked":false,"jammed":false,"membraneOpenFraction":1,"membranePowered":true,"membraneBlocked":false,"sealed":false,"dPkPa":0,"pressureQuality":"good/good","colliderOpenAtStart":false}
+  {"kind":"ring door","collider":"ring-door-3","axis":"s","s":102,"y":15.5,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-6","axis":"s","s":102,"y":21,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-11","axis":"s","s":122,"y":23.5,"width":2,"openAtStart":false}
+PASS   collider ring-door-1 blocks the capsule while closed
+PASS   collider structure-gate-0-1 blocks the capsule while closed
+PASS   collider ring-door-3 blocks the capsule while closed
+PASS   collider ring-door-6 blocks the capsule while closed
+PASS   collider ring-door-11 blocks the capsule while closed
+walk: ok=true gameSec=370.1 (2.40 m/s avg) wallMs=3631 stalls=0 falls=0 end={"s":122.0050830343452,"y":25.54042820359539,"rho":1675}
+  door ring-door-1: nearAt=0.1s openAt=0.3s passAt=0.7s closedWhileWithin1.2m=0.25s openAtPass=true
+  door structure-gate-0-1: nearAt=209.5s openAt=213.4s passAt=214.4s closedWhileWithin1.2m=0.00s openAtPass=true state={"gate":"A1","part":"bnd.gate_a1_door_1","mode":"auto","requested":1,"position":1,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":true,"renderAmt":1,"jam":false}
+  door ring-door-3: nearAt=357.2s openAt=357.5s passAt=358.1s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-6: nearAt=359.3s openAt=359.6s passAt=360.2s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-11: nearAt=367.7s openAt=368.0s passAt=368.6s closedWhileWithin1.2m=0.00s openAtPass=true
+slowest door wait (capsule within 1.2 m of a closed door): 0.25 s
+PASS C-09 cabin -> Operations (A1): walked through every door with the real capsule, no stall, no fall :: {"gameSec":370.1,"stalls":0,"falls":0}
+PASS C-09 cabin -> Operations (A1): no door left the capsule waiting more than 3 s :: 0.25 s
+PASS C-09 cabin -> Operations (A1): no engine errors :: []
+
+=== LEG: Ops -> Thermal (CONTROL ROOM 1) ===
+PASS Ops -> Thermal (CONTROL ROOM 1): grid/graph path exists over all doorways and thresholds (0.2 m cells, capsule r 0.35 + 0.07) :: {"points":5094,"lengthM":4783,"doors":11}
+Doors/boundaries on the path with settled-start state:
+  {"kind":"ring door","collider":"ring-door-11","axis":"s","s":122,"y":23.5,"width":2,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-6","axis":"s","s":102,"y":21,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-3","axis":"s","s":102,"y":15.5,"width":2.4,"openAtStart":false}
+  {"kind":"pedestrian gate leaf","collider":"structure-gate-11-1","leaf":"bnd.gate_f2_door_1","membrane":"bnd.gate_f2_membrane","gate":"F2","mode":"auto","requested":0,"position":0,"powered":true,"blocked":false,"jammed":false,"membraneOpenFraction":1,"membranePowered":true,"membraneBlocked":false,"sealed":false,"dPkPa":0,"pressureQuality":"good/good","colliderOpenAtStart":false}
+  {"kind":"pedestrian gate leaf","collider":"structure-gate-10-1","leaf":"bnd.gate_f1_door_1","membrane":"bnd.gate_f1_membrane","gate":"F1","mode":"auto","requested":0,"position":0,"powered":true,"blocked":false,"jammed":false,"membraneOpenFraction":1,"membranePowered":true,"membraneBlocked":false,"sealed":false,"dPkPa":0,"pressureQuality":"good/good","colliderOpenAtStart":false}
+  {"kind":"pedestrian gate leaf","collider":"structure-gate-9-1","leaf":"bnd.gate_e2_door_1","membrane":"bnd.gate_e2_membrane","gate":"E2","mode":"auto","requested":0,"position":0,"powered":true,"blocked":false,"jammed":false,"membraneOpenFraction":1,"membranePowered":true,"membraneBlocked":false,"sealed":false,"dPkPa":0,"pressureQuality":"good/good","colliderOpenAtStart":false}
+  {"kind":"pedestrian gate leaf","collider":"structure-gate-8-1","leaf":"bnd.gate_e1_door_1","membrane":"bnd.gate_e1_membrane","gate":"E1","mode":"auto","requested":0,"position":0,"powered":true,"blocked":false,"jammed":false,"membraneOpenFraction":1,"membranePowered":true,"membraneBlocked":false,"sealed":false,"dPkPa":0,"pressureQuality":"good/good","colliderOpenAtStart":false}
+  {"kind":"pedestrian gate leaf","collider":"structure-gate-7-1","leaf":"bnd.gate_d2_door_1","membrane":"bnd.gate_d2_membrane","gate":"D2","mode":"auto","requested":0,"position":0,"powered":true,"blocked":false,"jammed":false,"membraneOpenFraction":1,"membranePowered":true,"membraneBlocked":false,"sealed":false,"dPkPa":0,"pressureQuality":"good/good","colliderOpenAtStart":false}
+  {"kind":"ring door","collider":"ring-door-118","axis":"s","s":5969.2,"y":15.5,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-121","axis":"s","s":5969.2,"y":21,"width":2.4,"openAtStart":false}
+  {"kind":"building/room door (local presence, no plant part)","collider":"ring-door-122","axis":"s","s":5983.2,"y":21,"width":1.2,"openAtStart":false}
+PASS   collider ring-door-11 blocks the capsule while closed
+PASS   collider ring-door-6 blocks the capsule while closed
+PASS   collider ring-door-3 blocks the capsule while closed
+PASS   collider structure-gate-11-1 blocks the capsule while closed
+PASS   collider structure-gate-10-1 blocks the capsule while closed
+PASS   collider structure-gate-9-1 blocks the capsule while closed
+PASS   collider structure-gate-8-1 blocks the capsule while closed
+PASS   collider structure-gate-7-1 blocks the capsule while closed
+PASS   collider ring-door-118 blocks the capsule while closed
+PASS   collider ring-door-121 blocks the capsule while closed
+PASS   collider ring-door-122 blocks the capsule while closed
+walk: ok=true gameSec=1990.2 (2.40 m/s avg) wallMs=22065 stalls=0 falls=0 end={"s":5983.208289563066,"y":17.685732520463933,"rho":1675}
+  door ring-door-11: nearAt=-s openAt=-s passAt=0.4s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-6: nearAt=8.0s openAt=8.3s passAt=8.9s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-3: nearAt=10.2s openAt=10.5s passAt=11.0s closedWhileWithin1.2m=0.00s openAtPass=true
+  door structure-gate-11-1: nearAt=251.5s openAt=255.9s passAt=256.9s closedWhileWithin1.2m=0.00s openAtPass=true state={"gate":"F2","part":"bnd.gate_f2_door_1","mode":"auto","requested":1,"position":1,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":true,"renderAmt":1,"jam":false}
+  door structure-gate-10-1: nearAt=617.0s openAt=621.0s passAt=622.2s closedWhileWithin1.2m=0.00s openAtPass=true state={"gate":"F1","part":"bnd.gate_f1_door_1","mode":"auto","requested":1,"position":1,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":true,"renderAmt":1,"jam":false}
+  door structure-gate-9-1: nearAt=984.6s openAt=988.6s passAt=989.8s closedWhileWithin1.2m=0.00s openAtPass=true state={"gate":"E2","part":"bnd.gate_e2_door_1","mode":"auto","requested":1,"position":1,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":true,"renderAmt":1,"jam":false}
+  door structure-gate-8-1: nearAt=1350.0s openAt=1354.0s passAt=1355.2s closedWhileWithin1.2m=0.00s openAtPass=true state={"gate":"E1","part":"bnd.gate_e1_door_1","mode":"auto","requested":1,"position":1,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":true,"renderAmt":1,"jam":false}
+  door structure-gate-7-1: nearAt=1717.7s openAt=1722.0s passAt=1723.1s closedWhileWithin1.2m=0.00s openAtPass=true state={"gate":"D2","part":"bnd.gate_d2_door_1","mode":"auto","requested":1,"position":1,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":true,"renderAmt":1,"jam":false}
+  door ring-door-118: nearAt=1979.3s openAt=1979.6s passAt=1980.2s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-121: nearAt=1981.5s openAt=1981.8s passAt=1982.3s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-122: nearAt=1987.8s openAt=1988.5s passAt=1988.3s closedWhileWithin1.2m=0.92s openAtPass=false
+slowest door wait (capsule within 1.2 m of a closed door): 0.92 s
+PASS Ops -> Thermal (CONTROL ROOM 1): walked through every door with the real capsule, no stall, no fall :: {"gameSec":1990.2,"stalls":0,"falls":0}
+PASS Ops -> Thermal (CONTROL ROOM 1): no door left the capsule waiting more than 3 s :: 0.92 s
+PASS Ops -> Thermal (CONTROL ROOM 1): no engine errors :: []
+
+=== LEG: Thermal -> Switchgear ===
+PASS Thermal -> Switchgear: grid/graph path exists over all doorways and thresholds (0.2 m cells, capsule r 0.35 + 0.07) :: {"points":512,"lengthM":186,"doors":6}
+Doors/boundaries on the path with settled-start state:
+  {"kind":"building/room door (local presence, no plant part)","collider":"ring-door-122","axis":"s","s":5983.2,"y":21,"width":1.2,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-121","axis":"s","s":5969.2,"y":21,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-118","axis":"s","s":5969.2,"y":15.5,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-138","axis":"s","s":6089.2,"y":-15.5,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-141","axis":"s","s":6089.2,"y":-21,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-143","axis":"s","s":6074.2,"y":-23.5,"width":1.8,"openAtStart":false}
+PASS   collider ring-door-122 blocks the capsule while closed
+PASS   collider ring-door-121 blocks the capsule while closed
+PASS   collider ring-door-118 blocks the capsule while closed
+PASS   collider ring-door-138 blocks the capsule while closed
+PASS   collider ring-door-141 blocks the capsule while closed
+PASS   collider ring-door-143 blocks the capsule while closed
+walk: ok=true gameSec=77.3 (2.41 m/s avg) wallMs=1310 stalls=0 falls=0 end={"s":6074.209654428138,"y":-32.32603869779757,"rho":1675.0000000000002}
+  door ring-door-122: nearAt=0.6s openAt=0.8s passAt=1.1s closedWhileWithin1.2m=0.23s openAtPass=true
+  door ring-door-121: nearAt=6.0s openAt=6.3s passAt=6.9s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-118: nearAt=8.1s openAt=8.4s passAt=9.0s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-138: nearAt=63.6s openAt=64.0s passAt=64.5s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-141: nearAt=65.8s openAt=66.1s passAt=66.6s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-143: nearAt=72.0s openAt=72.4s passAt=73.1s closedWhileWithin1.2m=0.00s openAtPass=true
+slowest door wait (capsule within 1.2 m of a closed door): 0.23 s
+PASS Thermal -> Switchgear: walked through every door with the real capsule, no stall, no fall :: {"gameSec":77.3,"stalls":0,"falls":0}
+PASS Thermal -> Switchgear: no door left the capsule waiting more than 3 s :: 0.23 s
+PASS Thermal -> Switchgear: no engine errors :: []
+
+=== LEG: Switchgear -> Fabrication (Power side, gate F1) ===
+PASS Switchgear -> Fabrication (Power side, gate F1): grid/graph path exists over all doorways and thresholds (0.2 m cells, capsule r 0.35 + 0.07) :: {"points":3847,"lengthM":3534,"doors":10}
+Doors/boundaries on the path with settled-start state:
+  {"kind":"ring door","collider":"ring-door-143","axis":"s","s":6074.2,"y":-23.5,"width":1.8,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-141","axis":"s","s":6089.2,"y":-21,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-138","axis":"s","s":6089.2,"y":-15.5,"width":2.4,"openAtStart":false}
+  {"kind":"pedestrian gate leaf","collider":"structure-gate-7-1","leaf":"bnd.gate_d2_door_1","membrane":"bnd.gate_d2_membrane","gate":"D2","mode":"auto","requested":0,"position":0,"powered":true,"blocked":false,"jammed":false,"membraneOpenFraction":1,"membranePowered":true,"membraneBlocked":false,"sealed":false,"dPkPa":0,"pressureQuality":"good/good","colliderOpenAtStart":false}
+  {"kind":"pedestrian gate leaf","collider":"structure-gate-8-1","leaf":"bnd.gate_e1_door_1","membrane":"bnd.gate_e1_membrane","gate":"E1","mode":"auto","requested":0,"position":0,"powered":true,"blocked":false,"jammed":false,"membraneOpenFraction":1,"membranePowered":true,"membraneBlocked":false,"sealed":false,"dPkPa":0,"pressureQuality":"good/good","colliderOpenAtStart":false}
+  {"kind":"pedestrian gate leaf","collider":"structure-gate-9-1","leaf":"bnd.gate_e2_door_1","membrane":"bnd.gate_e2_membrane","gate":"E2","mode":"auto","requested":0,"position":0,"powered":true,"blocked":false,"jammed":false,"membraneOpenFraction":1,"membranePowered":true,"membraneBlocked":false,"sealed":false,"dPkPa":0,"pressureQuality":"good/good","colliderOpenAtStart":false}
+  {"kind":"pedestrian gate leaf","collider":"structure-gate-10-1","leaf":"bnd.gate_f1_door_1","membrane":"bnd.gate_f1_membrane","gate":"F1","mode":"auto","requested":0,"position":0,"powered":true,"blocked":false,"jammed":false,"membraneOpenFraction":1,"membranePowered":true,"membraneBlocked":false,"sealed":false,"dPkPa":0,"pressureQuality":"good/good","colliderOpenAtStart":false}
+  {"kind":"ring door","collider":"ring-door-173","axis":"s","s":9487.3,"y":15.5,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-176","axis":"s","s":9487.3,"y":21,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-181","axis":"s","s":9497.3,"y":23.5,"width":3,"openAtStart":false}
+PASS   collider ring-door-143 blocks the capsule while closed
+PASS   collider ring-door-141 blocks the capsule while closed
+PASS   collider ring-door-138 blocks the capsule while closed
+PASS   collider structure-gate-7-1 blocks the capsule while closed
+PASS   collider structure-gate-8-1 blocks the capsule while closed
+PASS   collider structure-gate-9-1 blocks the capsule while closed
+PASS   collider structure-gate-10-1 blocks the capsule while closed
+PASS   collider ring-door-173 blocks the capsule while closed
+PASS   collider ring-door-176 blocks the capsule while closed
+PASS   collider ring-door-181 blocks the capsule while closed
+walk: ok=true gameSec=1470.2 (2.40 m/s avg) wallMs=18675 stalls=0 falls=0 end={"s":9497.321144940706,"y":32.31175528915968,"rho":1675}
+  door ring-door-143: nearAt=2.3s openAt=2.6s passAt=3.3s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-141: nearAt=8.8s openAt=9.1s passAt=9.7s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-138: nearAt=10.9s openAt=11.2s passAt=11.8s closedWhileWithin1.2m=0.00s openAtPass=true
+  door structure-gate-7-1: nearAt=224.2s openAt=228.0s passAt=229.0s closedWhileWithin1.2m=0.00s openAtPass=true state={"gate":"D2","part":"bnd.gate_d2_door_1","mode":"auto","requested":1,"position":1,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":true,"renderAmt":1,"jam":false}
+  door structure-gate-8-1: nearAt=592.3s openAt=596.4s passAt=597.7s closedWhileWithin1.2m=0.00s openAtPass=true state={"gate":"E1","part":"bnd.gate_e1_door_1","mode":"auto","requested":1,"position":1,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":true,"renderAmt":1,"jam":false}
+  door structure-gate-9-1: nearAt=957.7s openAt=961.7s passAt=962.9s closedWhileWithin1.2m=0.00s openAtPass=true state={"gate":"E2","part":"bnd.gate_e2_door_1","mode":"auto","requested":1,"position":1,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":true,"renderAmt":1,"jam":false}
+  door structure-gate-10-1: nearAt=1325.9s openAt=1329.7s passAt=1330.9s closedWhileWithin1.2m=0.00s openAtPass=true state={"gate":"F1","part":"bnd.gate_f1_door_1","mode":"auto","requested":1,"position":1,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":true,"renderAmt":1,"jam":false}
+  door ring-door-173: nearAt=1458.5s openAt=1458.9s passAt=1459.4s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-176: nearAt=1460.8s openAt=1461.2s passAt=1461.7s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-181: nearAt=1465.1s openAt=1465.4s passAt=1465.8s closedWhileWithin1.2m=0.00s openAtPass=true
+slowest door wait (capsule within 1.2 m of a closed door): 0.00 s
+PASS Switchgear -> Fabrication (Power side, gate F1): walked through every door with the real capsule, no stall, no fall :: {"gameSec":1470.2,"stalls":0,"falls":0}
+PASS Switchgear -> Fabrication (Power side, gate F1): no door left the capsule waiting more than 3 s :: 0.00 s
+PASS Switchgear -> Fabrication (Power side, gate F1): no engine errors :: []
+
+=== LEG: Ops -> Fabrication (Sector 1 side, gate F2) ===
+PASS Ops -> Fabrication (Sector 1 side, gate F2): grid/graph path exists over all doorways and thresholds (0.2 m cells, capsule r 0.35 + 0.07) :: {"points":1583,"lengthM":1256,"doors":7}
+Doors/boundaries on the path with settled-start state:
+  {"kind":"ring door","collider":"ring-door-11","axis":"s","s":122,"y":23.5,"width":2,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-6","axis":"s","s":102,"y":21,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-3","axis":"s","s":102,"y":15.5,"width":2.4,"openAtStart":false}
+  {"kind":"pedestrian gate leaf","collider":"structure-gate-11-1","leaf":"bnd.gate_f2_door_1","membrane":"bnd.gate_f2_membrane","gate":"F2","mode":"auto","requested":0,"position":0,"powered":true,"blocked":false,"jammed":false,"membraneOpenFraction":1,"membranePowered":true,"membraneBlocked":false,"sealed":false,"dPkPa":0,"pressureQuality":"good/good","colliderOpenAtStart":false}
+  {"kind":"ring door","collider":"ring-door-173","axis":"s","s":9487.3,"y":15.5,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-176","axis":"s","s":9487.3,"y":21,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-181","axis":"s","s":9497.3,"y":23.5,"width":3,"openAtStart":false}
+PASS   collider ring-door-11 blocks the capsule while closed
+PASS   collider ring-door-6 blocks the capsule while closed
+PASS   collider ring-door-3 blocks the capsule while closed
+PASS   collider structure-gate-11-1 blocks the capsule while closed
+PASS   collider ring-door-173 blocks the capsule while closed
+PASS   collider ring-door-176 blocks the capsule while closed
+PASS   collider ring-door-181 blocks the capsule while closed
+walk: ok=true gameSec=521.5 (2.41 m/s avg) wallMs=6072 stalls=0 falls=0 end={"s":9497.321144565141,"y":32.30811593179354,"rho":1675.0000000000002}
+  door ring-door-11: nearAt=-s openAt=-s passAt=0.4s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-6: nearAt=8.0s openAt=8.3s passAt=8.9s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-3: nearAt=10.2s openAt=10.5s passAt=11.0s closedWhileWithin1.2m=0.00s openAtPass=true
+  door structure-gate-11-1: nearAt=251.7s openAt=255.6s passAt=256.6s closedWhileWithin1.2m=0.00s openAtPass=true state={"gate":"F2","part":"bnd.gate_f2_door_1","mode":"auto","requested":1,"position":1,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":true,"renderAmt":1,"jam":false}
+  door ring-door-173: nearAt=509.9s openAt=510.2s passAt=510.7s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-176: nearAt=512.1s openAt=512.4s passAt=513.0s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-181: nearAt=516.4s openAt=516.7s passAt=517.1s closedWhileWithin1.2m=0.00s openAtPass=true
+slowest door wait (capsule within 1.2 m of a closed door): 0.00 s
+PASS Ops -> Fabrication (Sector 1 side, gate F2): walked through every door with the real capsule, no stall, no fall :: {"gameSec":521.5,"stalls":0,"falls":0}
+PASS Ops -> Fabrication (Sector 1 side, gate F2): no door left the capsule waiting more than 3 s :: 0.00 s
+PASS Ops -> Fabrication (Sector 1 side, gate F2): no engine errors :: []
+
+=== LEG: Fabrication -> Spares Vault ===
+PASS Fabrication -> Spares Vault: grid/graph path exists over all doorways and thresholds (0.2 m cells, capsule r 0.35 + 0.07) :: {"points":1598,"lengthM":332,"doors":6}
+Doors/boundaries on the path with settled-start state:
+  {"kind":"ring door","collider":"ring-door-181","axis":"s","s":9497.3,"y":23.5,"width":3,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-176","axis":"s","s":9487.3,"y":21,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-173","axis":"s","s":9487.3,"y":15.5,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-188","axis":"s","s":9707.8,"y":15,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-191","axis":"s","s":9707.8,"y":2,"width":2.4,"openAtStart":false}
+  {"kind":"building/room door (local presence, no plant part)","collider":"ring-door-189","axis":"s","s":9662.3,"y":2,"width":2.4,"openAtStart":false}
+PASS   collider ring-door-181 blocks the capsule while closed
+PASS   collider ring-door-176 blocks the capsule while closed
+PASS   collider ring-door-173 blocks the capsule while closed
+PASS   collider ring-door-188 blocks the capsule while closed
+PASS   collider ring-door-191 blocks the capsule while closed
+PASS   collider ring-door-189 blocks the capsule while closed
+walk: ok=true gameSec=137.6 (2.41 m/s avg) wallMs=1287 stalls=0 falls=0 end={"s":9662.321150846552,"y":12.723394212321024,"rho":1685.5}
+  door ring-door-181: nearAt=2.3s openAt=2.6s passAt=3.1s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-176: nearAt=6.5s openAt=6.8s passAt=7.4s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-173: nearAt=8.7s openAt=9.0s passAt=9.5s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-188: nearAt=107.3s openAt=107.6s passAt=108.3s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-191: nearAt=112.7s openAt=113.0s passAt=113.6s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-189: nearAt=132.3s openAt=132.7s passAt=132.5s closedWhileWithin1.2m=1.15s openAtPass=false
+slowest door wait (capsule within 1.2 m of a closed door): 1.15 s
+PASS Fabrication -> Spares Vault: walked through every door with the real capsule, no stall, no fall :: {"gameSec":137.6,"stalls":0,"falls":0}
+PASS Fabrication -> Spares Vault: no door left the capsule waiting more than 3 s :: 1.15 s
+PASS Fabrication -> Spares Vault: no engine errors :: []
+
+=== LEG: Spares Vault -> Fabrication ===
+PASS Spares Vault -> Fabrication: grid/graph path exists over all doorways and thresholds (0.2 m cells, capsule r 0.35 + 0.07) :: {"points":1598,"lengthM":332,"doors":6}
+Doors/boundaries on the path with settled-start state:
+  {"kind":"building/room door (local presence, no plant part)","collider":"ring-door-189","axis":"s","s":9662.3,"y":2,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-191","axis":"s","s":9707.8,"y":2,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-188","axis":"s","s":9707.8,"y":15,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-173","axis":"s","s":9487.3,"y":15.5,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-176","axis":"s","s":9487.3,"y":21,"width":2.4,"openAtStart":false}
+  {"kind":"ring door","collider":"ring-door-181","axis":"s","s":9497.3,"y":23.5,"width":3,"openAtStart":false}
+PASS   collider ring-door-189 blocks the capsule while closed
+PASS   collider ring-door-191 blocks the capsule while closed
+PASS   collider ring-door-188 blocks the capsule while closed
+PASS   collider ring-door-173 blocks the capsule while closed
+PASS   collider ring-door-176 blocks the capsule while closed
+PASS   collider ring-door-181 blocks the capsule while closed
+walk: ok=true gameSec=137.8 (2.41 m/s avg) wallMs=1300 stalls=0 falls=0 end={"s":9497.32114513059,"y":32.330000737366525,"rho":1675}
+  door ring-door-189: nearAt=3.8s openAt=4.0s passAt=4.1s closedWhileWithin1.2m=0.47s openAtPass=true
+  door ring-door-191: nearAt=22.2s openAt=22.5s passAt=23.1s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-188: nearAt=27.4s openAt=27.8s passAt=28.3s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-173: nearAt=126.2s openAt=126.5s passAt=127.0s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-176: nearAt=128.4s openAt=128.8s passAt=129.3s closedWhileWithin1.2m=0.00s openAtPass=true
+  door ring-door-181: nearAt=132.7s openAt=133.0s passAt=133.4s closedWhileWithin1.2m=0.00s openAtPass=true
+slowest door wait (capsule within 1.2 m of a closed door): 0.47 s
+PASS Spares Vault -> Fabrication: walked through every door with the real capsule, no stall, no fall :: {"gameSec":137.8,"stalls":0,"falls":0}
+PASS Spares Vault -> Fabrication: no door left the capsule waiting more than 3 s :: 0.47 s
+PASS Spares Vault -> Fabrication: no engine errors :: []
+
+failures: 0

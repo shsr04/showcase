@@ -1,0 +1,54 @@
+
+=== NEGATIVE A1 mode=safe dP=0 kPa  ===
+  capsule end ds=19.8 m, crossed=true, stalls=0, leaf state={"gate":"A1","part":"bnd.gate_a1_door_1","mode":"auto","requested":0,"position":0,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":false,"renderAmt":0,"jam":false}
+  boundary: {"requested":0,"position":0,"sealed":true,"blocked":false,"powered":true,"operable":true,"mode":"auto","cycles":0,"autoClosed":false,"interlockHeld":false,"jammed":false}
+  gate panel rows: [["ARCH","OPEN","",false],["LEAVES","CLOSED","",false],["ΔP","-0.000","kPa"],["PRESSURE","A 88.0 · B 88.0","kPa"],["MEMBRANE","STOWED",""],["O2","24.0","%"]]
+PASS A1 safe panel: LEAVES not held, PRESSURE shows both samples :: [["ARCH","OPEN","",false],["LEAVES","CLOSED","",false],["ΔP","-0.000","kPa"],["PRESSURE","A 88.0 · B 88.0","kPa"],["MEMBRANE","STOWED",""],["O2","24.0","%"]]
+PASS A1 safe control: capsule crosses :: {"ds":19.78999999811458,"stalls":0}
+
+=== NEGATIVE A1 mode=closed dP=0 kPa dispatch ok=true ===
+  capsule end ds=-0.8 m, crossed=false, stalls=3, leaf state={"gate":"A1","part":"bnd.gate_a1_door_1","mode":"closed","requested":0,"position":0,"powered":true,"membrane":0,"sealed":true,"blocked":false,"presence":true,"renderAmt":0,"jam":false}
+  boundary: {"requested":0,"position":0,"sealed":true,"blocked":false,"powered":true,"operable":true,"mode":"closed","cycles":0,"autoClosed":false,"interlockHeld":false,"jammed":false}
+  gate panel rows: [["ARCH","SEALED · CLOSED","",true],["LEAVES","HELD · MODE CLOSED","",true],["ΔP","-0.000","kPa"],["PRESSURE","A 88.0 · B 88.0","kPa"],["MEMBRANE","DEPLOYED",""],["O2","24.0","%"]]
+PASS A1 closed panel: LEAVES says held by mode :: HELD · MODE CLOSED
+PASS A1 closed: capsule did NOT cross the gate (collision preserved) :: {"ds":-0.75}
+PASS A1 closed: leaf closed while the capsule stood at it :: 0
+PASS A1 closed: gate reports mode closed :: closed
+
+=== NEGATIVE A1 mode=pressure dP=-2.51 kPa membrane dispatch ok=true, breach atm.lobby_a 40 m2 ok=true ===
+  capsule end ds=-0.8 m, crossed=false, stalls=3, leaf state={"gate":"A1","part":"bnd.gate_a1_door_1","mode":"auto","requested":0,"position":0,"powered":true,"membrane":0,"sealed":true,"blocked":false,"presence":true,"renderAmt":0,"jam":false}
+  boundary: {"requested":0,"position":0,"sealed":true,"blocked":false,"powered":true,"operable":true,"mode":"auto","cycles":0,"autoClosed":true,"interlockHeld":false,"jammed":false}
+  gate panel rows: [["ARCH","SEALED · CLOSED","",true],["LEAVES","PRESSURE INTERLOCK","",true],["ΔP","-2.623","kPa"],["PRESSURE","A 84.7 · B 87.3","kPa"],["MEMBRANE","DEPLOYED",""],["O2","24.0","%"]]
+PASS A1 pressure panel: LEAVES says PRESSURE INTERLOCK and PRESSURE shows both samples :: [["ARCH","SEALED · CLOSED","",true],["LEAVES","PRESSURE INTERLOCK","",true],["ΔP","-2.623","kPa"],["PRESSURE","A 84.7 · B 87.3","kPa"],["MEMBRANE","DEPLOYED",""],["O2","24.0","%"]]
+PASS A1 pressure: capsule did NOT cross the gate (collision preserved) :: {"ds":-0.75}
+PASS A1 pressure: leaf closed while the capsule stood at it :: 0
+PASS A1 pressure: dP above the 2 kPa interlock limit :: -2.51
+PASS A1 pressure: boundary reports why it stays closed (leak-response hold autoClosed or software interlock held) :: {"interlockHeld":false,"autoClosed":true,"presence":true}
+
+=== NEGATIVE F2 mode=safe dP=0 kPa  ===
+  capsule end ds=19.8 m, crossed=true, stalls=0, leaf state={"gate":"F2","part":"bnd.gate_f2_door_1","mode":"auto","requested":0,"position":0,"powered":true,"membrane":1,"sealed":false,"blocked":false,"presence":false,"renderAmt":0,"jam":false}
+  boundary: {"requested":0,"position":0,"sealed":true,"blocked":false,"powered":true,"operable":true,"mode":"auto","cycles":0,"autoClosed":false,"interlockHeld":false,"jammed":false}
+  gate panel rows: [["ARCH","OPEN","",false],["LEAVES","CLOSED","",false],["ΔP","0.000","kPa"],["PRESSURE","A 88.0 · B 88.0","kPa"],["MEMBRANE","STOWED",""],["O2","24.0","%"]]
+PASS F2 safe panel: LEAVES not held, PRESSURE shows both samples :: [["ARCH","OPEN","",false],["LEAVES","CLOSED","",false],["ΔP","0.000","kPa"],["PRESSURE","A 88.0 · B 88.0","kPa"],["MEMBRANE","STOWED",""],["O2","24.0","%"]]
+PASS F2 safe control: capsule crosses :: {"ds":19.789999998110943,"stalls":0}
+
+=== NEGATIVE F2 mode=closed dP=0 kPa dispatch ok=true ===
+  capsule end ds=-0.8 m, crossed=false, stalls=3, leaf state={"gate":"F2","part":"bnd.gate_f2_door_1","mode":"closed","requested":0,"position":0,"powered":true,"membrane":0,"sealed":true,"blocked":false,"presence":true,"renderAmt":0,"jam":false}
+  boundary: {"requested":0,"position":0,"sealed":true,"blocked":false,"powered":true,"operable":true,"mode":"closed","cycles":0,"autoClosed":false,"interlockHeld":false,"jammed":false}
+  gate panel rows: [["ARCH","SEALED · CLOSED","",true],["LEAVES","HELD · MODE CLOSED","",true],["ΔP","0.000","kPa"],["PRESSURE","A 88.0 · B 88.0","kPa"],["MEMBRANE","DEPLOYED",""],["O2","24.0","%"]]
+PASS F2 closed panel: LEAVES says held by mode :: HELD · MODE CLOSED
+PASS F2 closed: capsule did NOT cross the gate (collision preserved) :: {"ds":-0.75}
+PASS F2 closed: leaf closed while the capsule stood at it :: 0
+PASS F2 closed: gate reports mode closed :: closed
+
+=== NEGATIVE F2 mode=pressure dP=-2.51 kPa membrane dispatch ok=true, breach atm.ring.s6 40 m2 ok=true ===
+  capsule end ds=-0.8 m, crossed=false, stalls=3, leaf state={"gate":"F2","part":"bnd.gate_f2_door_1","mode":"auto","requested":0,"position":0,"powered":true,"membrane":0,"sealed":true,"blocked":false,"presence":true,"renderAmt":0,"jam":false}
+  boundary: {"requested":0,"position":0,"sealed":true,"blocked":false,"powered":true,"operable":true,"mode":"auto","cycles":0,"autoClosed":true,"interlockHeld":false,"jammed":false}
+  gate panel rows: [["ARCH","SEALED · CLOSED","",true],["LEAVES","PRESSURE INTERLOCK","",true],["ΔP","-2.623","kPa"],["PRESSURE","A 84.7 · B 87.3","kPa"],["MEMBRANE","DEPLOYED",""],["O2","24.0","%"]]
+PASS F2 pressure panel: LEAVES says PRESSURE INTERLOCK and PRESSURE shows both samples :: [["ARCH","SEALED · CLOSED","",true],["LEAVES","PRESSURE INTERLOCK","",true],["ΔP","-2.623","kPa"],["PRESSURE","A 84.7 · B 87.3","kPa"],["MEMBRANE","DEPLOYED",""],["O2","24.0","%"]]
+PASS F2 pressure: capsule did NOT cross the gate (collision preserved) :: {"ds":-0.75}
+PASS F2 pressure: leaf closed while the capsule stood at it :: 0
+PASS F2 pressure: dP above the 2 kPa interlock limit :: -2.51
+PASS F2 pressure: boundary reports why it stays closed (leak-response hold autoClosed or software interlock held) :: {"interlockHeld":false,"autoClosed":true,"presence":true}
+
+failures: 0

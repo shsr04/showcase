@@ -1,0 +1,220 @@
+// Note: H2 route proof, no browser: real geometry + ops plant in one Node VM (lib/geometry.cjs), grid plan from the real colliders (lib/walkgrid.cjs), then the real 08-physics capsule walks every leg at 2.4 m/s in the settled post-impact world (t=2).
+// Note: evidence class: Simulation verified + geometric. It is NOT a browser route walk and NOT a fresh-player result; the worker-to-main snapshot latency of the app is not modelled.
+// Usage: node scripts/guided-routes-check.cjs [leg-name ...] ; writes scripts/guided-routes-check.log
+const fs = require('node:fs');
+const path = require('node:path');
+const { boot } = require('./lib/walkgrid.cjs');
+
+const out = [];
+const log = (...a) => { const s = a.join(' '); out.push(s); console.log(s); };
+let failures = 0;
+const check = (name, ok, detail) => { if (!ok) failures++; log((ok ? 'PASS ' : 'FAIL ') + name + (detail === undefined ? '' : ' :: ' + (typeof detail === 'string' ? detail : JSON.stringify(detail)))); };
+
+// Note: a leg = ordered stops; 'fine' stops use the 0.2 m grid, 'walk' stops follow the ring walkway at 1 m; stops are terminals (stand points), places or gate lanes.
+const LEGS = [
+  { name: 'C-09 cabin -> Operations (A1)', stops: ['place:home-cabin', 'lane:portal-exit', 'walk:lane:term.ops.main', 'term.ops.main'] },
+  { name: 'Ops -> Thermal (CONTROL ROOM 1)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.thermal.prog', 'term.thermal.prog'] },
+  { name: 'Thermal -> Switchgear', stops: ['term.thermal.prog', 'lane:term.thermal.prog', 'walk:lane:term.power.prog', 'term.power.prog'] },
+  { name: 'Switchgear -> Fabrication (Power side, gate F1)', stops: ['term.power.prog', 'lane:term.power.prog', 'walk:lane:term.robotics.prog', 'term.robotics.prog'] },
+  { name: 'Ops -> Fabrication (Sector 1 side, gate F2)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.robotics.prog', 'term.robotics.prog'] },
+  { name: 'Fabrication -> Spares Vault', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'lane:term.stores.vault', 'term.stores.vault'] },
+  { name: 'Spares Vault -> Fabrication', stops: ['term.stores.vault', 'lane:term.stores.vault', 'lane:term.robotics.prog', 'term.robotics.prog'] },
+  // Note: the remaining F2 connections (run with the argument 'extra'): optional survey, science, garden, water, refuge and archive branches.
+  { extra: true, name: 'Fabrication -> Operations (return via F2)', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'walk:lane:term.comms.prog', 'term.comms.prog'] },
+  { extra: true, name: 'Fabrication -> Switchgear (return via F1)', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'walk:lane:term.power.prog', 'term.power.prog'] },
+  { extra: true, name: 'Thermal -> Power Conditioning', stops: ['term.thermal.prog', 'lane:term.thermal.prog', 'walk:lane:doc.power', 'doc.power'] },
+  { extra: true, name: 'Fabrication -> Hull Access', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'walk:lane:term.docking.prog', 'term.docking.prog'] },
+  { extra: true, name: 'Ops -> Science offices', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:info.labs', 'info.labs'] },
+  { extra: true, name: 'Science offices -> Observatory', stops: ['info.labs', 'lane:info.labs', 'walk:lane:term.science.prog', 'term.science.prog'] },
+  { extra: true, name: 'Ops -> Grow Hall A (Garden terminals)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.garden.prog', 'term.garden.prog'] },
+  { extra: true, name: 'Ops -> Water Recovery', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.water.prog', 'term.water.prog'] },
+  { extra: true, name: 'Ops -> Haven D (ALT OPS)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.ops.alt', 'term.ops.alt'] },
+  { extra: true, name: 'Ops -> Haven A (SHELTER COMMONS)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:info.haven', 'info.haven'] },
+];
+
+function resolveStop(W, spec) {
+  const H = W.H, R = W.R;
+  let kind = 'fine', s = spec;
+  if (s.startsWith('walk:')) { kind = 'walk'; s = s.slice(5); }
+  if (s === 'lane:portal-exit') { const sP = H.C.HOME_CORE.portal.theta * R; return { kind, p: { s: sP - 12, y: 0, rho: R }, label: 'Ring Deck exit lane' }; }
+  if (s.startsWith('lane:')) { const q = resolveStop(W, s.slice(5)).p; return { kind, p: { s: q.s, y: 0, rho: R }, label: 'walkway lane at ' + s.slice(5) }; }
+  if (s.startsWith('place:')) { const pl = H.places.get(s.slice(6)); const c = H.geo.toCyl(pl.pos); return { kind, p: { s: c.theta * R, y: c.y, rho: c.rho }, label: pl.label || s }; }
+  const t = W.O.term.get(s);
+  if (!t || !t.stand) throw new Error('no stand point for ' + s);
+  const c = H.geo.toCyl(t.stand);
+  return { kind, p: { s: c.theta * R, y: c.y, rho: c.rho }, label: s };
+}
+
+// Note: causal state of every door on the plan before anybody approaches (settled start): plant parts for gate leaves, geometry for building doors.
+function preState(W, id) {
+  const H = W.H, O = W.O;
+  const m = /^structure-gate-(\d+)-(\d+)/.exec(id);
+  if (m) {
+    const gi = +m[1], di = +m[2], tag = H.C.GATE_TAGS[gi], g = O.world.gate(gi), part = 'bnd.gate_' + tag + '_door_' + di;
+    const b = O.atmo.boundary(part), mem = O.atmo.boundary('bnd.gate_' + tag + '_membrane'), dc = H.phys.doors.find((d) => d.id === id);
+    const ra = O.atmo.reading(H.geo.cyl(H.C.GATE_THETA[gi] - 12 / H.C.R_FLOOR, 0, H.C.R_FLOOR - 1.5)), rb = O.atmo.reading(H.geo.cyl(H.C.GATE_THETA[gi] + 12 / H.C.R_FLOOR, 0, H.C.R_FLOOR - 1.5));
+    return { kind: 'pedestrian gate leaf', collider: id, leaf: part, membrane: 'bnd.gate_' + tag + '_membrane', gate: H.C.GATE_NAMES[gi], mode: g.doors[di].mode, requested: g.doors[di].requested, position: g.doors[di].position, powered: g.doors[di].powered, blocked: b.blocked, jammed: b.jammed, membraneOpenFraction: g.membrane, membranePowered: mem.powered, membraneBlocked: mem.blocked, sealed: g.sealed, dPkPa: +(ra.pressureKPa - rb.pressureKPa).toFixed(4), pressureQuality: ra.quality + '/' + rb.quality, colliderOpenAtStart: !!dc.isOpen() };
+  }
+  const d = H.ring.doors.find((x) => x.id === id);
+  if (d) return { kind: d.plain ? 'building/room door (local presence, no plant part)' : 'ring door', collider: id, axis: d.axis, s: +d.s.toFixed(1), y: +d.y.toFixed(1), width: +d.w.toFixed(2), openAtStart: d.amt > 0.8 };
+  return { kind: 'unknown', collider: id };
+}
+
+async function runLeg(def) {
+  log('\n=== LEG: ' + def.name + ' ===');
+  const W = await boot();
+  const stops = def.stops.map((s) => resolveStop(W, s));
+  let pts = [], doors = [], len = 0, planned = true;
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i], b = stops[i + 1], coarse = b.kind === 'walk';
+    const r = W.plan(a.p, b.p, { cell: coarse ? 1 : 0.2, yBand: coarse ? [-12, 12] : undefined, goalRho: b.p.rho, tol: coarse ? 1 : 0.6, maxExpand: 1.5e6 });
+    if (!r.ok) { check(def.name + ': grid path ' + a.label + ' -> ' + b.label, false, { reason: r.reason, nearest: r.nearest }); planned = false; break; }
+    pts = pts.concat(r.points); for (const d of r.doors) if (!doors.includes(d)) doors.push(d); len += r.length;
+  }
+  if (!planned) return;
+  check(def.name + ': grid/graph path exists over all doorways and thresholds (0.2 m cells, capsule r 0.35 + 0.07)', true, { points: pts.length, lengthM: +len.toFixed(0), doors: doors.length });
+  log('Doors/boundaries on the path with settled-start state:');
+  for (const id of doors) log('  ' + JSON.stringify(preState(W, id)));
+  // Note: the same doors must be real obstacles when closed (no blanket bypass).
+  for (const id of doors) {
+    const dc = W.H.phys.doors.find((d) => d.id === id);
+    if (!dc) continue;
+    const ok = dc.isOpen() || !!W.blockedByColliders(dc.s, dc.y, dc.rho0 === undefined ? W.R : dc.rho0, true);
+    check('  collider ' + id + ' blocks the capsule while closed', ok);
+  }
+  W.place(stops[0].p, 0);
+  const t = Date.now();
+  const w = W.walk(pts, { maxSec: 6000 });
+  log('walk: ok=' + w.ok + ' gameSec=' + w.gameSec + ' (' + (len / Math.max(w.gameSec, 1)).toFixed(2) + ' m/s avg) wallMs=' + (Date.now() - t) + ' stalls=' + w.stalls.length + ' falls=' + w.falls + ' end=' + JSON.stringify(w.end));
+  let slowest = 0;
+  for (const [id, r] of w.doors) {
+    if (!doors.includes(id)) continue;
+    const waitF = r.closedNearFrames || 0;
+    slowest = Math.max(slowest, waitF);
+    log('  door ' + id + ': nearAt=' + (r.tNear === undefined ? '-' : (r.tNear / 60).toFixed(1)) + 's openAt=' + (r.tOpen === undefined ? '-' : (r.tOpen / 60).toFixed(1)) + 's passAt=' + (r.tPass === undefined ? '-' : (r.tPass / 60).toFixed(1)) + 's closedWhileWithin1.2m=' + (waitF / 60).toFixed(2) + 's openAtPass=' + r.openAtPass + (r.state ? ' state=' + JSON.stringify(r.state) : ''));
+  }
+  log('slowest door wait (capsule within 1.2 m of a closed door): ' + (slowest / 60).toFixed(2) + ' s');
+  if (w.stalls.length) log('STALLS ' + JSON.stringify(w.stalls));
+  check(def.name + ': walked through every door with the real capsule, no stall, no fall', w.ok, { gameSec: w.gameSec, stalls: w.stalls.length, falls: w.falls });
+  check(def.name + ': no door left the capsule waiting more than 3 s', slowest / 60 <= 3, (slowest / 60).toFixed(2) + ' s');
+  check(def.name + ': no engine errors', W.H.errors.length === W.errorsBefore, W.H.errors.slice(0, 3));
+}
+
+
+// Note: I4/A05 negative check: the same gate under a REAL unsafe condition must still stop the real capsule and show its cause at the boundary. Cases: 'safe' control, 'closed' = the gate commanded closed through the ordinary dispatch path (sector isolation: membrane deployed, leaves held), 'pressure' = a real hull breach in the compartment before the gate (pressure difference above dp_limit).
+async function runNegative(gi) {
+  for (const mode of ['safe', 'closed', 'pressure']) {
+    const W = await boot();
+    const H = W.H, O = W.O, R = W.R, th = H.C.GATE_THETA[gi], sG = th * R, tag = H.C.GATE_TAGS[gi], name = H.C.GATE_NAMES[gi];
+    const rd = (d) => O.atmo.reading(H.geo.cyl(th + d / R, 0, R - 1.5));
+    const dPnow = () => +(rd(-12).pressureKPa - rd(12).pressureKPa).toFixed(2);
+    let note = '';
+    // Note: boundary control needs the 'boundaries' capability (life-support console); both cases use the ordinary dispatch path, not a state patch.
+    const T = O.term.list().find((t) => (t.caps || []).includes('boundaries')).id, run = (sec, until) => { for (let k = 0; k < sec * 12 && !(until && until()); k++) for (let i = 0; i < 5; i++) W.frame(1 / 60, false); };
+    if (mode === 'closed') {
+      const r = O.dispatch.set('bnd.gate_' + tag, 'mode', 'closed', { terminal: T });
+      note = 'dispatch ok=' + (r && r.ok) + (r && r.diag ? ' ' + r.diag.code : '');
+      run(120);
+    } else if (mode === 'pressure') {
+      const r = O.dispatch.set('bnd.gate_' + tag + '_membrane', 'mode', 'closed', { terminal: T });
+      run(120);
+      const cid = O.atmo.compartmentAt(H.geo.cyl(th - 12 / R, 0, R - 1.5));
+      note = 'membrane dispatch ok=' + (r && r.ok) + ', breach ' + cid + ' 40 m2 ok=' + O.atmo.breach(cid, 40);
+      run(900, () => Math.abs(dPnow()) > 2.5);
+    }
+    const dp = dPnow();
+    const pts = []; for (let d = -20; d <= 20; d += 0.5) pts.push({ s: sG + d, y: 0, rho: R });
+    W.place(pts[0], 0);
+    const w = W.walk(pts, { maxSec: 70 });
+    const st = W.doorState('structure-gate-' + gi + '-1'), b = O.atmo.boundary('bnd.gate_' + tag + '_door_1');
+    const ds = W.wrap(W.cur().s - sG), crossed = ds > 1.5;
+    log('\n=== NEGATIVE ' + name + ' mode=' + mode + ' dP=' + dp + ' kPa ' + note + ' ===');
+    log('  capsule end ds=' + ds.toFixed(1) + ' m, crossed=' + crossed + ', stalls=' + w.stalls.length + ', leaf state=' + JSON.stringify(st));
+    log('  boundary: ' + JSON.stringify(Object.assign({}, b, { pres: undefined })).slice(0, 400));
+    // Note: F3 local indication: the gate panel rows must name the real cause and show both pressure samples.
+    const rows = W.H.structure.gatePanelRows(gi, th), rowOf = (k) => (rows.find((r) => r[0] === k) || [])[1];
+    log('  gate panel rows: ' + JSON.stringify(rows));
+    if (mode === 'safe') check(name + ' safe panel: LEAVES not held, PRESSURE shows both samples', !/INTERLOCK|MODE|POWER|JAMMED|LEAK/.test(rowOf('LEAVES') || '') && /A .* B /.test(rowOf('PRESSURE') || ''), rows);
+    if (mode === 'closed') check(name + ' closed panel: LEAVES says held by mode', /HELD · MODE CLOSED/.test(rowOf('LEAVES')), rowOf('LEAVES'));
+    if (mode === 'pressure') check(name + ' pressure panel: LEAVES says PRESSURE INTERLOCK and PRESSURE shows both samples', rowOf('LEAVES') === 'PRESSURE INTERLOCK' && /A .* B /.test(rowOf('PRESSURE')), rows);
+    if (mode === 'safe') check(name + ' safe control: capsule crosses', crossed && w.ok, { ds, stalls: w.stalls.length });
+    else {
+      check(name + ' ' + mode + ': capsule did NOT cross the gate (collision preserved)', !crossed, { ds });
+      check(name + ' ' + mode + ': leaf closed while the capsule stood at it', st && st.position < 0.05, st && st.position);
+      if (mode === 'pressure') { check(name + ' pressure: dP above the 2 kPa interlock limit', Math.abs(dp) > 2, dp); check(name + ' pressure: boundary reports why it stays closed (leak-response hold autoClosed or software interlock held)', !!(b.interlockHeld || b.autoClosed), { interlockHeld: b.interlockHeld, autoClosed: b.autoClosed, presence: st && st.presence }); }
+      else check(name + ' closed: gate reports mode closed' , st && st.mode === 'closed', st && st.mode);
+    }
+  }
+}
+
+// Note: F2 register check: every listed id exists with the facility, room and sector (index+1) the spec names; below-deck destinations carry their Ring Deck portal label.
+const F2 = [
+  ['term.ops.main', 1, 'Operations Centre', 'OPERATIONS'], ['term.comms.prog', 1, 'Operations Centre', 'COMMS'], ['term.flight.prog', 1, 'Operations Centre', 'FLIGHT DIRECTOR'], ['term.computers.prog', 1, 'Operations Centre', 'SECTOR COMPUTERS'],
+  ['term.thermal.prog', 4, 'Machine Hall 1', 'CONTROL ROOM 1'], ['doc.thermal', 4, 'Machine Hall 1', 'CONTROL ROOM 1'],
+  ['term.power.prog', 4, 'Switchgear & Storage', 'SWITCHGEAR'], ['doc.power', 4, 'Power Conditioning', 'POWER CONTROL'],
+  ['term.robotics.prog', 6, 'Fabrication Hall', 'FABRICATION HALL'], ['doc.robotics', 6, 'Fabrication Hall', 'FABRICATION HALL'],
+  ['term.stores.vault', 6, 'Spares Vault', 'RECEIVING · RFID'], ['term.stores', 3, 'Aquaponics & Stores', 'OFFICE'],
+  ['term.docking.prog', 6, 'Hull Access', 'LOCK CONTROL'], ['doc.docking', 6, 'Hull Access', 'LOCK CONTROL'],
+  ['term.science.prog', 2, 'Observatory', 'CONTROL ROOM'], ['doc.science', 2, 'Observatory', 'CONTROL ROOM'], ['info.labs', 2, 'Science Wing', 'SCIENCE OFFICES'],
+  ['term.garden.prog', 3, 'Grow Hall A', 'LED CONTROL · SEEDLINGS'], ['doc.garden', 3, 'Grow Hall A', 'LED CONTROL · SEEDLINGS'],
+  ['term.water.prog', 5, 'Water Recovery', 'PUMPS · FILTERS'], ['doc.water', 5, 'Water Recovery', 'PUMPS · FILTERS'],
+  ['term.lifesupport.prog', 5, 'ECLSS-A', 'ATMOSPHERE CONTROL CENTRE'], ['doc.lifesupport', 5, 'ECLSS-A', 'ATMOSPHERE CONTROL CENTRE'],
+  ['info.medical', 1, 'Medical Centre', 'COUNSELING'], ['info.haven', 1, 'Haven A', 'SHELTER COMMONS'],
+  ['term.ops.alt', 4, 'Haven D', 'ALT OPS'],
+];
+async function runRegister() {
+  const W = await boot({ settle: false }), O = W.O, H = W.H;
+  log('\n=== F2 REGISTER ===');
+  for (const [id, sec, fac, room] of F2) {
+    const t = O.term.get(id);
+    check('F2 ' + id + ' exists', !!t);
+    if (!t) continue;
+    check('F2 ' + id + ' sector ' + sec + ', facility ~' + fac + ', room ' + room, t.sector + 1 === sec && String(t.area).includes(fac) && t.room === room, { sector: t.sector + 1, area: t.area, room: t.room });
+  }
+  for (const id of ['station.thermal', 'station.receiver_service', 'station.fab', 'station.board.s4', 'panel.power.cb.s4.hull', 'panel.bnd.hull_door_4']) {
+    const st = O.panelControls && O.panelControls.stations ? O.panelControls.stations() : [];
+    check('F2 ' + id + ' exists (station/panel)', !!O.term.get(id) || st.some((x) => x.id === id));
+  }
+  const labels = H.ring.signs.map((x) => String(x.label));
+  for (const want of ['SPARES VAULT · DECK −2 ↓', 'HAVEN D · ALT OPS ↓']) {
+    const hit = labels.some((l) => l.replace(/\s+/g, ' ').includes(want)) || (want.startsWith('SPARES') && labels.includes('SPARES VAULT') && labels.includes('DECK −2 ↓')) || (want.startsWith('HAVEN') && labels.some((l) => l.includes('HAVEN D · ALT OPS')));
+    check('F2 portal label present on the Ring Deck: ' + want, hit);
+  }
+  for (const [id, key] of [['term.stores.vault', 'spares'], ['term.ops.alt', 'havenD']]) check('F2 ' + id + ' has a ring descent portal for its level (' + key + ')', !!H.ring.levels[key] && H.ring.walk.stairs.some((q) => Math.abs(q.sP - H.ring.levels[key].sP) < 5), H.ring.levels[key] && H.ring.levels[key].label);
+}
+
+// Note: H2 gate "save/load retain the same legitimate boundary states": uses the worker adapter (same worker files and save path as the app). A gate closed through the ordinary dispatch path and a default untouched gate must both survive save then restore.
+async function runPersist() {
+  const vm = require('node:vm');
+  const { createSimulation } = require('./lib/simulation.cjs');
+  const w1 = createSimulation({ seed: 731, search: '?newrun=1' });
+  await w1.init(); await w1.jump(301);
+  const ev = (w, src) => vm.runInContext(src, w.sandbox);
+  const gate = (w, gi) => ev(w, `(() => { const g = H.ops.world.gate(${gi}); const b = H.ops.atmo.boundary('bnd.gate_' + H.C.GATE_TAGS[${gi}] + '_door_1'); return { mode: g.mode, sealed: g.sealed, membrane: +g.membrane.toFixed(2), leafMode: b.mode, leafPos: +b.position.toFixed(2) }; })()`);
+  log('\n=== PERSIST gate boundary states across save/restore ===');
+  const before0 = gate(w1, 0), r = ev(w1, `(() => { const r = H.ops.dispatch.set('bnd.gate_f2', 'mode', 'closed', { terminal: 'term.lifesupport.prog' }); return !!r.ok; })()`);
+  await w1.jump(120);
+  const beforeF2 = gate(w1, 11), t = ev(w1, 'H.ops.clock.t');
+  await w1.command('save.now', ['routes-check']);
+  const storage = w1.storage(); w1.close();
+  const w2 = createSimulation({ seed: 731, storage, search: '' });
+  try {
+    await w2.init();
+    const afterF2 = gate(w2, 11), after0 = gate(w2, 0);
+    check('persist: F2 closed through dispatch is accepted', r, r);
+    check('persist: F2 closed gate is sealed before saving', beforeF2.sealed && beforeF2.mode === 'closed', beforeF2);
+    check('persist: restored world keeps F2 closed and sealed (no silent reopening)', afterF2.sealed === true && afterF2.mode === 'closed' && afterF2.leafPos < 0.05, { before: beforeF2, after: afterF2 });
+    check('persist: restored world keeps default A1 in auto, stowed, unsealed (no pre-opening, no new lock)', after0.mode === 'auto' && after0.sealed === false && after0.membrane > 0.98 && before0.mode === 'auto', { before: before0, after: after0 });
+    check('persist: resume does not advance the clock', Math.abs(ev(w2, 'H.ops.clock.t') - t) < 1e-6, { saved: t, restored: ev(w2, 'H.ops.clock.t') });
+  } finally { w2.close(); }
+}
+
+(async () => {
+  const want = process.argv.slice(2);
+  if (want.includes('persist')) await runPersist(); else if (want.includes('register')) await runRegister(); else if (want.includes('negative')) { for (const gi of [0, 11]) await runNegative(gi); } else
+  for (const def of LEGS) if (want.length ? (want.includes('extra') ? def.extra : want.some((q) => def.name.toLowerCase().includes(q.toLowerCase()))) : !def.extra) await runLeg(def);
+  log('\nfailures: ' + failures);
+  // Note: a filtered run never overwrites the full log.
+  fs.writeFileSync(path.join(__dirname, want.includes('extra') ? 'guided-routes-check.extra.log' : want.includes('negative') ? 'guided-routes-check.negative.log' : want.length ? 'guided-routes-check.partial.log' : 'guided-routes-check.log'), out.join('\n') + '\n');
+  process.exitCode = failures ? 1 : 0;
+})().catch((e) => { console.error(e.stack); process.exitCode = 2; });

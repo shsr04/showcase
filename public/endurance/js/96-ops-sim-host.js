@@ -208,6 +208,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
       cw: ['line', 'status', 'active', 'history', 'gateEmergency'],
       player: ['condition', 'exposure'],
       power: ['summary', 'bus', 'breaker', 'circuit', 'load'],
+      thermview: ['summary', 'get'],
       env: ['flux', 'solar', 'zones'],
       robots: ['list', 'jobs'],
       services: ['state'],

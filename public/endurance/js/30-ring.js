@@ -334,7 +334,38 @@ bool ring_inBuilding(float s, float y, float hgt) {
   let BASE = R;
   // Note: local frame on the floor at arc position s (m) and y: X = +t (yaw 0), Y = up, Z = -Y; h lifts it off the floor.
   const F = (s, y, h = 0, yaw = 0, base = BASE) => geo.basis(geo.cyl(wrapS(s) / R, y, base - h), yaw);
-  const mt = (mb, col, rough = 0.55, metal = 0, emis = 0, pat = 0, flags = 0) => mb.setColor(col, rough).setMat(metal, emis, pat, Z | flags);
+  // ------------------------------------------------------------------ sector palettes (F5): warm engineered materials, one palette per ring sector
+  // Note: ramp = surface colours at luminance 0.15 / 0.35 / 0.65 / 0.92; mt() recolours neutral (grey/white) surfaces along the active ramp, saturated accents stay.
+  const SECTOR_PAL = [
+    { name: 'NAVY / SLATE', ramp: [0x1f2733, 0x46546a, 0x8a95a6, 0xd3d6da], dado: 0x2c3a55, trim: 0x1d2c4a, floor: 0x6b7484, hall: 0x59627a, ceil: 0xd9d4ca, accent: 0x4a6fb0 },
+    { name: 'VIOLET / PEARL', ramp: [0x2a2433, 0x5a4d70, 0xa397b5, 0xe9e4ea], dado: 0x5b4a7c, trim: 0x40325c, floor: 0xa59db4, hall: 0x8f86a2, ceil: 0xefeaee, accent: 0x8e6fc4 },
+    { name: 'GREEN / SAND', ramp: [0x25301f, 0x57683f, 0xb2a67f, 0xe3dabb], dado: 0x4f6b3e, trim: 0x3b5230, floor: 0xb9ad88, hall: 0xa59a74, ceil: 0xeee6cc, accent: 0x6aa04a },
+    { name: 'GRAPHITE / COPPER', ramp: [0x1c1d1f, 0x45474b, 0x8c8780, 0xc9c3ba], dado: 0x35373a, trim: 0xa8602f, floor: 0x5a5c60, hall: 0x4a4c50, ceil: 0xcdc4b6, accent: 0xc0713a },
+    { name: 'TEAL / STONE', ramp: [0x1c2a2a, 0x365e5b, 0x9aa39a, 0xdcd9cc], dado: 0x2d6a67, trim: 0x23504e, floor: 0xa6a597, hall: 0x908f81, ceil: 0xe6e3d6, accent: 0x3fa6a0 },
+    { name: 'UMBER / STEEL', ramp: [0x241c15, 0x5c4635, 0x9f9484, 0xd1c8b8], dado: 0x6a4a33, trim: 0x4a3322, floor: 0x7c746b, hall: 0x665f57, ceil: 0xdad2c4, accent: 0xb07a4a },
+  ];
+  const palOfS = (s) => SECTOR_PAL[Math.floor(wrapS(s) / SP) % 6];
+  const PAL_KEEP = new Set(SECTOR_PAL.flatMap((p) => [p.dado, p.trim, p.floor, p.hall, p.ceil, p.accent, ...p.ramp]));
+  const WARM_LIGHT = 0xffe9c8;
+  // Note: functional floor-route colours (F5 second layer); independent of the sector palette and of any alarm state.
+  const ROUTE_COL = { medical: 0xc0282a, ops: 0x1f3f9a, fab: 0x6b4423, science: 0x7a4fc0, garden: 0x2e8a4a, thermal: 0xf08a1a, power: 0xf0c020, water: 0x1f9a96, stores: 0xc58f2a, comms: 0x16a6c9 };
+  const WING_FUNC = { ops: 'ops', commons: 'ops', science: 'science', observatory: 'science', growA: 'garden', growB: 'garden', crops: 'garden', aqua: 'garden', mh1: 'thermal', mh2: 'thermal', pwr: 'power', switch: 'power', eclss: 'water', water: 'water', fab: 'fab', hull: 'fab', spares: 'stores', havenD: 'ops', medical: 'medical', containment: 'medical', core: 'ops' };
+  let PAL = null;
+  const mix3 = (a, b, k) => { const r = (a >> 16 & 255) * (1 - k) + (b >> 16 & 255) * k, g = (a >> 8 & 255) * (1 - k) + (b >> 8 & 255) * k, bl = (a & 255) * (1 - k) + (b & 255) * k; return (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(bl); };
+  // Note: neutral = low saturation; emissive white becomes warm light; coloured paint (orange, green, red) keeps its hue.
+  function tone(col, emis) {
+    if (PAL_KEEP.has(col)) return col;
+    const r = col >> 16 & 255, g = col >> 8 & 255, b = col & 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    if (emis > 0.2) return mn > 225 ? WARM_LIGHT : col;
+    if ((mx - mn) / 255 > 0.13) return col;
+    const l = (r * 0.3 + g * 0.59 + b * 0.11) / 255, K = [0.15, 0.35, 0.65, 0.92], q = PAL.ramp;
+    if (l <= K[0]) return q[0];
+    for (let i = 1; i < 4; i++) if (l <= K[i]) return mix3(q[i - 1], q[i], (l - K[i - 1]) / (K[i] - K[i - 1]));
+    return mix3(q[3], 0xffffff, Math.min(0.5, (l - K[3]) * 2));
+  }
+  const mt = (mb, col, rough = 0.55, metal = 0, emis = 0, pat = 0, flags = 0) => mb.setColor(PAL ? tone(col, emis) : col, rough).setMat(metal, emis, pat, Z | flags);
+  // Note: raw variant for signs and paint that must keep their exact colours.
+  const mtRaw = (mb, col, rough = 0.55, metal = 0, emis = 0, pat = 0, flags = 0) => mb.setColor(col, rough).setMat(metal, emis, pat, Z | flags);
   function bx(mb, s, y, hs, hy, h0, h1, base) {
     mb.pushTransform(F(s, y, 0, 0, base));
     mb.box([0, (h0 + h1) / 2, 0], [hs, (h1 - h0) / 2, hy]);
@@ -415,15 +446,41 @@ bool ring_inBuilding(float s, float y, float hgt) {
     const w = textW(str.toUpperCase(), px) + px * 6, hh = px * 11, dz = o.depth || 0.13;
     const M = plateM(s, y, h, face, base);
     mb.pushTransform(M);
-    mt(mb, board, 0.5, 0, 0, 0);
+    mtRaw(mb, board, 0.5, 0, 0, 0);
     mb.box([0, 0, -0.005 - dz / 2], [w / 2, hh / 2, dz / 2]);
-    if (accent) { mt(mb, accent, 0.5); mb.box([-w / 2 + px, 0, 0.001], [px * 0.6, hh / 2 - px, 0.004]); }
+    if (accent) { mtRaw(mb, accent, 0.5); mb.box([-w / 2 + px, 0, 0.001], [px * 0.6, hh / 2 - px, 0.004]); }
     mb.popTransform();
-    mt(mb, ink, 0.6);
+    mtRaw(mb, ink, 0.6);
     const M2 = m4.multiply(m4.create(), M, m4.fromTranslation(m4.create(), [accent ? px : 0, 0, 0.006]));
     text(mb, str, M2, px);
     regSign(o.site || 'sign', str, M, w, hh, o.mount || (dz > 0.1 ? 'wall' : 'free'), o.route);
     return w;
+  }
+  // Note: role plates for service groups (F4), drawn in ring coordinates; n = [along t, along y] is the direction the operator stands in.
+  const faceOfN = (n) => (Math.abs(n[1]) > 0.5 ? (n[1] > 0 ? 'y+' : 'y-') : n[0] > 0 ? 't+' : 't-');
+  const SUB_FN = { thermal: 'thermal', power: 'power', lighting: 'power', robotics: 'fab', fabrication: 'fab', docking: 'fab', comms: 'comms', science: 'science', garden: 'garden', water: 'water', lifesupport: 'water', radiation: 'water', flight: 'ops', computers: 'ops', transport: 'ops' };
+  const ROLE_TITLE = { prog: 'PROGRAMS', doc: 'MANUALS', ops: 'OPERATIONS', altops: 'ALT OPS', stores: 'STORES', info: 'RECORDS' };
+  // Note: title (PROGRAMS / MANUALS / ...) over the machinery name on top of the display post; same names as the terminal roster label.
+  function consolePlate(mb, c, base, t) {
+    const title = ROLE_TITLE[t.role];
+    if (!title) return;
+    const lab = String(t.label || '');
+    const sub = (t.role === 'stores' || t.role === 'info' ? (lab.split(' · ')[1] || lab) : lab).replace(/\s*(programming|documentation)\s+terminal.*$/i, '').replace(/\s*(console|terminal)(\s·.*)?$/i, '').toUpperCase();
+    const col = ROUTE_COL[SUB_FN[t.subsystem] || 'ops'], face = faceOfN(c.n), s = c.s - c.n[0] * 0.27, y = c.y - c.n[1] * 0.27, w = [-c.n[1], c.n[0]];
+    sign(mb, s, y, 2.42, face, title, 0.032, 0xf4f6f7, 0x1b2127, base, col, { depth: 0.04, site: 'console-role', mount: 'post' });
+    if (sub) sign(mb, s, y, 2.12, face, sub, Math.min(0.022, 1.7 / (sub.length * 6)), 0xf4f6f7, 0x1b2127, base, col, { depth: 0.04, site: 'console-role', mount: 'post' });
+    mt(mb, 0x3d4247, 0.45, 0.6, 0, 2);
+    for (const e of [-0.5, 0.5]) bx(mb, s + w[0] * e, y + w[1] * e, 0.02, 0.02, 1.96, 2.04, base);
+  }
+  // Note: header on top of a service panel cabinet: station name in up to two lines; the cabinet is st.hw wide and about 1.6 m high.
+  function stationPlate(mb, st, top) {
+    const parts = String(st.label || '').toUpperCase().split(' · ');
+    const lines = parts.length > 1 ? [parts[0], parts.slice(1).join(' · ')] : [parts[0]];
+    const col = ROUTE_COL[SUB_FN[(st.controls[0] && st.controls[0].sub) || ''] || 'ops'], face = faceOfN(st.n), W = st.hw * 2 + 0.6;
+    lines.forEach((ln, i) => {
+      const px = Math.min(0.02, W / (ln.length * 6 + 6));
+      sign(mb, st.s, st.y, top + 0.2 + (lines.length - 1 - i) * 0.2, face, ln, px, 0xf4f6f7, 0x1b2127, st.base, col, { depth: 0.03, site: 'station-role', mount: 'post' });
+    });
   }
   // Note: in-world panel with a bezel and a backing board. o = {pos, normal (toward the viewer), up?, width, height?, mount, wallGap, depth, floor, ceil, zone, site, label}:
   // Note: mount 'wall' (backing reaches wallGap behind the screen), 'posts' / 'totem' (down to the floor, o.floor below the centre), 'hang' (rods up o.ceil above the top), 'none'.
@@ -535,56 +592,8 @@ bool ring_inBuilding(float s, float y, float hgt) {
 
   // ------------------------------------------------------------------ signage and floor stencils
   const PROG_SHORT = ['CREW & OPS', 'LABS', 'HYDROPONICS', 'POWER', 'LIFE SUPPORT', 'FABRICATION'];
-  function signPost(s, side, str, route, pxOverride) {
-    const y = side * 4.7, face = side > 0 ? 'y-' : 'y+', px = pxOverride || 0.042;
-    const w = textW(str, px) + px * 6;
-    lod(1, s, (mb) => {
-      mt(mb, 0x3d4247, 0.45, 0.7, 0, 2);
-      for (const d of [-w / 2 + 0.2, w / 2 - 0.2]) cy(mb, s + d, y + side * 0.06, 0.045, 0, 2.85, 6);
-      sign(mb, s, y, 2.55, face, str, px, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { depth: 0.05, site: 'signpost', mount: 'posts', route });
-    });
-    lod(2, s, (mb) => { mt(mb, 0xf0f2f3, 0.5); bx(mb, s, y, w / 2, 0.03, 2.3, 2.8); });
-    for (const d of [-w / 2 + 0.2, w / 2 - 0.2]) obc(s + d, y, 0.12, 2.9);
-  }
-  function endBoards(s, side) {
-    const yc = side * 5.6, hM = 2.6, hS = 2.04;
-    const faces = [
-      { face: 't+', dz: 0.06, main: 'OPERATIONS', sub: 'SECTOR 1 · SPOKE A', anchor: ROUTE_OPS, viewer: { s: s + 30, y: yc } },
-      { face: 't-', dz: -0.06, main: 'SPOKE B', sub: ((SP - s) / 1000).toFixed(1) + ' KM', anchor: ROUTE_SPOKE_B, viewer: { s: s - 30, y: yc } },
-    ];
-    lod(1, s, (mb) => {
-      let w = 0;
-      for (const f of faces) {
-        const glyph = signArrow(f.face, s + f.dz, yc, hM, R, f.anchor, f.viewer);
-        const route = [{ to: f.main, anchor: { s: f.anchor.s, y: f.anchor.y }, viewer: f.viewer, glyph }];
-        w = Math.max(w, sign(mb, s + f.dz, yc, hM, f.face, withArrow(glyph, f.main), 0.06, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { depth: 0.05, site: 'signpost-end', mount: 'posts', route }));
-        sign(mb, s + f.dz, yc, hS, f.face, f.sub, 0.045, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { depth: 0.05, site: 'signpost-end', mount: 'posts', route });
-      }
-      mt(mb, 0x3d4247, 0.45, 0.7, 0, 2);
-      for (const e of [-1, 1]) cy(mb, s, yc + e * (w / 2 - 0.2), 0.045, 0, 2.95, 6);
-    });
-    lod(2, s, (mb) => { mt(mb, 0xf0f2f3, 0.5); bx(mb, s, yc, 0.03, 2.6, 2.3, 2.9); });
-    for (const e of [-1, 1]) obc(s, yc + e * 2.2, 0.12, 2.9);
-  }
   function buildSignage() {
-    const step = 5;
-    for (let j = 2; j < C.N_RIBS; j += step) {
-      const s = (j + 0.5) * RIBL, k = Math.floor(s / SP), seg = k % 6;
-      const slb = Math.abs(s - SP * Math.round(s / SP));
-      if (slb < 50 || !isFree(s, 4.7, 5)) continue;
-      const odd = (j / step | 0) % 2;
-      if (odd && k === 0 && isFree(s, 5.6, 5) && isFree(s, -5.6, 5)) {
-        // Note: Sector 1 end-on boards face both directions of travel: Operations and Spoke A ahead for walkers toward -s, Spoke B ahead toward +s; arrows are computed from each plate face.
-        for (const side of [1, -1]) endBoards(s, side);
-      } else if (odd) {
-        const dn = (k + 1) * SP - s, dp = s - k * SP;
-        signPost(s, 1, `SPOKE ${C.SPOKE_LABELS[(k + 1) % 6]}  ${(dn / 1000).toFixed(1)} KM →`);
-        signPost(s, -1, `SPOKE ${C.SPOKE_LABELS[k % 6]}  ${(dp / 1000).toFixed(1)} KM →`);
-      } else {
-        signPost(s, 1, `SECTOR ${seg + 1} · ${PROG_SHORT[seg]}`);
-        signPost(s, -1, `SECTOR ${seg + 1} · ${PROG_SHORT[seg]}`);
-      }
-    }
+    // Note: F5: the standalone signposts and end boards are gone; the functional floor lines and decals of js/37-routes.js and the floor stencils below carry route names and directions.
     // Note: painted floor stencils in both walkway lanes every other chunk, elongated to read along the direction of travel.
     for (let i = 0; i < C.N_CHUNKS; i += 2) {
       const s = (i + 0.3) * CL, k = Math.floor(s / SP);
@@ -916,10 +925,17 @@ bool ring_inBuilding(float s, float y, float hgt) {
     };
     const coll = (p, q) => { if (q - p < 0.05) return; if (dir === 's') ob((p + q) / 2, c, (q - p) / 2, t / 2 + 0.03, h); else ob(c, (p + q) / 2, t / 2 + 0.03, (q - p) / 2, h); };
     const skin = () => mt(mb, col, 0.5, 0, 0, pat);
+    // Note: dado band in the sector colour with a trim rail on both wall faces (visual only, the collider is coll()).
+    const dado = (p, q, hm = 1.0) => {
+      if (!PAL || o.dado === false || q - p < 0.3) return;
+      const d = Math.min(1.0, hm) - 0.06;
+      mt(mb, PAL.dado, 0.6, 0, 0, pat); P(p, q, 0, d, t / 2 + 0.012);
+      mt(mb, PAL.trim, 0.4, 0.5, 0, 2); P(p, q, d, d + 0.06, t / 2 + 0.02);
+    };
     let cur = a0, cs = a0;
     const list = ops.filter((op) => op && op.b > a0 + 0.01 && op.a < a1 - 0.01).sort((x, y) => x.a - y.a);
     for (const op of list) {
-      skin(); P(cur, op.a, 0, h);
+      skin(); P(cur, op.a, 0, h); dado(cur, op.a);
       if (op.k === 'door' || op.k === 'slide' || op.k === 'gap') { coll(cs, op.a); cs = op.b; }
       if (op.k === 'door' || op.k === 'slide') {
         const top = op.top || DH;
@@ -932,7 +948,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
         const bands = op.upper && op.upper[1] <= h ? [[g0, g1], op.upper] : [[g0, g1]];
         let hp = 0;
         for (const [b0, b1] of bands) {
-          skin(); P(op.a, op.b, hp, b0);
+          skin(); P(op.a, op.b, hp, b0); if (!hp) dado(op.a, op.b, b0);
           if (dir === 's') glassRun(op.a, op.b, c, b0, b1); else glassQuad(c, c, op.a, op.b, b0, b1);
           mt(mb, 0x8d949b, 0.4, 0.6, 0, 2);
           const n = Math.max(1, Math.round((op.b - op.a) / 1.6));
@@ -944,7 +960,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
       }
       cur = op.b;
     }
-    skin(); P(cur, a1, 0, h); coll(cs, a1);
+    skin(); P(cur, a1, 0, h); dado(cur, a1); coll(cs, a1);
   }
 
   // Note: caution-and-warning plate (FIRE, dP/dt, ATM) beside module doors.
@@ -969,6 +985,9 @@ bool ring_inBuilding(float s, float y, float hgt) {
     const Y = (d) => yF + dir * d, S = (u) => o.s + u;
     const e = o.entry || 0, vw = o.vw || 3.6, dw = o.dw || 2.4, hallU = o.hallU || [U0, U1];
     const mb = o.mb;
+    const palPrev = PAL;
+    PAL = palOfS(o.s);
+    const fnCol = ROUTE_COL[WING_FUNC[o.key]] || o.stripe || 0x3f6e9a;
     const ext = deck ? { col: o.col || 0xeef1f3, pat: 44, t: 0.3 } : { col: BLUE, pat: 52, t: 0.3 };
     const hallWall = deck ? { col: 0xe9ecee, pat: 44 } : { col: BLUE, pat: 52 };
     const intW = { col: o.intCol || 0xeceff1, pat: 44 };
@@ -1068,7 +1087,9 @@ bool ring_inBuilding(float s, float y, float hgt) {
     // Note: dim = list that collects the light panels instead (X31: rooms whose lights dim in stages before an eclipse).
     const ceil = (s0, s1, d0, d1, hh, spacing, dim) => {
       const [c0, c1] = yr(d0, d1);
-      mt(mb, 0xeef0f1, 0.6, 0, 0, 3); bxs(mb, s0, s1, (c0 + c1) / 2, (c1 - c0) / 2, hh, hh + 0.06);
+      mt(mb, PAL.ceil, 0.6, 0, 0, 3); bxs(mb, s0, s1, (c0 + c1) / 2, (c1 - c0) / 2, hh, hh + 0.06);
+      // Note: structural ceiling beams across the room every 6 m (sector trim colour), 0.3 m deep: above head height, no collider.
+      if (!dim && PAL && hh > 3.2) { mt(mb, PAL.trim, 0.45, 0.5, 0, 2); for (let s = s0 + 3; s < s1 - 1; s += 6) bx(mb, s, (c0 + c1) / 2, 0.14, (c1 - c0) / 2 - 0.05, hh - 0.3, hh); }
       mt(mb, 0xffffff, 0.3, 0, 0.5);
       const rows = Math.max(1, Math.round((c1 - c0) / 4));
       for (let s = s0 + spacing / 2; s < s1; s += spacing) for (let k = 0; k < rows; k++) {
@@ -1078,11 +1099,11 @@ bool ring_inBuilding(float s, float y, float hgt) {
     };
     const floorPad = (s0, s1, d0, d1, col) => { const [c0, c1] = yr(d0, d1); mt(mb, col, 0.6, 0, 0, 44); bxs(mb, s0, s1, (c0 + c1) / 2, (c1 - c0) / 2, 0, 0.02); };
     if (deck) {
-      for (const r of rooms) { ceil(r.s0, r.s1, r.d0, r.d1, r.h, 4, r.dim ? dimPanels : null); floorPad(r.s0, r.s1, r.d0, r.d1, r.floor || 0xc3c7cb); }
+      for (const r of rooms) { ceil(r.s0, r.s1, r.d0, r.d1, r.h, 4, r.dim ? dimPanels : null); floorPad(r.s0, r.s1, r.d0, r.d1, r.floor || PAL.floor); }
       const hole = o.upper && o.upper.hole;
       if (hole) { ceil(S(hallU[0]), S(hole[0]), hA, hB, hc, 3); ceil(S(hole[1]), S(hallU[1]), hA, hB, hc, 3); }
       else ceil(S(hallU[0]), S(hallU[1]), hA, hB, hc, 3);
-      floorPad(S(hallU[0]), S(hallU[1]), hA, hB, 0xaeb3b8);
+      floorPad(S(hallU[0]), S(hallU[1]), hA, hB, PAL.hall);
       ceil(S(e - vw / 2), S(e + vw / 2), 0, hA, hc, 3); floorPad(S(e - vw / 2), S(e + vw / 2), 0, hA, 0x4a5058);
     } else {
       mt(mb, 0xffffff, 0.3, 0, 0.4);
@@ -1091,22 +1112,25 @@ bool ring_inBuilding(float s, float y, float hgt) {
       for (let d = 2; d < hA; d += 4) bx(mb, S(e), Y(d), 0.2, 0.9, 2.94, 2.99);
     }
     // Note: wayfinding stripe along the hallway floor.
-    mt(mb, o.stripe || 0x3f6e9a, 0.6); bxs(mb, S(hallU[0]) + 0.3, S(hallU[1]) - 0.3, W.hallY, 0.12, 0, 0.026);
+    // Note: the functional route line runs from the entrance vestibule along the hall, in the facility's route colour (F5); 0.34 m wide.
+    mtRaw(mb, fnCol, 0.6); bxs(mb, S(hallU[0]) + 0.3, S(hallU[1]) - 0.3, W.hallY, 0.17, 0, 0.03);
+    if (deck) bx(mb, S(e), (va + vb) / 2, 0.17, Math.abs(vb - va) / 2, 0, 0.03);
     // Note: room name plates above each door, on the hallway side.
     for (const r of rooms) {
       if (!r.label || r.noSign) continue;
-      if (r.band === 'x') { const [q0, q1] = yr(hA, hB), pxX = Math.min(0.028, (q1 - q0 - 0.4) / (r.label.length * 6 + 5)); sign(mb, S(r.u0 < hallU[0] + 0.1 ? r.u1 : r.u0) + (r.u0 < hallU[0] + 0.1 ? 0.13 : -0.13), (q0 + q1) / 2, 2.62, r.u0 < hallU[0] + 0.1 ? 't+' : 't-', r.label, pxX, 0xf4f6f7, 0x1b2127, undefined, o.stripe || 0x3f6e9a, { site: 'room-end' }); continue; }
+      if (r.band === 'x') { const [q0, q1] = yr(hA, hB), pxX = Math.min(0.028, (q1 - q0 - 0.4) / (r.label.length * 6 + 5)); sign(mb, S(r.u0 < hallU[0] + 0.1 ? r.u1 : r.u0) + (r.u0 < hallU[0] + 0.1 ? 0.13 : -0.13), (q0 + q1) / 2, 2.62, r.u0 < hallU[0] + 0.1 ? 't+' : 't-', r.label, pxX, 0xf4f6f7, 0x1b2127, undefined, fnCol, { site: 'room-end' }); continue; }
       const hasDoor = r.door !== null && r.door !== undefined, du = hasDoor ? r.door : (r.u0 + r.u1) / 2;
       const yw = r.band === 'f' ? Y(hA) + dir * 0.13 : Y(hB) - dir * 0.13;
       // Note: on a glazed hallway front the plate must fit the solid wall over the door (glass starts 1 m past each jamb).
       let px = 0.028;
       if (r.glass === 'glass') { const n = r.label.length, span = hasDoor ? (r.dw || (r.slide ? 1.8 : 1.2)) + 1.9 : 1.2; px = Math.min(px, span / (n * 6 + 5)); }
-      sign(mb, S(du), yw, 2.62, r.band === 'f' ? faceHallF : faceOut, r.label, px, 0xf4f6f7, 0x1b2127, undefined, o.stripe || 0x3f6e9a, { site: r.glass === 'glass' ? 'room-glass' : 'room' });
+      sign(mb, S(du), yw, 2.62, r.band === 'f' ? faceHallF : faceOut, r.label, px, 0xf4f6f7, 0x1b2127, undefined, fnCol, { site: r.glass === 'glass' ? 'room-glass' : 'room' });
     }
     for (const r of rooms) if (r.fill) { THEME = roomTheme(r.label, WING_THEME[o.key]); ROOM = r.label || ''; WROOM = o.key + '/' + ROOM; r.fill(mb, r, W); }
     THEME = WING_THEME[o.key] || 'lobby'; ROOM = ''; WROOM = '';
     if (deck) wingExterior(o, W, U0, U1, e, dw, ya, yb);
     else wingPortalFace(o, W, e, dw);
+    PAL = palPrev;
     return W;
   }
   // Note: deck exterior: roof, parapet and plant, plinth, entrance portal with canopy, signs, apron and crosswalk, LOD shells.
@@ -1118,7 +1142,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     bxs(mb, S(U0) - 0.15, S(U1) + 0.15, ya - 0.05, 0.1, h, h + 0.45); bxs(mb, S(U0) - 0.15, S(U1) + 0.15, yb + 0.05, 0.1, h, h + 0.45);
     bx(mb, S(U0) - 0.05, (ya + yb) / 2, 0.1, (yb - ya) / 2 + 0.15, h, h + 0.45); bx(mb, S(U1) + 0.05, (ya + yb) / 2, 0.1, (yb - ya) / 2 + 0.15, h, h + 0.45);
     mt(mb, 0x4a5058, 0.7); bxs(mb, S(U0) - 0.2, S(U1) + 0.2, (ya + yb) / 2, (yb - ya) / 2 + 0.2, 0, 0.18);
-    mt(mb, 0xff7a1a, 0.5); bxs(mb, S(U0), S(U1), fy - dir * 0.01, 0.02, h - 0.95, h - 0.85);
+    mt(mb, PAL.accent, 0.5, 0.3); bxs(mb, S(U0), S(U1), fy - dir * 0.01, 0.02, h - 0.95, h - 0.85);
     mt(mb, 0xc9ced3, 0.45, 0.5, 0, 2);
     for (const u of [U0, U1]) for (const d of [0, o.D]) cy(mb, S(u) + (u > 0 ? -0.1 : 0.1), Y(d) - dir * (d ? -0.1 : 0.1), 0.24, 0, h + 0.5, 8);
     // Note: rooftop plant: air handlers with fan rings and duct runs.
@@ -1137,7 +1161,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     mt(mb, 0xff7a1a, 0.5); bx(mb, (pa + pb) / 2, dy(2.2), (pb - pa) / 2 + 0.6, 0.02, 3.1, 3.35);
     mt(mb, 0xfff4e0, 0.3, 0, 0.8, 0, NE); bx(mb, (pa + pb) / 2, dy(1.1), (pb - pa) / 2 - 0.2, 0.15, 3.07, 3.1);
     const big = Math.min(0.085, (2 * (U1 - U0) * 0.3) / (o.label.length * 6));
-    sign(mb, S(e), fy - dir * 0.06, Math.max(4.05, Math.min(h - 1.6, 5.2)), faceOut, o.label.toUpperCase(), big, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { site: 'facade' });
+    sign(mb, S(e), fy - dir * 0.06, Math.max(4.05, Math.min(h - 1.6, 5.2)), faceOut, o.label.toUpperCase(), big, 0xf4f6f7, 0x1b2127, R, ROUTE_COL[WING_FUNC[o.key]] || 0xff7a1a, { site: 'facade' });
     // Note: the door-code plate hangs from the canopy front edge on two rods.
     const cw = sign(mb, (pa + pb) / 2, dy(2.23), 2.8, faceOut, o.code || 'PRESSURE DOOR', 0.022, 0x1b2127, 0xf4f6f7, undefined, undefined, { depth: 0.05, site: 'door-code', mount: 'hang' });
     mt(mb, 0x6a7178, 0.4, 0.7, 0, 2);
@@ -1245,14 +1269,14 @@ bool ring_inBuilding(float s, float y, float hgt) {
       const maxW = 7.2, fitPx = (str) => Math.min(0.06, (maxW - 0.36) / (str.length * 6 - 1));
       const beamO = { depth: 0.05, site: 'portal-beam', mount: 'beam' };
       let bw = 0;
-      if (textW(label, 0.06) + 0.36 <= maxW) bw = sign(d, U(-9.85), yc, 3.96 + 0.33, 't-', label, 0.06, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, beamO);
+      if (textW(label, 0.06) + 0.36 <= maxW) bw = sign(d, U(-9.85), yc, 3.96 + 0.33, 't-', label, 0.06, 0xf4f6f7, 0x1b2127, R, ROUTE_COL[WING_FUNC[key]] || 0xff7a1a, beamO);
       else {
         const parts = label.split(' · ');
         let best = 1, bd = Infinity;
         for (let q = 1; q < parts.length; q++) { const a = parts.slice(0, q).join(' · ').length, b = parts.slice(q).join(' · ').length; if (Math.abs(a - b) < bd) { bd = Math.abs(a - b); best = q; } }
         const l1 = parts.slice(0, best).join(' · '), l2 = parts.slice(best).join(' · '), px = Math.min(fitPx(l1), fitPx(l2), 0.05);
         const h2 = 3.96 + px * 5.5;
-        bw = Math.min(sign(d, U(-9.85), yc, h2 + px * 11 + 0.01, 't-', l1, px, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, beamO), sign(d, U(-9.85), yc, h2, 't-', l2, px, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, beamO));
+        bw = Math.min(sign(d, U(-9.85), yc, h2 + px * 11 + 0.01, 't-', l1, px, 0xf4f6f7, 0x1b2127, R, ROUTE_COL[WING_FUNC[key]] || 0xff7a1a, beamO), sign(d, U(-9.85), yc, h2, 't-', l2, px, 0xf4f6f7, 0x1b2127, R, ROUTE_COL[WING_FUNC[key]] || 0xff7a1a, beamO));
       }
       // Note: two gusset brackets behind the plates tie them to the beam top.
       mt(d, 0x3d4247, 0.45, 0.6, 0, 2);
@@ -1267,15 +1291,16 @@ bool ring_inBuilding(float s, float y, float hgt) {
     for (const y of [sy(23.6), sy(16.4)]) { obc(U(-9.6), y, 0.25, 3.6); obc(U(-3.2), y, 0.15, 3.4); }
     reserve(U(-11), U(17), Math.min(sy(15), sy(25)), Math.max(sy(15), sy(25)));
     far(U(-9.6), yc, 3.8, [3.5, 1.8, 0.6], 0.6); far(U(-6.3), yc, 3.3, [3.2, 3.0, 2.6], 0.8);
-    // Note: Ring Deck exit board beyond the stair head, facing the climber: Operations is the named destination and its arrow is computed from the plate face and the route anchor.
+    // Note: Ring Deck exit plates ride on the canopy end beam, facing the climber (F1/F5: integrated, no standalone post); Operations is the named destination and the arrow is computed from the plate face and the route anchor.
     if (key === 'core' || key === 'medical') {
       lod(1, sP, (d) => {
-        const bs = U(-27), by = sy(16), viewer = { s: U(-9), y: yc }, glyph = signArrow('t+', bs, by, 2.55, R, ROUTE_OPS, viewer);
+        const bs = U(-9.37), viewer = { s: U(-9), y: yc }, glyph = signArrow('t+', bs, yc, 4.28, R, ROUTE_OPS, viewer);
         const route = [{ to: ROUTE_OPS.name, anchor: { s: ROUTE_OPS.s, y: ROUTE_OPS.y }, viewer, glyph }];
-        const w = sign(d, bs, by, 2.55, 't+', withArrow(glyph, 'OPERATIONS'), 0.07, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { depth: 0.05, site: 'exit-board', mount: 'posts', route });
-        sign(d, bs, by, 1.95, 't+', 'SECTOR 1 · SPOKE A', 0.05, 0xf4f6f7, 0x1b2127, R, 0xff7a1a, { depth: 0.05, site: 'exit-board', mount: 'posts', route });
-        mt(d, 0x3d4247, 0.45, 0.7, 0, 2);
-        for (const e of [-1, 1]) { cy(d, bs + 0.06, by + e * (w / 2 - 0.2), 0.045, 0, 2.9, 6); obc(bs, by + e * (w / 2 - 0.2), 0.12, 2.9); }
+        const po = { depth: 0.05, site: 'exit-board', mount: 'beam', route };
+        sign(d, bs, yc, 4.28, 't+', withArrow(glyph, 'OPERATIONS'), 0.06, 0xf4f6f7, 0x1b2127, R, ROUTE_COL.ops, po);
+        sign(d, bs, yc, 4.88, 't+', 'SECTOR 1 · SPOKE A', 0.04, 0xf4f6f7, 0x1b2127, R, ROUTE_COL.ops, po);
+        mt(d, 0x3d4247, 0.45, 0.6, 0, 2);
+        for (const q of [-1, 1]) bx(d, U(-9.42), yc + q * 1.4, 0.05, 0.03, 3.95, 4.3);
       });
     }
     BASE = B0;
@@ -1286,7 +1311,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
   const levelMeshes = [];
   function level(key, rooms, o = {}) {
     const L = LEVELS[key], mb = new H.MeshBuilder(16384);
-    BASE = FR;
+    BASE = FR; PAL = palOfS(L.sP);
     const s0 = L.sP + L.u0, s1 = L.sP + L.u1;
     slab(mb, s0, s1, -15, 15);
     lvlRects.push({ s0, s1, y0: -15, y1: 15, ceil: true, label: L.label });
@@ -1296,7 +1321,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     flushGlass();
     wingInfo[key] = infoOf(W, { deck: false, side: L.side, sP: L.sP });
     levelMeshes.push({ mb, key });
-    BASE = R;
+    BASE = R; PAL = null;
     return W;
   }
 
@@ -1500,17 +1525,22 @@ bool ring_inBuilding(float s, float y, float hgt) {
   }
   // Note: room fills; rm from wing(): s0 s1 sc hs yc hd depth at(t) (t metres into the room from the hallway wall) face (toward the hallway) inw.
   const faceInOf = (rm) => (rm.inw > 0 ? 'y+' : 'y-');
+  // Note: F4 service bay: a room flagged svc keeps 6 m on its door axis free of workstation furniture, so the console can stand in view of the doorway.
+  const bayOf = (rm) => (rm.svc && rm.door !== null && rm.door !== undefined ? rm.S(rm.door) : null);
+  const bayHalf = (rm) => (rm.svc === true ? 3.0 : rm.svc || 3.0);
   function fDesks(mb, rm, n, t, col = 0xe9ecee) {
     t = t === undefined ? rm.depth - 0.9 : t;
-    const y = rm.at(t), w = (rm.hs * 2 - 1.4) / n;
+    const y = rm.at(t), w = (rm.hs * 2 - 1.4) / n, bay = bayOf(rm);
     for (let q = 0; q < n; q++) {
       const s = rm.s0 + 0.7 + (q + 0.5) * w, hw = Math.min(0.8, w / 2 - 0.1);
+      if (bay !== null && Math.abs(s - bay) < bayHalf(rm) + hw) continue;
       if (KIT) { kitAdd('desk', s, y, 0, rm.face, { w: hw * 2, d: 0.8, h: 0.75, color: col }); monitor(mb, s, y + rm.inw * 0.17, 0.75, rm.face); }
       else { table(mb, s, y, hw, 0.4, 0.75, col); screen(mb, s, y - rm.inw * 0.2, 1.12, 0.3, 0.19, rm.face, 0x8fd6ff, 0.3); }
       chair(mb, s, y - rm.inw * 0.85, 0x39434e, undefined, faceInOf(rm));
       if (q % 2 === 0) mug(mb, s + Math.min(0.45, hw - 0.12), y - rm.inw * 0.05, 0.75);
     }
-    ob(rm.sc, y, rm.hs - 0.6, 0.45, 0.9);
+    if (bay === null) ob(rm.sc, y, rm.hs - 0.6, 0.45, 0.9);
+    else for (const [a, b] of [[rm.s0 + 0.7, bay - bayHalf(rm)], [bay + bayHalf(rm), rm.s1 - 0.7]]) if (b - a > 0.5) ob((a + b) / 2, y, (b - a) / 2, 0.45, 0.9);
   }
   function fShelves(mb, rm, rows, cols, h = 2.2, t0 = 1.6) {
     for (let k = 0; k < rows; k++) {
@@ -1527,7 +1557,15 @@ bool ring_inBuilding(float s, float y, float hgt) {
       // Note: kit racks are 1 m deep, so their rows keep 0.55 m clear of the back wall.
       const t = rows === 1 ? rm.depth - (srv ? 0.7 : 0.5) : t0 + ((rm.depth - t0 - (srv ? 0.7 : 0.5)) * k) / (rows - 1), y = rm.at(t);
       if (srv) { for (let q = 0; q < n; q++) kitPut('serverRack', rm.sc + (q - (n - 1) / 2) * pitch, y, 0, rm.face, {}); ob(rm.sc, y, n * pitch / 2 + 0.05, 0.55, 2.2); }
-      else { cabinets(mb, rm.sc, y, n, rm.face, h); ob(rm.sc, y, n * 0.41 + 0.05, 0.35, h); }
+      else if (bayOf(rm) === null) { cabinets(mb, rm.sc, y, n, rm.face, h); ob(rm.sc, y, n * 0.41 + 0.05, 0.35, h); }
+      else {
+        // Note: the row is cut by the service bay (6 m, SWITCHGEAR 8.8 m) on the door axis: a cabinet group on each side.
+        const bay = bayOf(rm), W = n * 0.82;
+        for (const [a, b] of [[rm.sc - W / 2, bay - bayHalf(rm)], [bay + bayHalf(rm), rm.sc + W / 2]]) {
+          const m = Math.floor((b - a) / 0.82);
+          if (m >= 1) { cabinets(mb, (a + b) / 2, y, m, rm.face, h); ob((a + b) / 2, y, m * 0.41 + 0.05, 0.35, h); }
+        }
+      }
     }
   }
   function fLockers(mb, rm, n, t) {
@@ -1607,43 +1645,79 @@ bool ring_inBuilding(float s, float y, float hgt) {
     ob(rm.s1 - 1.6, rm.at(rm.depth - 0.7), 1.2, 0.7, 2.4);
   }
   // ------------------------------------------------------------------ spoke lobbies, directory map, shelters
+  // Note: destination register (F2): [function, destination, address FUNCTION · SECTOR : LEVEL / FACILITY / ROOM / TERMINAL, entry via]; the directory board and tests read it through H.ringKit.REGISTER.
+  const REGISTER = [
+    ['ops', 'OPERATIONS CENTRE', 'OPERATIONS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPS CONSOLE'],
+    ['comms', 'COMMS', 'COMMS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / COMMS / COMMS PROGRAMMING'],
+    ['ops', 'FLIGHT DIRECTOR', 'OPERATIONS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / FLIGHT DIRECTOR / FLIGHT CONSOLE'],
+    ['ops', 'SECTOR COMPUTERS', 'OPERATIONS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / SECTOR COMPUTERS / RECORD COPY'],
+    ['thermal', 'THERMAL', 'THERMAL · SECTOR 4 : RING DECK / MACHINE HALL 1 / CONTROL ROOM 1 / THERMAL PROGRAMS · MANUALS'],
+    ['power', 'POWER · SWITCHGEAR', 'POWER · SECTOR 4 : RING DECK / SWITCHGEAR & STORAGE / SWITCHGEAR / POWER PROGRAMS'],
+    ['power', 'POWER CONDITIONING', 'POWER · SECTOR 4 : RING DECK / POWER CONDITIONING / POWER CONTROL / POWER MANUALS'],
+    ['fab', 'FABRICATION · ROBOTICS', 'FABRICATION · SECTOR 6 : RING DECK / FABRICATION HALL / FABRICATION HALL / ROBOTICS PROGRAMS · MANUALS'],
+    ['stores', 'SPARES VAULT', 'STORES · SECTOR 6 : DECK −2 / SPARES VAULT / RECEIVING · RFID / STORES TERMINAL', 'SPARES VAULT · DECK −2 ↓'],
+    ['stores', 'STORES OFFICE', 'STORES · SECTOR 3 : RING DECK / AQUAPONICS & STORES / OFFICE / STORES TERMINAL'],
+    ['fab', 'HULL ACCESS', 'FABRICATION BRANCH · SECTOR 6 : RING DECK / HULL ACCESS / LOCK CONTROL / DOCKING PROGRAMS'],
+    ['science', 'OBSERVATORY', 'SCIENCE · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / SCIENCE PROGRAMS'],
+    ['science', 'SCIENCE OFFICES', 'SCIENCE · SECTOR 2 : RING DECK / SCIENCE WING / SCIENCE OFFICES / LAB RECORDS'],
+    ['garden', 'GROW HALL A', 'GARDEN · SECTOR 3 : RING DECK / GROW HALL A / LED CONTROL · SEEDLINGS / GARDEN PROGRAMS'],
+    ['water', 'WATER RECOVERY', 'WATER · SECTOR 5 : RING DECK / WATER RECOVERY / PUMPS · FILTERS / WATER PROGRAMS'],
+    ['water', 'LIFE SUPPORT', 'WATER BRANCH · SECTOR 5 : RING DECK / ECLSS-A / ATMOSPHERE CONTROL CENTRE / LIFE SUPPORT PROGRAMS'],
+    ['medical', 'MEDICAL CENTRE', 'MEDICAL · HOME CORE LEVEL / MEDICAL CENTRE / COUNSELING / MEDICAL RECORDS', 'HOME CORE PORTAL · HOME CORE ↓'],
+    ['ops', 'HAVEN A', 'HOME CORE LEVEL / HAVEN A / SHELTER COMMONS / SHELTER CONTROLS', 'HOME CORE · HAVEN A ↓'],
+    ['ops', 'HAVEN D · ALT OPS', 'OPERATIONS BRANCH · SECTOR 4 : DECK −2 / HAVEN D / ALT OPS / ALT OPS CONSOLE', 'HAVEN D · ALT OPS ↓'],
+    ['garden', 'GARDEN', 'GARDEN · SPOKE LIFT → GARDEN STOP → KIOSK EXIT → PATHS AND GREAT FOUNTAIN'],
+  ];
+  const hex6 = (c) => '#' + c.toString(16).padStart(6, '0');
+  // Note: ring directory board: both colour layers (sector palette = surroundings, floor line = route) and the destination register; sized for a 2.4 m board (1024 x 725 px).
   function drawRingMap(k) {
     return (ctx, w, h, S) => {
       ctx.fillStyle = S.bg; ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = S.accent; ctx.fillRect(0, 0, w, 10);
-      ctx.fillStyle = S.ink; ctx.font = `300 34px ${S.sans}`; ctx.textBaseline = 'top';
-      ctx.fillText('RING DECK · DIRECTORY', 28, 30);
-      ctx.fillStyle = S.dim; ctx.font = `16px ${S.mono}`; ctx.fillText('ENDURANCE  ·  CREW 30  ·  10.5 KM', 28, 74);
-      ctx.fillStyle = S.accent; ctx.font = `600 20px ${S.sans}`;
-      ctx.fillText('OPERATIONS · SECTOR 1 · SPOKE A', 28, 108);
-      ctx.fillStyle = S.ink; ctx.font = `15px ${S.sans}`;
-      ctx.fillText(k === 0 ? 'Follow the Sector 1 signs to Operations.' : 'Follow the ring signs to SPOKE A, then Sector 1.', 28, 137);
-      const cx = w / 2, cy0 = h / 2 + 40, r = 150;
-      ctx.lineWidth = 26;
+      ctx.fillStyle = S.ink; ctx.font = `300 38px ${S.sans}`; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+      ctx.fillText('RING DECK · DIRECTORY', 24, 22);
+      ctx.fillStyle = S.accent; ctx.font = `600 20px ${S.sans}`; ctx.textAlign = 'right';
+      ctx.fillText('● YOU ARE HERE · SPOKE ' + C.SPOKE_LABELS[k], w - 24, 30);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = S.dim; ctx.font = `14px ${S.mono}`; ctx.fillText('ENDURANCE · CREW 30 · 10.5 KM · FOLLOW THE FLOOR LINE, READ THE NAME AND ARROW', 24, 70);
+      // Note: left column: ring schematic with the sector palettes, then the two legends.
+      const cx = 150, cy0 = 190, r = 78;
+      ctx.lineWidth = 22;
       for (let g = 0; g < 6; g++) {
-        const a0 = -Math.PI / 2 + (g * TAU) / 6 + 0.06, a1 = a0 + TAU / 6 - 0.12;
-        ctx.strokeStyle = g === 0 ? '#cfd6dc' : '#dde2e6';
-        ctx.beginPath(); ctx.arc(cx, cy0, r, a0, a1); ctx.stroke();
+        const a0 = -Math.PI / 2 + (g * TAU) / 6 + 0.05, a1 = a0 + TAU / 6 - 0.1;
+        ctx.strokeStyle = hex6(SECTOR_PAL[g].dado); ctx.beginPath(); ctx.arc(cx, cy0, r, a0, a1); ctx.stroke();
         const am = (a0 + a1) / 2;
-        ctx.fillStyle = S.ink; ctx.font = `600 14px ${S.sans}`; ctx.textAlign = 'center';
-        ctx.fillText(PROG_SHORT[g], cx + Math.cos(am) * (r + 48), cy0 + Math.sin(am) * (r + 48) - 7);
-        ctx.fillStyle = S.dim; ctx.font = `12px ${S.mono}`;
-        ctx.fillText('SECTOR ' + (g + 1), cx + Math.cos(am) * (r + 48), cy0 + Math.sin(am) * (r + 48) + 10);
+        ctx.fillStyle = S.ink; ctx.font = `600 13px ${S.sans}`; ctx.textAlign = 'center';
+        ctx.fillText('S' + (g + 1), cx + Math.cos(am) * (r + 26), cy0 + Math.sin(am) * (r + 26) - 7);
       }
-      ctx.lineWidth = 2; ctx.strokeStyle = S.rule;
-      ctx.beginPath(); ctx.arc(cx, cy0, 34, 0, TAU); ctx.stroke();
       for (let g = 0; g < 6; g++) {
         const a = -Math.PI / 2 + (g * TAU) / 6;
-        ctx.strokeStyle = S.rule; ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * 34, cy0 + Math.sin(a) * 34); ctx.lineTo(cx + Math.cos(a) * (r - 14), cy0 + Math.sin(a) * (r - 14)); ctx.stroke();
-        ctx.fillStyle = g === k ? S.accent : S.ink;
-        ctx.beginPath(); ctx.arc(cx + Math.cos(a) * r, cy0 + Math.sin(a) * r, g === k ? 16 : 12, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = `600 15px ${S.sans}`; ctx.fillText(C.SPOKE_LABELS[g], cx + Math.cos(a) * r, cy0 + Math.sin(a) * r - 8);
+        ctx.fillStyle = g === k ? S.accent : S.ink; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * r, cy0 + Math.sin(a) * r, g === k ? 12 : 9, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = `600 12px ${S.sans}`; ctx.fillText(C.SPOKE_LABELS[g], cx + Math.cos(a) * r, cy0 + Math.sin(a) * r - 6);
       }
-      ctx.fillStyle = S.dim; ctx.font = `12px ${S.mono}`; ctx.fillText('HUB', cx, cy0 - 6);
-      ctx.textAlign = 'left'; ctx.fillStyle = S.accent; ctx.font = `600 16px ${S.sans}`;
-      ctx.fillText('● YOU ARE HERE · SPOKE ' + C.SPOKE_LABELS[k], 28, h - 44);
-      ctx.fillStyle = S.dim; ctx.font = `12px ${S.mono}`;
-      ctx.fillText('OPERATIONS · SECTOR 1 · SPOKE A', 28, h - 22);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = S.ink; ctx.font = `600 14px ${S.sans}`; ctx.fillText('SECTOR COLOURS · THE SURROUNDINGS', 24, 296);
+      ctx.font = `13px ${S.sans}`;
+      for (let g = 0; g < 6; g++) { const y = 318 + g * 20; ctx.fillStyle = hex6(SECTOR_PAL[g].dado); ctx.fillRect(24, y, 30, 14); ctx.fillStyle = hex6(SECTOR_PAL[g].accent); ctx.fillRect(54, y, 8, 14); ctx.fillStyle = S.ink; ctx.fillText('SECTOR ' + (g + 1) + ' · ' + PROG_SHORT[g] + ' · ' + SECTOR_PAL[g].name, 72, y); }
+      ctx.fillStyle = S.ink; ctx.font = `600 14px ${S.sans}`; ctx.fillText('FLOOR LINES · THE ROUTES', 24, 452);
+      ctx.font = `13px ${S.sans}`;
+      const FN = [['ops', 'OPERATIONS'], ['comms', 'COMMS'], ['thermal', 'THERMAL'], ['power', 'POWER'], ['fab', 'FABRICATION'], ['stores', 'STORES · SPARES'], ['science', 'SCIENCE'], ['garden', 'GARDEN'], ['water', 'WATER · LIFE SUPPORT'], ['medical', 'MEDICAL']];
+      FN.forEach(([f, n], i) => { const y = 474 + i * 20; ctx.fillStyle = hex6(ROUTE_COL[f]); ctx.fillRect(24, y + 4, 44, 7); ctx.fillStyle = S.ink; ctx.fillText(n, 78, y); });
+      ctx.fillStyle = S.dim; ctx.font = `12px ${S.mono}`; ctx.fillText('Branches keep their parent line.', 24, 682); ctx.fillText('Every line is labelled; colour is never needed.', 24, 698);
+      // Note: right column: the destination register with both address and entry.
+      ctx.fillStyle = S.ink; ctx.font = `600 14px ${S.sans}`; ctx.fillText('DESTINATIONS · FUNCTION · SECTOR : LEVEL / FACILITY / ROOM / TERMINAL', 330, 98);
+      ctx.fillStyle = S.rule; ctx.fillRect(330, 120, w - 354, 1);
+      let y = 128;
+      for (const [f, name, addr, via] of REGISTER) {
+        ctx.fillStyle = hex6(ROUTE_COL[f]); ctx.fillRect(330, y + 1, 8, via ? 40 : 28);
+        ctx.fillStyle = S.ink; ctx.font = `600 14px ${S.sans}`; ctx.fillText(name, 348, y);
+        // Note: the sector lies between its two spokes; the board names them so the lift to take is obvious.
+        const sn = /SECTOR (\d)/.exec(addr);
+        if (sn) { const q = +sn[1] - 1; ctx.textAlign = 'right'; ctx.fillStyle = S.accent; ctx.fillText('SPOKE ' + C.SPOKE_LABELS[q] + ' · ' + C.SPOKE_LABELS[(q + 1) % 6], w - 24, y); ctx.textAlign = 'left'; }
+        ctx.fillStyle = S.dim; ctx.font = `12px ${S.sans}`; ctx.fillText(addr, 348, y + 16);
+        if (via) { ctx.fillStyle = S.accent; ctx.font = `600 12px ${S.sans}`; ctx.fillText('ENTRY VIA ' + via, 348, y + 30); }
+        y += via ? 46 : 33;
+      }
     };
   }
   const hatches = [];
@@ -1781,11 +1855,11 @@ bool ring_inBuilding(float s, float y, float hgt) {
         ob(sT + ds, dy, 1.05, 0.35, 0.9);
       }
       mt(mb, 0xdfe3e6, 0.5, 0, 0, 44);
-      bx(mb, sT + 13, -6, 0.25, 0.9, 0, 0.9);
+      bx(mb, sT + 13, -6, 0.25, 1.3, 0, 0.9);
       // Note: directory totem board on the pedestal (the map panel sits 5 mm in front of it).
-      bx(mb, sT + 13.2, -6, 0.065, 0.95, 0.9, 2.7);
+      bx(mb, sT + 13.2, -6, 0.065, 1.3, 0.9, 2.7);
       mt(mb, 0x3d4247, 0.45, 0.6, 0, 2);
-      bx(mb, sT + 13.2, -6, 0.08, 0.97, 2.7, 2.76);
+      bx(mb, sT + 13.2, -6, 0.08, 1.32, 2.7, 2.76);
       mt(mb, 0x3d4247, 0.45, 0.7, 0, 2);
       for (const dy of [5.9, 10.1]) cy(mb, sT + 16.1, dy, 0.08, 0, 5.3, 8);
       bx(mb, sT + 16.1, 8, 0.06, 2.2, 5.2, 5.35);
@@ -1800,13 +1874,13 @@ bool ring_inBuilding(float s, float y, float hgt) {
       sign(mb, sT + 16.1, 8, 4.35, 't-', 'SPOKE ' + L, 0.07, 0xf4f6f7, 0x1b2127, undefined, 0xff7a1a, { depth: 0.05, site: 'lobby-back', mount: 'board' });
     });
     lod(6, sT, (mb) => { mt(mb, 0xdfe3e6, 0.5); bx(mb, sT + 16.2, 8, 0.05, 2.15, 1.35, 5.3); });
-    ob(sT + 13, -6, 0.3, 0.95, 2.4);
+    ob(sT + 13, -6, 0.3, 1.35, 2.4);
     ob(sT + 16.1, 8, 0.2, 2.2, 5.4);
     const mbL = chOf(sT).L0;
-    const dir = H.panel.create(512, 512, drawRingMap(k), { auto: false, brightness: 1.3 });
+    const dir = H.panel.create(1024, 725, drawRingMap(k), { auto: false, brightness: 1.3 });
     const dp = geo.deckPoint((sT + 13.27) / R, -6, 1.75).pos;
     // Note: the normal is the tangent at the panel itself (the tangent at the tower tilts a quad 0.56 degrees into its board).
-    mountPanel(mbL, dir, { pos: dp, normal: geo.tangent(dp), width: 1.7, mount: 'wall', wallGap: 0.005, site: 'lobby-directory', label: 'DIRECTORY ' + L });
+    mountPanel(mbL, dir, { pos: dp, normal: geo.tangent(dp), width: 2.5, mount: 'wall', wallGap: 0.005, site: 'lobby-directory', label: 'DIRECTORY ' + L });
     const sgn = H.panel.create(512, 160, (ctx, w, h, S) => {
       ctx.fillStyle = S.card; ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = S.accent; ctx.fillRect(0, 0, 16, h);
@@ -2032,7 +2106,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
         table(mb, rm.sc, rm.at(2.6), 3.0, 0.8, 0.75, 0xdfe3e6); for (let q = -2; q <= 2; q++) for (const f of [-1, 1]) chair(mb, rm.sc + q * 1.2, rm.at(2.6) + f * 1.2, 0x3f6e9a, undefined, f > 0 ? 'y-' : 'y+');
         wallScreen(mb, rm.s0 + 0.15, rm.at(2.6), 1.6, 1.8, 1.1, 't+', true); ob(rm.sc, rm.at(2.6), 3.1, 0.9, 0.9);
       } },
-      { u0: -18.2, u1: -2, band: 'f', label: 'COMMS', door: -10, win: 'glass', fill: (mb, rm) => { fDesks(mb, rm, 4); cabinets(mb, rm.s1 - 1.2, rm.at(3.5), 1, 't-'); } },
+      { u0: -18.2, u1: -2, band: 'f', label: 'COMMS', svc: true, door: -10, win: 'glass', fill: (mb, rm) => { fDesks(mb, rm, 4); cabinets(mb, rm.s1 - 1.2, rm.at(3.5), 1, 't-'); } },
       { u0: -2, u1: 16, band: 'f', label: 'FLIGHT DIRECTOR', door: 7, win: 'glass', fill: (mb, rm) => fDesks(mb, rm, 3) },
       { u0: 16, u1: 36, band: 'f', label: 'SECTOR COMPUTERS', door: 26, win: 'high', fill: (mb, rm) => fCabs(mb, rm, 2) },
       { u0: -36, u1: -28, band: 'b', label: 'WATCH REST', door: -29.1, fill: (mb, rm) => {
@@ -2040,18 +2114,22 @@ bool ring_inBuilding(float s, float y, float hgt) {
         table(mb, rm.sc, rm.at(3), 0.8, 0.5, 0.75); mug(mb, rm.sc, rm.at(3), 0.75, 0xff7a1a); ob(rm.sc, rm.at(rm.depth - 0.5), 2.3, 0.6, 1.0); ob(rm.sc, rm.at(3), 0.85, 0.55, 0.8);
       } },
       { u0: -28, u1: 28, band: 'b', label: 'OPERATIONS', door: 0, slide: true, dw: 2.0, glass: 'glass', upperGlass: [4.2, 6.85], h: 7.6, floor: 0x7d858d, fill: (mb, rm) => {
-        const [t0, t1] = [0.35, 3.4], ya = rm.at(t0), yb = rm.at(t1);
-        mt(mb, 0x5d646b, 0.8); bxs(mb, rm.s0 + 0.2, rm.s1 - 0.2, (ya + yb) / 2, Math.abs(yb - ya) / 2, 0, 0.4);
-        mt(mb, 0xe0b000, 0.5); bxs(mb, rm.s0 + 0.2, rm.s1 - 0.2, yb - rm.inw * 0.04, 0.04, 0.38, 0.41); bxs(mb, rm.s0 + 0.2, rm.s1 - 0.2, ya + rm.inw * 0.04, 0.04, 0.38, 0.41);
-        grounds.push({ s0: rm.s0 + 0.2, s1: rm.s1 - 0.2, y0: Math.min(ya, yb), y1: Math.max(ya, yb), h: 0.4, surface: 'metal' });
-        for (const [t, hh, n] of [[2.2, 0.4, 4], [4.9, 0, 3], [7.3, 0, 4]]) for (let q = 0; q < n; q++) console1(mb, rm, rm.sc + (q - (n - 1) / 2) * 5.2, t, hh);
+        const [t0, t1] = [0.35, 3.4], ya = rm.at(t0), yb = rm.at(t1), GAP = 4.2;
+        // Note: F4 service group: the dais is split by a level 8.4 m gap on the door axis, where the real Ops console, its panel and the line from the door stand in plain view of the doorway.
+        for (const [a0, a1] of [[rm.s0 + 0.2, rm.sc - GAP], [rm.sc + GAP, rm.s1 - 0.2]]) {
+          mt(mb, 0x5d646b, 0.8); bxs(mb, a0, a1, (ya + yb) / 2, Math.abs(yb - ya) / 2, 0, 0.4);
+          mt(mb, 0xe0b000, 0.5); bxs(mb, a0, a1, yb - rm.inw * 0.04, 0.04, 0.38, 0.41); bxs(mb, a0, a1, ya + rm.inw * 0.04, 0.04, 0.38, 0.41);
+          grounds.push({ s0: a0, s1: a1, y0: Math.min(ya, yb), y1: Math.max(ya, yb), h: 0.4, surface: 'metal' });
+        }
+        mtRaw(mb, ROUTE_COL.ops, 0.6); bx(mb, rm.sc, (rm.at(0.2) + rm.at(3.4)) / 2, 0.17, Math.abs(rm.at(3.4) - rm.at(0.2)) / 2, 0, 0.03);
+        for (const [t, hh, n] of [[2.2, 0.4, 4], [4.9, 0, 3], [7.3, 0, 4]]) for (let q = 0; q < n; q++) { const cs = rm.sc + (q - (n - 1) / 2) * 5.2; if (hh > 0 && Math.abs(cs - rm.sc) < GAP) continue; console1(mb, rm, cs, t, hh); }
         mt(mb, 0x1b1d20, 0.4); bx(mb, rm.sc, rm.at(rm.depth - 0.165), 5.35, 0.02, 1.3, 6.3);
         opsWall(mb, rm, 3.9, 0.185, [{ n: 2, w: 4.9, h: 4.8, area: ['ops', 'ops'], layout: ['schematic', 'orbit'] }, { n: 3, w: 3.3, h: 2.4, area: ['ops', 'power', 'lifesupport'], layout: ['comms', 'bus', 'gas'] }], 'ENDURANCE · SHIP STATUS');
         for (let q = 0; q < 6; q++) far(rm.sc - 10 + q * 4, rm.yc, 1.5, [2.2, 2.6, 2.8], 0.6);
       } },
       { u0: 28, u1: 36, band: 'b', label: 'SERVERS', door: 32, fill: (mb, rm) => fCabs(mb, rm, 2, 2.1, 3.4) },
     ] });
-    opsUpper(W, OPS2);
+    PAL = palOfS(DECKB.ops.s); opsUpper(W, OPS2); PAL = null;
     placeAt.ops = { s: W.S(-9), y: W.Y(10.2), look: [0.35, 1, 0.12] };
 
     const K = deckWing('commons', { entry: 0, code: 'S1 · COMMONS · PRESSURE DOOR', stripe: 0x2e8a4a, rooms: [
@@ -2484,7 +2562,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     };
     const machFront = (tag) => [
       { u0: -34, u1: -21.8, band: 'f', label: 'WORKSHOP', win: 'high', door: -28, fill: (mb, rm) => { table(mb, rm.sc, rm.at(2.5), 3, 0.6, 0.9, 0x8a7a5a); ob(rm.sc, rm.at(2.5), 3.1, 0.7, 1); shelf(mb, rm.sc, rm.at(rm.depth - 0.4), rm.hs - 1.5, 0.3, 2.2, 5, binFill(CRATE_COLS)); ob(rm.sc, rm.at(rm.depth - 0.4), rm.hs - 1.4, 0.35, 2.2); } },
-      { u0: -18.2, u1: 6, band: 'f', label: 'CONTROL ROOM ' + tag, door: -6, glass: 'win', win: 'win', fill: (mb, rm) => { fDesks(mb, rm, 4); cabinets(mb, rm.s1 - 1.2, rm.at(3.2), 1, 't-'); } },
+      { u0: -18.2, u1: 6, band: 'f', label: 'CONTROL ROOM ' + tag, svc: 4.4, door: -6, glass: 'win', win: 'win', fill: (mb, rm) => { fDesks(mb, rm, 4); cabinets(mb, rm.s1 - 1.2, rm.at(3.2), 1, 't-'); } },
       { u0: 6, u1: 34, band: 'f', label: 'SOUND LOCK · SPARES', win: 'high', door: 20, fill: (mb, rm) => fShelves(mb, rm, 2, CRATE_COLS, 2.4, 2) },
     ];
     const machBack = (label) => ({ u0: -34, u1: 34, band: 'b', label, door: 0, slide: true, dw: 3.0, glass: 'glass', h: 10.4, floor: 0x5d646b, fill: (mb, rm) => {
@@ -2501,7 +2579,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     deckWing('mh2', { entry: -20, code: 'S4 · MACHINE HALL 2', stripe: 0xe0b000, rooms: [...machFront('2'), machBack('RADIATOR LOOP')] });
     const Pw = deckWing('pwr', { entry: -14, code: 'S4 · POWER CONDITIONING · HV', stripe: 0xe0b000, rooms: [
       { u0: -24, u1: -15.8, band: 'f', label: 'HV PERMITS', win: 'high', door: -20, fill: (mb, rm) => fLockers(mb, rm, 6) },
-      { u0: -12.2, u1: 24, band: 'f', label: 'POWER CONTROL', door: 6, glass: 'win', win: 'win', fill: (mb, rm) => fDesks(mb, rm, 5) },
+      { u0: -12.2, u1: 24, band: 'f', label: 'POWER CONTROL', svc: true, door: 6, glass: 'win', win: 'win', fill: (mb, rm) => fDesks(mb, rm, 5) },
       { u0: -24, u1: 24, band: 'b', label: 'CONDITIONING CORE', door: -14, slide: true, dw: 3.0, glass: 'glass', h: 12.4, floor: 0x3a3f45, fill: (mb, rm) => {
         const cs = PWR, cyy = PWR_Y;
         mt(mb, 0x3a3f45, 0.4, 0.6); cy(mb, cs, cyy, 4.4, 0, 0.9, 28);
@@ -2555,7 +2633,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     deckWing('switch', { entry: 0, code: 'S4 · SWITCHGEAR · STORAGE', stripe: 0xe0b000, rooms: [
       { u0: -30, u1: -1.8, band: 'f', label: 'GEN · LOAD · STORE', door: -16, glass: 'win', win: null, fill: (mb, rm) => { fDesks(mb, rm, 3, 2.4); wallPanel(mb, rm, glsDraw, 3.2, 512, 288, 1.75); } },
       { u0: 1.8, u1: 30, band: 'f', label: 'SUBSTATION', win: 'high', door: 16, fill: (mb, rm) => fCabs(mb, rm, 2, 2.3) },
-      { u0: -30, u1: 0, band: 'b', label: 'SWITCHGEAR', door: -15, slide: true, glass: 'glass', h: 7.4, fill: (mb, rm) => fCabs(mb, rm, 3, 2.3, 2.2) },
+      { u0: -30, u1: 0, band: 'b', label: 'SWITCHGEAR', svc: 4.4, door: -15, slide: true, glass: 'glass', h: 7.4, fill: (mb, rm) => fCabs(mb, rm, 3, 2.3, 2.2) },
       { u0: 0, u1: 30, band: 'b', label: 'BATTERY · FUEL CELL HALL', door: 15, slide: true, glass: 'glass', h: 7.4, fill: (mb, rm) => {
         fCabs(mb, Object.assign({}, rm, { hs: rm.hs - 4, sc: rm.sc - 4 }), 2, 2.1, 2.2);
         for (let q = 0; q < 2; q++) { mt(mb, 0xf4f6f7, 0.4, 0.2); hc(mb, rm.s1 - 3, rm.at(3 + q * 5), 1.2, 1.0, 4, 's', 16); saddles(mb, rm.s1 - 3, rm.at(3 + q * 5), 1.2, 1.0, 4); mt(mb, q ? 0x2f6fb0 : 0xc0282a, 0.5); hc(mb, rm.s1 - 3, rm.at(3 + q * 5), 1.2, 1.02, 0.3, 's', 16); ob(rm.s1 - 3, rm.at(3 + q * 5), 2.1, 1.1, 2.3); }
@@ -2696,7 +2774,8 @@ bool ring_inBuilding(float s, float y, float hgt) {
           ob(ps, py, 1.4, 1.4, 2.8);
           far(ps, py, 1.2, [4, 2, 0.6], 0.4);
         }
-        for (const u of [26, 31]) { mt(mb, 0x3f6e9a, 0.5, 0.3); bx(mb, rm.s0 + u, rm.at(4), 1.2, 1.0, 0, 1.6); mt(mb, 0xc9ced3, 0.4, 0.6); cy(mb, rm.s0 + u, rm.at(4), 1.2, 1.6, 3.2, 14, undefined, { rTop: 0.2 }); ob(rm.s0 + u, rm.at(4), 1.3, 1.1, 3.2); }
+        // Note: F4 service bay: the two process tanks stand east of the Fabrication Hall door axis (u 26), leaving the bay for the console group.
+        for (const u of [32, 35.6]) { mt(mb, 0x3f6e9a, 0.5, 0.3); bx(mb, rm.s0 + u, rm.at(4), 1.2, 1.0, 0, 1.6); mt(mb, 0xc9ced3, 0.4, 0.6); cy(mb, rm.s0 + u, rm.at(4), 1.2, 1.6, 3.2, 14, undefined, { rTop: 0.2 }); ob(rm.s0 + u, rm.at(4), 1.3, 1.1, 3.2); }
         mt(mb, 0xe9ecee, 0.4); bx(mb, rm.s0 + 40, rm.at(4), 2.2, 1.6, 0, 2.4); mt(mb, 0x2a3440, 0.15, 0.3, 0.1, 0, NE); bx(mb, rm.s0 + 40, rm.at(4) - rm.inw * 1.62, 1.6, 0.02, 1.0, 2.0); ob(rm.s0 + 40, rm.at(4), 2.3, 1.7, 2.4);
         const ls = rm.s0 + 66;
         mt(mb, 0x8d949b, 0.4, 0.7, 0, 2); bxs(mb, ls - 12, ls + 12, rm.at(4.5), 0.7, 0, 0.8);
@@ -2795,7 +2874,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
   }
   function buildHomeCore() {
     const mb = new H.MeshBuilder(32768);
-    BASE = FR; THEME = 'haven';
+    BASE = FR; THEME = 'haven'; PAL = palOfS(SPORT);
     lvlRects.push({ s0: U(-66), s1: U(54), y0: -15, y1: 15, ceil: true, label: LEVELS.core.label });
     const fl = (u0, u1, y0, y1, rho, flip, col, pat) => {
       mt(mb, col, 0.6, 0, 0, pat);
@@ -2914,7 +2993,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     // Note: haven screens on the shelter commons wall (research: dose, shelter readiness, family messages, ship day).
     if (KIT) [['checklist', -56], ['messages', -52.8], ['daynight', -49.6], ['dose', -46.4]].forEach(([n, u]) => kitAdd('monitorWall', U(u), -12.85, 1.6, 'y+', { w: 1.3, h: 0.73, area: 'haven', layout: layoutIdx('haven', n) }, FR));
     portal(mb, 'core', SPORT, -1, 'HOME CORE · HAVEN A ↓');
-    BASE = R;
+    BASE = R; PAL = null;
     H.render.addStatic({ mesh: mb.upload(), castShadow: true, maxDist: 400 });
     for (const [u0, u1, y0, y1] of coreWalls) ob(U((u0 + u1) / 2), (y0 + y1) / 2, (u1 - u0) / 2, (y1 - y0) / 2, 3.2, FR, 'home-core');
   }
@@ -3567,6 +3646,8 @@ void main() {
       buildFar();
       buildDynamics();
       buildDoorLeaves();
+      // Note: toolkit for js/37-routes.js (floor lines, labels); palettes and route colours stay the single source in this file.
+      H.ringKit = { text, textW, plateM, signArrow, withArrow, wrapS, mix3, ROUTE_COL, WING_FUNC, SECTOR_PAL, palOfS, SP, SPORT, ROUTE_OPS, REGISTER, sign, consolePlate, stationPlate };
       H.ring = { stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, signs: signList, ops2, seats: seatList, robots, jog, get dimLevel() { return dimLevel; } };
       // Note: X28 seat API for other modules: add({pos (floor point under the seat), Y (facing), h (seat height), w?, both?, front?, label?}) → seat (static seats only; moving cabs need their own attach-based seating).
       H.seats = {

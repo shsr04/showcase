@@ -5115,6 +5115,13 @@ window.__halcyonFile = "83-ops-plant.js";
         },
       });
     }
+    // Note: G8: declared loop assembly (controller regulates loop; pump, exchanger and radiator belong to it); read-only views derive loop membership from this, never from ids.
+    for (const k of Object.keys(LOOPS)) {
+      const lid = 'thermal.loop_' + k, cid = 'thermal.controller_' + k;
+      const le = ops.equip.get(lid), ce = ops.equip.get(cid);
+      if (le) le.relations = { controller: cid, members: [cid, 'thermal.pump_' + k, 'thermal.exchanger_' + k, 'thermal.radiator_' + k] };
+      if (ce) ce.relations = { regulates: lid };
+    }
     // Note: the controller B control path runs only through the exterior service connection (contract §7).
     // ---- atmosphere: compartments (sensor posts), ECLSS, stores
     for (const c of COMPS) {
@@ -6398,6 +6405,10 @@ window.__halcyonFile = "83-ops-plant.js";
     breaker: (id) => (S && S.breakers[id] ? Object.assign({}, S.breakers[id]) : null),
     circuit: (id) => (S && S.circuits[id] ? Object.assign({ live: circuitLive(id), feeder: feederOf(id) }, S.circuits[id]) : null),
     load: (id) => (S && S.loads[id] ? Object.assign({}, S.loads[id]) : null),
+    // Note: G8/H3 read-only supply topology: load id → circuit, conductor id → circuit, and the circuit a load, conductor, breaker or circuit id belongs to.
+    loadCircuits: () => (S ? Object.fromEntries(Object.entries(S.loads).map(([id, l]) => [id, l.circuit])) : {}),
+    cables: () => Object.assign({}, CABLE_CIRCUIT),
+    circuitOf: (id) => (!S ? null : S.circuits[id] ? id : CABLE_CIRCUIT[id] || (/^power\.cb\./.test(id) ? circuitOfBreaker(id) : S.loads[id] ? S.loads[id].circuit : null)),
     BUSES: BUSES.map(busId),
   };
   const thermal = {
@@ -6698,11 +6709,10 @@ window.__halcyonFile = "83-ops-plant.js";
         if (svcNet && HOSTS[id]) continue;
         const node = netNode(d.sector);
         if (!node) continue;
-        // Note: controller B has a main and a backup link, both in the one sector 4 exterior conduit (DW-0317-04); either one keeps it reachable.
-        if (id === 'thermal.controller_b') {
-          ops.net.edge({ a: id, b: 'net.sector.4', via: ['comms.service_connection_b'] });
-          ops.net.edge({ id: id + '~net.sector.4~b2', a: id, b: 'net.sector.4', via: ['comms.service_connection_b2'] });
-        } else ops.net.edge({ a: id, b: node });
+        // Note: G9: a controller reaches its sector switch through every replaceable link slot that declares it (B: main and backup in the sector 4 exterior conduit, DW-0317-04; A, C, D: one primary link each); either link of B keeps it reachable.
+        const links = Object.entries((ops.services && ops.services.SLOTS) || {}).filter(([, s]) => s.controller === id);
+        if (links.length) links.forEach(([sid], i) => ops.net.edge(Object.assign({ a: id, b: node, via: [sid] }, i ? { id: id + '~' + node + '~' + sid.replace(/^.*_/, '') } : {})));
+        else ops.net.edge({ a: id, b: node });
       }
       // Note: host controllers answer NET_CTL (link_status, path, reconnect) over their sector uplink and the pre-cabled spoke/garden alternate.
       if (svcNet) {

@@ -887,18 +887,33 @@ void main() {
     if (!g) return null;
     const pos = clamp01(Number(g.position) || 0), memOpen = Number.isFinite(g.membrane) ? g.membrane : 1;
     const state = g.sealed ? 'SEALED' : g.blocked ? 'BLOCKED' : memOpen > 0.98 ? 'OPEN' : memOpen < 0.02 ? 'CLOSED' : 'MOVING';
-    const leaves = pos > 0.98 ? 'OPEN' : pos < 0.02 ? 'CLOSED' : 'MOVING';
-    let dp = null, p0 = null, o2 = null;
+    let leaves = pos > 0.98 ? 'OPEN' : pos < 0.02 ? 'CLOSED' : 'MOVING';
+    let dp = null, p0 = null, p1 = null, o2 = null, q0 = 'good';
     if (A && typeof A.reading === 'function') {
       try {
         const ra = A.reading(geo.cyl(th - 12 / C.R_FLOOR, 0, C.R_FLOOR - 1.5)), rb = A.reading(geo.cyl(th + 12 / C.R_FLOOR, 0, C.R_FLOOR - 1.5));
-        if (ra && rb && Number.isFinite(ra.pressureKPa) && Number.isFinite(rb.pressureKPa)) { dp = ra.pressureKPa - rb.pressureKPa; p0 = ra.pressureKPa; o2 = ra.o2Pct; }
+        if (ra && rb && Number.isFinite(ra.pressureKPa) && Number.isFinite(rb.pressureKPa)) { dp = ra.pressureKPa - rb.pressureKPa; p0 = ra.pressureKPa; p1 = rb.pressureKPa; o2 = ra.o2Pct; q0 = ra.quality === 'good' && rb.quality === 'good' ? 'good' : 'last'; }
       } catch (e) { dp = null; }
+    }
+    // Note: a closed leaf names its real cause from the pedestrian leaf's boundary view (supply, jam, held mode, pressure hold); an unknown cause stays plain CLOSED.
+    let hold = false;
+    if (leaves === 'CLOSED' && A && typeof A.boundary === 'function') {
+      try {
+        const b = A.boundary('bnd.gate_' + C.GATE_TAGS[gi] + '_door_1');
+        if (b) {
+          if (b.powered === false) leaves = 'NO ACT. POWER';
+          else if (b.jammed) leaves = 'JAMMED';
+          else if (b.interlockHeld || (b.autoClosed && dp !== null && Math.abs(dp) > 2)) leaves = 'PRESSURE INTERLOCK';
+          else if (b.mode === 'closed') leaves = 'HELD · MODE CLOSED';
+          else if (b.autoClosed) leaves = 'LEAK HOLD';
+          hold = leaves !== 'CLOSED';
+        }
+      } catch (e) { hold = false; }
     }
     // Note: boundary position is the open fraction: a membrane at 0 is fully deployed, at 1 stowed.
     const mem = Number.isFinite(g.membrane) ? (g.membrane < 0.02 ? 'DEPLOYED' : g.membrane > 0.98 ? 'STOWED' : 'MOVING') : 'STOWED';
-    return [['ARCH', state + (g.mode && g.mode !== 'auto' ? ' · ' + String(g.mode).toUpperCase() : ''), '', state !== 'OPEN'], ['LEAVES', leaves, ''], ['ΔP', dp === null ? '—' : dp.toFixed(3), 'kPa'],
-      ['PRESSURE', p0 === null ? '—' : p0.toFixed(1), 'kPa'], ['MEMBRANE', mem, ''], ['O2', Number.isFinite(o2) ? o2.toFixed(1) : '—', '%']];
+    return [['ARCH', state + (g.mode && g.mode !== 'auto' ? ' · ' + String(g.mode).toUpperCase() : ''), '', state !== 'OPEN'], ['LEAVES', leaves, '', hold], ['ΔP', dp === null ? '—' : dp.toFixed(3), 'kPa'],
+      ['PRESSURE', p0 === null ? '—' : 'A ' + p0.toFixed(1) + ' · B ' + p1.toFixed(1) + (q0 === 'good' ? '' : ' ?'), 'kPa'], ['MEMBRANE', mem, ''], ['O2', Number.isFinite(o2) ? o2.toFixed(1) : '—', '%']];
   }
 
   // ---------- towers, spokes, corridors ----------
@@ -1531,6 +1546,7 @@ void main() {
     spokeDoor(k, end, open) { for (const d of spokeDoors) if (d.k === k && d.end === end) d.open = !!open; },
     spokeDoorAmt(k, end) { for (const d of spokeDoors) if (d.k === k && d.end === end) return d.amt; return 1; },
     gateDoors,
+    gatePanelRows,
     gateMem,
     spokeDoors,
     tubePoint,

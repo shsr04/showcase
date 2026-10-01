@@ -32,5 +32,5 @@ probe({ file: __filename, log: 'guided-h1-sign-arrow-check' }, async (h) => {
     const expected = Math.abs(r.angleDeg) <= 40 ? '↑' : Math.abs(r.angleDeg) >= 140 ? '↓' : r.angleDeg > 0 ? '→' : '←';
     h.check(`${r.site} "${r.label}" -> ${r.to}: glyph ${r.glyph} matches the camera (${r.angleDeg} deg right of forward) and the viewer is in front of the plate`, r.glyph === expected && r.front, r);
   }
-  h.check('route signs exist on both exits and the hall', rows.some((r) => r.site === 'core-exit') && rows.some((r) => r.site === 'exit-board') && rows.some((r) => r.site === 'signpost-end'), rows.length);
+  h.check('route signs exist on both exits and the hall', rows.some((r) => r.site === 'core-exit') && rows.some((r) => r.site === 'exit-board'), rows.length);
 });

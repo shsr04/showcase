@@ -34,6 +34,8 @@ window.__halcyonFile = "86-ops-content.js";
   const S = (n, h, body, mono) => (mono ? { n: String(n), h: '§' + n + '  ' + h, body, mono: true } : { n: String(n), h: '§' + n + '  ' + h, body });
   const SDocTable = (n, h, columns, rows) => ({ n: String(n), h: '§' + n + '  ' + h, body: '', table: { columns, rows } });
   const SDocSteps = (n, h, steps) => ({ n: String(n), h: '§' + n + '  ' + h, body: '', steps });
+  // Note: C builds a section with a named anchor and typed blocks (86a-ops-docs.js documents the block kinds); the heading carries no number.
+  const C = (n, h, blocks, extra) => Object.assign({ n, h, blocks }, extra);
   const MANUALS = [];
   const man = (d) => { MANUALS.push(d); return d; };
   // Note: interface manual ids follow IF-<CODE>-001 with underscores as hyphens (catalogue `manual` field).
@@ -44,7 +46,7 @@ window.__halcyonFile = "86-ops-content.js";
     const secs = [
       S(1, 'Purpose', o.purpose),
       S(2, 'Operating description', o.operation),
-      S(3, 'Parameter guidance', o.params + '\n\nThe authoritative member list (kind, types, units, defaults, enum values, result type) is printed from the interface catalogue in the reference block of this manual. Where this text and the reference block differ, the reference block governs.'),
+      S(3, 'Parameter guidance', o.params),
       S(4, 'Worked example', o.example, true),
       S(5, 'Physical prerequisites', o.prereq),
       S(6, 'Side effects', o.effects),
@@ -52,7 +54,7 @@ window.__halcyonFile = "86-ops-content.js";
       S(8, 'Error references', o.errors),
     ];
     if (o.extra) for (const x of o.extra) secs.push(x);
-    return man({ id: ifId(code), code, rev: o.rev || 1, title: o.title + ' · ' + code + ' v1', kind: 'interface', terminal: o.terminal, covers: { interfaces: [code + '@1'], equipment: o.equipment || [], errors: o.errorCodes || [], ops: o.ops || [] }, sections: secs, store: o.store, aliasOf: o.aliasOf || null, aliasSection: o.aliasSection || null });
+    return man({ id: ifId(code), code, rev: o.rev || 1, title: o.title + ' · ' + code + ' v1', kind: 'interface', terminal: o.terminal, covers: { interfaces: [code + '@1'], equipment: o.equipment || [], errors: o.errorCodes || [], ops: o.ops || [] }, sections: o.aliasOf ? [] : secs, store: o.store, aliasOf: o.aliasOf || null, aliasSection: o.aliasSection || null, aliasSections: o.aliasSections || null });
   }
 
   // ============================================================ MANUALS: thermal plant (doc.thermal)
@@ -143,139 +145,318 @@ END`,
   });
 
   man({
-    id: 'CTRL-LINK', rev: 4, title: 'Controller link layer · acknowledgement and control paths', kind: 'service', terminal: 'doc.thermal',
+    id: 'CTRL-LINK', rev: 5, title: 'Controller link layer · acknowledgement and control paths', kind: 'service', terminal: 'doc.thermal',
     covers: { errors: ['E-LINK-0217'], interfaces: ['NET_CTL@1'] },
     sections: [
-      S(1, 'Scope', 'This manual describes how supervisory controllers (ctl.*) reach field controllers over the ship data network, how operations are acknowledged, and how to read acknowledgement failures. It applies to every subsystem; this copy is held at the Thermal plant documentation terminal because the thermal field controllers were the first equipment converted to the link layer.'),
-      S(2, 'Control paths', 'A field controller is reachable when an unbroken chain of powered links exists between the issuing node and the controller. Links include sector network switches (net.sector.1 … net.sector.6), controller link modules (CTL_LINK, installed in SLOT<CTL_LINK> service connections) and terminal attachments.\n\nMost field controllers have two paths (a primary trunk and a secondary sector link). Two paths protect only against faults that do not reach both: where both links of a controller run through the same conduit or penetration, one event there can take out both. The installation record of each controller lists its paths; the equipment drawings show where each path runs.'),
-      S(3, 'Acknowledgement', 'Every operation issued to a field controller is answered by an acknowledgement from the controller link module at the far end. An operation handle reports done only after the controller reports completion over the same path. A missing acknowledgement is recorded by the issuing controller; it does not cause the issuing controller or the field controller to stop what they were doing.'),
-      S('4.1', 'Reading a failed acknowledgement', 'The issuing controller cannot see why an acknowledgement is missing. It knows only that nothing arrived. Before acting, establish which of the following applies, using observations that do not depend on the failed path:\n\n  a. Field controller unpowered: check its supply (breaker and bus state at the Power terminals).\n  b. Field controller running but unreachable: local loop readings continue to change while controller readings over the network go stale.\n  c. Link hardware damaged: the service connection or link module on the path is reported absent or failed by INSPECT or by a robot inspection.\n  d. Sector network down: other equipment on the same sector switch is also unreachable.'),
-      S('4.2', 'E-LINK-0217 · acknowledgement unavailable', 'Reported by: the controller link layer of the issuing controller or terminal.\n\nMeaning: no acknowledgement was received over any available control path within the time allowed by the waiting instruction, or no path existed when the operation was issued.\n\nThe code does not say which part of the path failed and does not say that the target device failed. The same code is reported for an unpowered target, a destroyed link module, a severed conduit and a sector switch outage. Each occurrence has its own diagnostic ID and time.\n\nWhat the code does not do: it does not stop the target, cancel the operation at the target, or undo steps already completed. A transfer may even have been applied at the target with only the acknowledgement lost.\n\nRecovery: restore a path (power, network, or replace the link module through a supported service procedure, see CONTROL-LINK §4.2 at the Robotics documentation terminal), then reissue the operation. Where a controller has a main and a backup link, restoring either one restores control; the second restores the redundancy. Changing a timeout does not create a path.'),
-      S(5, 'Link status values', 'link_status on a field controller reads: "up" (acknowledgements current), "degraded" (one of two paths lost), "down" (no path), "unknown" (reading itself is stale). A field controller reporting "down" through a local panel may still be regulating normally.'),
-      S(6, 'Replacement link modules', 'Link modules are type CTL_LINK, variants CL-1 (legacy, 2 Mbit/s, not accepted by retrofitted slots) and CL-2 (current). A replacement module takes the network identity of its slot, not of the module removed. No configuration of the module itself is required after a supported installation; the field controller must still be given its configuration if it restarted.'),
+      S(1, 'Scope', 'This page describes how supervisory controllers (ctl.*) reach field controllers over the ship data network, how operations are acknowledged, and how to read an acknowledgement failure. It applies to every subsystem. The copy is held at the Thermal plant documentation terminal because the thermal field controllers were the first equipment converted to the link layer. Replaceable link modules are a different subject: see CONTROL-LINK.'),
+      S(2, 'Control paths', 'A field controller is reachable when an unbroken chain of powered links exists between the issuing node and the controller. Links include sector network switches (net.sector.1 … net.sector.6), controller link modules (CTL_LINK, installed in SLOT<CTL_LINK> service connections) and terminal attachments.\n\nA controller with two paths (a main and a backup link) is protected only against faults that do not reach both. Where both links run through the same conduit or penetration, one event there can take out both. The installation record of each controller lists its paths; the equipment drawings show where each path runs.'),
+      S(3, 'Acknowledgement', 'Every operation issued to a field controller is answered by an acknowledgement from the controller link module at the far end. An operation handle reports done only after the controller reports completion over the same path. A missing acknowledgement is recorded by the issuing controller. It does not stop the issuing controller or the field controller.'),
+      { n: '4.1', h: '§4.1  Reading a failed acknowledgement', blocks: [
+        { t: 'p', text: 'The issuing controller cannot see why an acknowledgement is missing. It knows only that nothing arrived. Before acting, establish which cause applies, using observations that do not depend on the failed path.' },
+        { t: 'table', columns: ['Cause', 'Observation that shows it', 'Where to check'], rows: [
+          ['Field controller unpowered', 'Its supply breaker or bus is open or dead.', 'Breaker and bus state at the Power terminals.'],
+          ['Controller running but unreachable', 'Local loop readings keep changing while controller readings over the network go stale.', 'Loop sensors at the plant terminal compared with the controller reply.'],
+          ['Link hardware damaged', 'A service connection or link module on the path is reported absent or failed.', 'INSPECT on the slot, or a robot inspection.'],
+          ['Sector network down', 'Other equipment on the same sector switch is also unreachable.', 'Network terminal, sector switch.'],
+        ] },
+      ] },
+      { n: '4.2', h: '§4.2  E-LINK-0217 · acknowledgement unavailable', blocks: [
+        { t: 'p', text: 'Reported by the controller link layer of the issuing controller or terminal. No acknowledgement was received over any available control path within the time allowed by the waiting instruction, or no path existed when the operation was issued.' },
+        { t: 'p', text: 'The code does not say which part of the path failed and does not say that the target device failed. The same code is reported for an unpowered target, a destroyed link module, a severed conduit and a sector switch outage. Each occurrence has its own diagnostic ID and time.' },
+        { t: 'p', text: 'The code does not stop the target, cancel the operation at the target, or undo completed steps. A transfer may even have been applied at the target with only the acknowledgement lost.' },
+        { t: 'p', text: 'Recovery: restore a path (power, network, or replace the link module through a supported service procedure; see CONTROL-LINK §4.2 and ROBOT-SERVICE §8.3), then reissue the operation. Where a controller has a main and a backup link, restoring either one restores control and restoring the second restores the redundancy. Changing a timeout does not create a path.' },
+      ] },
+      S(5, 'Link status values', 'link_status on a field controller reads "up" (acknowledgements current), "degraded" (one of two paths lost), "down" (no path) or "unknown" (the reading itself is stale). A field controller reporting "down" through a local panel may still be regulating normally.'),
+      S(6, 'Replacement link modules', 'Link modules are type CTL_LINK, variants CL-1 (legacy, 2 Mbit/s, not accepted by retrofitted slots) and CL-2 (current). A replacement module takes the network identity of its slot, not of the module removed. No configuration of the module itself is required after a supported installation. The field controller must still be given its configuration if it restarted.'),
     ],
   });
 
+  // Note: the controller link table is generated from the registered slots, so a newly registered slot appears without editing this page.
+  const slotLetter = (sid) => sid.replace(/^.*_/, '').toUpperCase();
+  const slotRoleWord = (s) => String(s.role || 'primary');
+  const slotLegend = (sid, s) => 'REPAIR · LINK ' + slotLetter(sid) + ' / ' + slotRoleWord(s).toUpperCase();
+  const linkSlots = () => Object.entries((O.services && O.services.SLOTS) || {}).sort((a, b) => a[0].localeCompare(b[0]));
+  const linkTable = () => ({ t: 'table', columns: ['Service connection', 'Controller', 'Role', 'Location', 'Repair control'], rows: linkSlots().map(([sid, s]) => [sid, s.controller || '—', slotRoleWord(s), s.room || '—', slotLegend(sid, s)]) });
+
   man({
-    id: 'THERM-SERVICE', rev: 9, title: 'Thermal plant service manual · loops A, B, C', kind: 'service', terminal: 'doc.thermal',
-    covers: { equipment: ['thermal.controller_b', 'thermal.loop_b', 'thermal.pump_b', 'thermal.radiator_b', 'comms.service_connection_b', 'comms.service_connection_b2'], interfaces: ['THM_CTL@1', 'THM_LOOP@1', 'PUMP_CTL@1'] },
+    id: 'THERM-SERVICE', rev: 10, title: 'Thermal plant service manual', kind: 'service', terminal: 'doc.thermal', canonical: true,
+    covers: { equipment: ['thermal.controller_a', 'thermal.controller_b', 'thermal.controller_c', 'thermal.controller_d', 'thermal.loop_b', 'thermal.pump_b', 'thermal.radiator_b'].concat(linkSlots().map(([sid]) => sid)), interfaces: ['THM_CTL@1', 'THM_LOOP@1', 'PUMP_CTL@1'] },
+    absorbs: [{ code: 'THM_CTL' }, { code: 'THM_LOOP' }, { code: 'PUMP_CTL' }],
+    legacy: { '1': 'operation', '2': 'controls', '3': 'procedure', '4': 'troubleshooting.radiator', '5': 'troubleshooting.radiator', '6': 'troubleshooting', '7': 'troubleshooting.receiver-protection', '8': 'reference' },
     sections: [
-      S(1, 'Plant overview', 'Endurance rejects waste heat through four pumped water-glycol loops, each with its own controller, pump, radiator bypass valve and exterior radiator panel set on the opaque lower hull. Panel faces are edge-on to the sun. Loop A: power conversion and machinery (radiator A, exposure ext.ring.s3). Loop B: Operations Centre equipment bay including comms receiver B (radiator B, ext.ring.s4). Loop C: habitat and life support (radiator C, ext.ring.s5). Loop D: garden and fabrication (radiator D, ext.ring.s6). All four controllers sit in Machine Hall 1. Gravity thermosiphons move bulk heat from the ring interior independently of these loops and are not controllable.'),
-      S(2, 'Loop B equipment', 'thermal.controller_b    THM_CTL v1   Machine Hall 1, rack T-2\nthermal.pump_b          PUMP_CTL v1  Machine Hall 1, pump skid B\nthermal.loop_b          THM_LOOP v1  lower-hull trunk sector 4 → Operations Centre\nthermal.radiator_b      THM_RAD v1   8 sections, about 160 m2, exterior zone ext.ring.s4\ncomms.receiver_b        COM_RX v1    load, Operations Centre COMMS equipment bay\n\nBaseline (records.thermal_loop_b.baseline): regulate, pump 80 %, supply setpoint 16 degC, trip 48 degC.\nLoop B is sized for the receiver at full reception power plus the equipment bay. At the factory default (pump 35 %) it carries the bay but not a receiver in continuous reception.', true),
-      S(3, 'Normal operation', 'ctl.thermal runs the installed rule thermal_watch. Loop sensors report on the sector plant network independently of the loop controller, so the rule watches loop B flow: flow held below its regulated minimum (1.6 L/s) for 20 s means the controller is not running its baseline, typically after it restarted on its default configuration. The rule then runs restore_loop_config with loop B\'s controller and baseline record (operands in the rule), which transfers the baseline record to the controller. Under normal conditions this completes within a minute of the restart and needs no attention. The rule is a LEVEL rule that rearms only when flow is back above the minimum: it fires once per low-flow episode and does not retry by itself.\n\nOther entry points to the same procedure: the LOOP B · RESTORE CONFIG button beside the Thermal programming terminal (binding loop_b_restore_button), and verify_controller_link, which runs when a robot link-module replacement reports DONE and the controller answers again. A failed transfer of controller B (restore_configuration FAILED) starts the robotics procedure link_recovery with loop B\'s main slot and its recorded spare, which requests one replacement of that link module; a completed replacement rearms it (ROBOT-SERVICE §8.3).\n\nThe service column beside the Thermal programming terminal has the same buttons for every loop: each LOOP x · RESTORE CONFIG starts restore_loop_config with that controller and its baseline record, and each COOLANT TOP-UP starts top_up_loop with that loop (operands in the binding). Loop B\'s rule and buttons use the same procedures as loops A, C and D; the run numbers (RESTORE-n) are shared by all four loops. Pressing one loop\'s button never blocks another loop\'s.'),
-      S(4, 'Radiator damage and coolant loss', 'A punctured panel section loses coolant until its mechanical excess-flow fuse closes and isolates it. The loop then runs on the remaining sections: rejection falls with the area lost, and coolant_mass shows the inventory lost before the fuse closed. A reduced-rejection loop warms under load. A higher pump speed moves heat faster to the remaining area but cannot exceed what that area can reject. The fuse is a mechanical device; no command opens or closes it.'),
-      S(5, 'Panel repair', 'Isolated sections return to service only after exterior repair: a radiator patch kit (fab job fab.jobs.radiator_patch) applied at the panel. The installed robot profiles do not declare panel repair (ROBOT-SERVICE §8); survey the damage with the radiator_survey_b mission (DOCK-SERVICE §2) to know what was lost.'),
-      S(6, 'Loss of controller path · loop B', 'thermal.controller_b was relocated to rack T-2 during the D140 radiator retrofit (work order WO-3317). Its data harness now leaves Machine Hall 1 through the radiator-root penetration of sector 4, the only hull pass for loop B control cabling, and joins net.sector.4 through two service connections (SLOT<CTL_LINK>) side by side in the exterior service conduit, about 1 m apart:\n\n  comms.service_connection_b    main link     module mod.link_b\n  comms.service_connection_b2   backup link   module mod.link_b2\n\nEither link carries control. Route separation of the two links was waived for the retrofit (design waiver DW-0317-04, D137): an event in the conduit can take out both (common-mode loss).\n\nIf restore_loop_config fails with E-LINK-0217 for controller B:\n\n  6.1  Confirm the controller has supply (Machine Hall 1 control circuit on power.bus.s4). A supply dip restarts it on its default configuration (E-THM-0205).\n  6.2  Read the loop. Loop sensors report over the plant network, not through the controller links: flow near 1.0 L/s (factory default pump speed) while controller readings fail means the controller is running but unreachable.\n  6.3  Inspect both service connections, comms.service_connection_b and comms.service_connection_b2. The slots and their modules sit in the exterior conduit, exposure zone ext.ring.s4.\n  6.4  A damaged link module is replaced by robot service procedure (source at the Robotics terminal; started by the REPAIR buttons on the receiver B service panel beside the Robotics programming terminal, Fabrication Hall): both run replace_service_link, REPAIR · SERVICE LINK B with slot = comms.service_connection_b, REPAIR · SERVICE LINK B2 with slot = comms.service_connection_b2, each with the CL-2 spare named in its binding (spare = …). Restoring either link restores control; replace both to restore redundancy. See CONTROL-LINK §4.2 for compatible modules and ROBOT-SERVICE §8.3 for route and access requirements.\n  6.5  After a path is restored, verify_controller_link restores the baseline by itself; otherwise press LOOP B · RESTORE CONFIG. The baseline record records.thermal_loop_b.baseline is held in three stores (data hall A, Ops servers, Haven D).\n\nThe controller keeps regulating on whatever configuration it holds throughout. Do not expect the receiver bay to cool until the full configuration is back.'),
-      S(7, 'Receiver thermal protection', 'comms.receiver_b is protected twice. The software trip is the high_temp_trip of thermal.controller_b: when loop B outlet temperature exceeds it, the controller opens the protected-equipment interlock and the receiver stops receiving (receiver mode inhibited, E-COM-0603) until reset_trip after cooling. It can be changed or disabled at the Thermal programming terminal. The front-end also has a fixed hardware cut-out at 58 degC, resetting at 50 degC (mode cut-out, E-COM-0607), which no setting changes. Loop B flow and radiator condition decide how fast the receiver warms while receiving: at the factory default pump speed with radiator set B damaged it heats within minutes of active reception; at baseline it stays cool.'),
-      S(8, 'Plant error references', 'E-THM-* codes are reported by thermal controllers and loop instrumentation. They report what was measured or done (trip opened, configuration rejected, controller restarted on default), not the cause. This terminal prints the catalogue entries with their causes and references beside this manual.\n\n  E-THM-0201  software high-temperature trip opened the protected-equipment interlock. For loop B this stops receiver B. Cool the loop (restore flow and configuration) before reset_trip; raising the trip only moves the point at which it opens.\n  E-THM-0204  configuration record rejected: target interface or device does not match.\n  E-THM-0205  controller restarted on its stored default configuration after a supply interruption. The restart itself repairs nothing; restore the baseline (§6).\n\nE-LINK-0217 is a link-layer code, see CTRL-LINK §4.2.'),
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Operate and restore the four pumped heat-rejection loops A to D through their controllers (THM_CTL), loop instrumentation (THM_LOOP) and pumps (PUMP_CTL), and diagnose a controller that no longer answers over its control links.' },
+      ]),
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['Controller has supply', 'Machine Hall 1 control circuit breaker and bus state at a Power terminal.', 'No supply: the controller is down or has restarted on its default configuration (E-THM-0205).'],
+          ['Controller answers', 'READ thermal.controller_b.link_status at the Thermal programming terminal (use the controller of the loop you are working on).', 'down, degraded or unknown, or a transfer fails with E-LINK-0217.'],
+          ['Loop is operating', 'READ the loop flow and outlet temperature. These sensors report over the plant network, independently of the controller.', 'Flow below the regulated minimum, or the outlet temperature approaching the trip setting.'],
+          ['Baseline record readable', 'The baseline record of the loop must be readable from at least one surviving store copy.', 'Transfer rejected or source unreadable.'],
+        ] },
+      ]),
+      C('controls', 'Controls', [
+        { t: 'h', n: 'loops', text: 'Loops and controllers' },
+        { t: 'table', columns: ['Loop', 'Serves', 'Controller', 'Pump', 'Radiator exposure zone'], rows: [
+          ['A', 'Power conversion and machinery', 'thermal.controller_a', 'thermal.pump_a', 'ext.ring.s3'],
+          ['B', 'Operations Centre equipment bay, including comms receiver B', 'thermal.controller_b', 'thermal.pump_b', 'ext.ring.s4'],
+          ['C', 'Habitat and life support', 'thermal.controller_c', 'thermal.pump_c', 'ext.ring.s5'],
+          ['D', 'Garden and fabrication', 'thermal.controller_d', 'thermal.pump_d', 'ext.ring.s6'],
+        ] },
+        { t: 'p', text: 'All four controllers are in Machine Hall 1 and are supervised by ctl.thermal. Gravity thermosiphons move bulk heat from the ring interior independently of these loops and cannot be controlled.' },
+        { t: 'h', n: 'service-column', text: 'Service column beside the Thermal programming terminal' },
+        { t: 'table', columns: ['Control', 'Bound procedure', 'Effect'], rows: [
+          ['LOOP A, B, C, D · RESTORE CONFIG', 'restore_loop_config', 'Transfers the loop baseline record to that controller. Operands are in the binding.'],
+          ['COOLANT TOP-UP', 'top_up_loop', 'Makes up coolant for that loop from the reserve.'],
+        ] },
+        { t: 'p', text: 'The buttons use the same procedures for every loop. Run numbers (RESTORE-n) are shared. Pressing one loop button never blocks another loop.' },
+        { t: 'h', n: 'links', text: 'Controller links' },
+        { t: 'p', text: 'Each controller reaches its sector switch through replaceable control-link modules. Controller B has a main and a backup link in the exterior service conduit of sector 4. Controllers A, C and D each have one primary link in the Machine Hall 1 controller link bay. Either link of B carries control; both are needed for redundancy.' },
+        linkTable(),
+        { t: 'p', text: 'Replace a link module with the REPAIR control named above; see ROBOT-SERVICE for the procedure and CONTROL-LINK §4.2 for compatible modules.' },
+      ]),
+      C('procedure', 'Procedure', [
+        { t: 'steps', items: [
+          'At the Thermal programming terminal, read the loop flow, outlet temperature and the controller link_status.',
+          'If the controller restarted on its default configuration, press LOOP B · RESTORE CONFIG (or the button of the loop you are working on) at the service column beside the terminal. The button transfers the baseline record; it does not add coolant or repair hardware.',
+          'If coolant is low, press COOLANT TOP-UP for that loop.',
+          'If the transfer fails with E-LINK-0217, follow Troubleshooting: controller path.',
+        ] },
+        { t: 'h', n: 'automatic', text: 'Automatic restoration' },
+        { t: 'p', text: 'ctl.thermal runs the installed rule thermal_watch. Loop sensors report independently of the controller, so the rule watches loop B flow. Flow held below its regulated minimum (1.6 L/s) for 20 s means the controller is not running its baseline, typically after a restart on its default configuration. The rule then runs restore_loop_config with loop B\'s controller and baseline record. The rule rearms only when flow is back above the minimum; it fires once per low-flow episode and does not retry by itself.' },
+        { t: 'p', text: 'verify_controller_link runs when a robot link-module replacement reports DONE and the controller answers again. A failed transfer to controller B (restore_configuration FAILED) starts the robotics procedure link_recovery, which requests one replacement of that link module; a completed replacement rearms it (ROBOT-SERVICE §8.3).' },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'p', text: 'A restore transfer is an operation that waits for the controller to acknowledge. Follow its run in Work and at Traces. Leaving the terminal is safe: the transfer and its wait continue. A timeout ends the wait of the caller; it does not undo a transfer that was already applied.' },
+        { t: 'p', text: 'While the configuration is being restored the controller keeps regulating on whatever configuration it holds. The receiver bay does not cool until the full configuration is back.' },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'list', items: [
+          'The controller answers: link_status reads up (or degraded when only one of two links works).',
+          'thermal.controller_b.config_source matches records.thermal_loop_b.baseline (loop B baseline: regulate, pump 80 %, supply setpoint 16 degC, software trip 48 degC).',
+          'Loop flow is back above the regulated minimum and the outlet temperature is below the trip setting.',
+          'The protected-equipment interlock is closed. A tripped receiver needs reset_trip after cooling.',
+        ] },
+        { t: 'p', text: 'These are separate observations. A restored link does not mean the baseline is applied, and an applied baseline does not mean the receiver has cooled.' },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
+        { t: 'h', n: 'controller-path', text: 'Controller does not answer (E-LINK-0217)' },
+        { t: 'p', text: 'Use observations that do not depend on the failed path, and state only what they establish.' },
+        { t: 'steps', items: [
+          'Compare. Read the loop flow and outlet temperature: they report over the plant network, not through the controller links. Compare these fresh samples with the controller reply. Fresh loop values with an unavailable controller reply show a loop that is operating and a controller that is not answering. They do not show which part of the path failed.',
+          'Inspect the existing path and service history. INSPECT the controller and its slots, and open Traces for earlier E-LINK-0217 entries and replacement runs. A recorded installation or repair is history, not a present observation.',
+          'Identify the control-link slots. Controller B has two, both in the exterior service conduit of sector 4 (exposure zone ext.ring.s4): comms.service_connection_b (main) and comms.service_connection_b2 (backup). Either one carries control. The other controllers have one slot each in the Machine Hall 1 controller link bay (table under Controls).',
+          'Identify the robot service route. The robot goes from the Fabrication Hall bay along the ring lanes to hull service door 4 (airlock bnd.hull_door_4) and through the exterior conduit to the slots (DWG-ROBOT-ROUTE-S4). The airlock is fed from breaker power.cb.s4.hull; with that breaker open the door stays closed (POWER-SERVICE).',
+          'Replace a damaged link module with the REPAIR control for the slot at the Robotics service panel in Fabrication Hall (ROBOT-SERVICE). Replacing either link restores control; replacing both restores the redundancy.',
+          'After a path is restored, verify_controller_link restores the baseline by itself. Otherwise press LOOP B · RESTORE CONFIG.',
+        ] },
+        { t: 'table', columns: ['Observation', 'Check', 'Physical remedy'], rows: [
+          ['Controller readings stale, loop readings fresh', 'Compare as above; INSPECT both slots.', 'Replace the damaged link module (ROBOT-SERVICE).'],
+          ['Controller reports default configuration (E-THM-0205)', 'Supply dip: check the Machine Hall 1 control circuit on power.bus.s4.', 'Restore supply, then RESTORE CONFIG.'],
+          ['Other equipment on the same sector switch also unreachable', 'CTRL-LINK §4.1.', 'Restore the sector network; a link module is not the cause.'],
+          ['Loop flow also low or pump not responding (E-THM-0206)', 'Pump supply and pump service selector.', 'Restore pump supply or set the selector to AUTO.'],
+        ] },
+        { t: 'h', n: 'radiator', text: 'Radiator damage and coolant loss' },
+        { t: 'p', text: 'A punctured panel section loses coolant until its mechanical excess-flow fuse closes and isolates it. The loop then runs on the remaining sections: rejection falls with the area lost, and coolant_mass shows the inventory lost before the fuse closed. A reduced-rejection loop warms under load. A higher pump speed moves heat faster to the remaining area but cannot exceed what that area can reject. No command opens or closes the fuse.' },
+        { t: 'p', text: 'Isolated sections return to service only after exterior repair with a radiator patch kit (fab.jobs.radiator_patch) applied at the panel. The installed robot profiles do not declare panel repair (ROBOT-SERVICE). Survey the damage with the radiator_survey_b mission (DOCK-SERVICE §2) to learn what was lost.' },
+        { t: 'h', n: 'receiver-protection', text: 'Receiver thermal protection' },
+        { t: 'p', text: 'comms.receiver_b is protected twice. The software trip is the high_temp_trip of thermal.controller_b: when the loop B outlet temperature exceeds it, the controller opens the protected-equipment interlock and the receiver stops receiving (receiver mode inhibited, E-COM-0603) until reset_trip after cooling. It can be changed or disabled at the Thermal programming terminal. The front end also has a fixed hardware cut-out at 58 degC, resetting at 50 degC (E-COM-0607), which no setting changes.' },
+        { t: 'p', text: 'Loop B flow and radiator condition decide how fast the receiver warms while receiving. At the factory default pump speed (35 %) with radiator set B damaged it heats within minutes of active reception; at baseline it stays cool.' },
+      ]),
+      C('reference', 'Technical reference', [
+        { t: 'p', text: 'E-THM codes report what was measured or done (trip opened, configuration rejected, controller restarted on default), not the cause. E-LINK-0217 is a link-layer code (CTRL-LINK §4.2).' },
+      ], { reference: ['THM_CTL', 'THM_LOOP', 'PUMP_CTL'], errors: ['E-LINK-0217', 'E-THM-0201', 'E-THM-0202', 'E-THM-0203', 'E-THM-0204', 'E-THM-0205', 'E-THM-0206', 'E-THM-0207'] }),
+      C('background', 'Plant background', [
+        { t: 'p', text: 'Endurance rejects waste heat through four pumped water-glycol loops, each with its own controller, pump, radiator bypass valve and exterior radiator panel set on the opaque lower hull. Panel faces are edge-on to the sun. Loop B is sized for the receiver at full reception power plus the equipment bay; at the factory default pump speed it carries the bay but not a receiver in continuous reception.' },
+        { t: 'p', text: 'thermal.controller_b was relocated to rack T-2 during the D140 radiator retrofit (WO-3317). Its data harness leaves Machine Hall 1 through the radiator-root penetration RP-4 of sector 4, the only hull pass for loop B control cabling. Route separation of its two links was waived (design waiver DW-0317-04, D137): one event in the conduit can take out both links.' },
+      ], { collapsed: true }),
     ],
   });
 
   man({
-    id: 'DWG-THM-LOOP-B', rev: 3, title: 'Drawing · thermal loop B', kind: 'drawing', terminal: 'doc.thermal',
+    id: 'DWG-THM-LOOP-B', rev: 4, title: 'Drawing · thermal loop B', kind: 'drawing', terminal: 'doc.thermal',
     covers: { equipment: ['thermal.loop_b', 'thermal.controller_b', 'thermal.pump_b', 'thermal.radiator_b', 'comms.receiver_b', 'comms.service_connection_b', 'comms.service_connection_b2'] },
     sections: [
-      S(1, 'Loop B schematic (rev 3, after WO-3317)', [
-        '  MACHINE HALL 1                    hull pass RP-4    EXTERIOR · ext.ring.s4',
-        '  ┌──────────────────────────────┐       │          ┌───────────────────────────────────────────┐',
-        '  │ rack T-2                     │       │          │ conduit S4 slot bay (1 m pitch)           │',
-        '  │ [thermal.controller_b] ···main········═══════>  │ comms.service_connection_b   mod.link_b   │',
-        '  │  THM_CTL v1            ···backup······═══════>  │ comms.service_connection_b2  mod.link_b2  │',
-        '  │                              │       │          │ both CL-2, both → net.sector.4            │',
-        '  │                              │       │          ├───────────────────────────────────────────┤',
-        '  │ pump skid B                  │       │          │ radiator set B · thermal.radiator_b       │',
-        '  │ [thermal.pump_b] ──► [bypass valve] ══ supply ═>│ 8 sections, excess-flow fuse on each      │',
-        '  │   PUMP_CTL v1          │  ▲   <═════ return ═══ │ supply manifold → B1…B8 → return          │',
-        '  └────────────────────────┼──┼───┘                 └───────────────────────────────────────────┘',
-        '                           │  │ bypass',
-        '        supply (inlet) ────▼──┴──── lower-hull trunk s3 → s0',
-        '                           │                         ▲',
-        '             OPERATIONS CENTRE · COMMS equipment bay │',
-        '             [comms.receiver_b] COM_RX v1 ── outlet ─┘',
-        '',
-        '  ─── coolant    ··· data    Loop B control cabling: one hull pass (RP-4), links not separated (DW-0317-04)',
-      ].join('\n'), true),
-      S(2, 'Notes', 'Drawing reflects installation as of D141. The controller has two data links, main (comms.service_connection_b) and backup (comms.service_connection_b2), and either one carries control. Both run through the radiator-root penetration RP-4 and the sector 4 exterior conduit, side by side; the design note and waiver DW-0317-04 record why they are not separated. Loop sensors (flow, temperatures) report over the sector plant network, not over the controller links.'),
+      C('1', 'Loop B schematic (rev 4, after WO-3317)', [
+        { t: 'figure', title: 'Loop B equipment and connections', groups: [
+          { label: 'Machine Hall 1', nodes: [
+            { id: 'thermal.controller_b', label: 'Controller B, rack T-2', note: 'THM_CTL v1' },
+            { id: 'thermal.pump_b', label: 'Pump skid B', note: 'PUMP_CTL v1' },
+            { id: 'bypass', label: 'Radiator bypass valve' },
+          ] },
+          { label: 'Hull pass RP-4', nodes: [{ id: 'RP-4', label: 'Radiator-root penetration, sector 4', note: 'Only hull pass for loop B control cabling' }] },
+          { label: 'Exterior, ext.ring.s4', nodes: [
+            { id: 'comms.service_connection_b', label: 'Service connection B (main)', note: 'module mod.link_b, CL-2, to net.sector.4' },
+            { id: 'comms.service_connection_b2', label: 'Service connection B2 (backup)', note: 'module mod.link_b2, CL-2, to net.sector.4' },
+            { id: 'thermal.radiator_b', label: 'Radiator set B', note: '8 sections, about 160 m2, excess-flow fuse on each' },
+          ] },
+          { label: 'Operations Centre, COMMS equipment bay', nodes: [{ id: 'comms.receiver_b', label: 'Receiver B', note: 'COM_RX v1, thermal load' }] },
+        ], links: [
+          { from: 'thermal.controller_b', via: 'data: main link, through RP-4', to: 'comms.service_connection_b' },
+          { from: 'thermal.controller_b', via: 'data: backup link, through RP-4', to: 'comms.service_connection_b2' },
+          { from: 'thermal.pump_b', via: 'coolant: supply through the bypass valve', to: 'thermal.radiator_b (supply manifold, sections B1 to B8)' },
+          { from: 'thermal.radiator_b', via: 'coolant: return', to: 'thermal.pump_b' },
+          { from: 'Lower-hull trunk, sectors 3 to 0', via: 'coolant: supply (inlet)', to: 'comms.receiver_b' },
+          { from: 'comms.receiver_b', via: 'coolant: outlet', to: 'Lower-hull trunk, sectors 3 to 0' },
+        ], note: 'Loop B control cabling uses one hull pass; the two links are not separated (DW-0317-04).' },
+      ]),
+      C('2', 'Notes', [
+        { t: 'p', text: 'The drawing reflects the installation as of D141. The controller has two data links, main (comms.service_connection_b) and backup (comms.service_connection_b2), and either one carries control. Both run through RP-4 and the sector 4 exterior conduit, side by side. Loop sensors (flow, temperatures) report over the sector plant network, not over the controller links. A drawing does not certify that a link is working.' },
+      ]),
     ],
   });
 
   man({
-    id: 'DWG-SVC-CONDUIT-S4', rev: 2, title: 'Drawing · exterior service conduit, sector 4', kind: 'drawing', terminal: 'doc.thermal',
+    id: 'DWG-SVC-CONDUIT-S4', rev: 3, title: 'Drawing · exterior service conduit, sector 4', kind: 'drawing', terminal: 'doc.thermal',
     covers: { equipment: ['comms.service_connection_b', 'mod.link_b', 'comms.service_connection_b2', 'mod.link_b2', 'bnd.hull_door_4'] },
     sections: [
-      S(1, 'Conduit plan (lower hull, sector 4, looking inboard)', [
-        '   spinward ◄──────────────────────────────────────────────► antispinward',
-        '',
-        '   hull service door               service conduit S4 (unpressurised)',
-        '   bnd.hull_door_4                 ┌──────────────────────────────────────────────────────┐',
-        '   BND_CTL v1 ══╗                  │  cable s4.hull     slot bay (1 m pitch)              │',
-        '   power.cb.s4. ║  robot rail ═════╪══════════════╦═ [SLOT] comms.service_connection_b   │',
-        '   hull         ║                  │  heater strip ║    main   · mod.link_b   CL-2        │',
-        '   (breaker)    ╚══ ring lane      │               ╚═ [SLOT] comms.service_connection_b2  │',
-        '                                   │                    backup · mod.link_b2  CL-2        │',
-        '                                   │  radiator-root penetration RP-4 ◄── controller B     │',
-        '                                   │  radiator B manifold ─► sect. B1–B8                  │',
-        '                                   └──────────────────────────────────────────────────────┘',
-        '                                     exposure: ext.ring.s4 (debris, UV, thermal)',
-      ].join('\n'), true),
-      S(2, 'Access', 'Access for service robots only, through the hull service door 4 robot airlock bnd.hull_door_4 (lock volume atm.lock.hull_4 with inner hatch, outer hatch, vent valve, equalisation valve and depress pump, bnd.hull_door_4_*). Its hatches, valves and pump are fed from breaker power.cb.s4.hull. With that breaker open they hold their last positions (closed) and the robot route is blocked. A passage request runs the full lock cycle, about 2 minutes each way (BOUNDARY-SERVICE §4). The conduit is not pressurised; human entry is not supported.'),
-      S(3, 'Design note · loop B control links', 'The radiator-root penetration RP-4 is the only hull pass for loop B control cabling. The main and backup links of thermal.controller_b therefore share this conduit and sit side by side in the slot bay, about 1 m apart. Route separation was waived for the D140 retrofit (design waiver DW-0317-04, D137, records.design.dw_0317_04); a second penetration is listed for the next refit. One event in this bay can disable both links.'),
+      C('1', 'Conduit plan (lower hull, sector 4, looking inboard)', [
+        { t: 'figure', title: 'Service conduit S4, unpressurised, exposure ext.ring.s4', groups: [
+          { label: 'Hull service door', nodes: [
+            { id: 'bnd.hull_door_4', label: 'Hull service door 4 (robot airlock)', note: 'BND_CTL v1' },
+            { id: 'power.cb.s4.hull', label: 'Breaker power.cb.s4.hull', note: 'feeds the airlock, conduit lights and heater strip' },
+          ] },
+          { label: 'Inside the conduit', nodes: [
+            { id: 'robot rail', label: 'Robot rail, ring lane connection' },
+            { id: 'power.cable.s4.hull', label: 'Cable s4.hull and heater strip' },
+            { id: 'comms.service_connection_b', label: 'Slot: service connection B (main)', note: 'module mod.link_b, CL-2' },
+            { id: 'comms.service_connection_b2', label: 'Slot: service connection B2 (backup)', note: 'module mod.link_b2, CL-2, 1 m from the main slot' },
+            { id: 'RP-4', label: 'Radiator-root penetration RP-4', note: 'from controller B' },
+            { id: 'radiator B manifold', label: 'Radiator B manifold', note: 'sections B1 to B8' },
+          ] },
+        ], links: [
+          { from: 'bnd.hull_door_4', via: 'robot rail', to: 'Slot bay (slot B, then slot B2 about 1 m farther)' },
+          { from: 'power.cb.s4.hull', via: 'power.cable.s4.hull', to: 'bnd.hull_door_4 actuators, conduit lights, heater strip' },
+          { from: 'RP-4', via: 'controller B data harness', to: 'comms.service_connection_b and comms.service_connection_b2' },
+          { from: 'RP-4', via: 'radiator manifold', to: 'sections B1 to B8' },
+        ] },
+      ]),
+      C('2', 'Access', [
+        { t: 'p', text: 'Access is for service robots only, through the hull service door 4 robot airlock bnd.hull_door_4 (lock volume atm.lock.hull_4 with inner hatch, outer hatch, vent valve, equalisation valve and depress pump, bnd.hull_door_4_*). Its hatches, valves and pump are fed from breaker power.cb.s4.hull. With that breaker open they hold their last positions (closed) and the robot route is blocked (POWER-SERVICE). A passage request runs the full lock cycle (BOUNDARY-SERVICE §4). The conduit is not pressurised and human entry is not supported.' },
+      ]),
+      C('3', 'Design note · loop B control links', [
+        { t: 'p', text: 'RP-4 is the only hull pass for loop B control cabling, so the main and backup links share this conduit about 1 m apart. Route separation was waived for the D140 retrofit (design waiver DW-0317-04, D137, records.design.dw_0317_04); a second penetration is listed for the next refit. One event in this bay can disable both links.' },
+      ]),
     ],
   });
 
   // ============================================================ MANUALS: robotics (doc.robotics)
+  // Note: the interface manual ROB_SVC is an alias document; its sections live under ROBOT-SERVICE (aliasSections maps the old IF-ROB-SVC-001 numbers to anchors).
   ifMan('ROB_SVC', {
-    title: 'Robot service interface', terminal: 'doc.robotics', aliasOf: 'ROBOT-SERVICE', aliasSection: '8',
+    title: 'Robot service interface', terminal: 'doc.robotics', aliasOf: 'ROBOT-SERVICE', aliasSection: 'reference.ROB_SVC',
+    aliasSections: { '1': 'operation', '2': 'during-work', '3': 'reference.ROB_SVC', '4': 'procedure', '5': 'before-starting', '6': 'during-work', '7': 'completion', '8': 'reference' },
     equipment: ['robots.service_unit_a'], ops: ['replace_module', 'inspect_equipment'],
-    purpose: 'ROB_SVC is the job interface of the general service robots. It accepts documented service jobs against identified equipment and reports their progress through an operation handle. For the installed robot profile the supported replacement is a control-link module (CTL_LINK) in a matching service slot. Additional service capabilities require explicitly declared interfaces.',
-    operation: 'A job runs on the robot, not on the issuing terminal. The robot plans its route from its dock, collects the replacement from stores (the reservation is made when the robot accepts the job, not when a procedure is written), travels, performs the work and runs the documented connection checks. The job continues if the issuing procedure times out, is edited or is reapplied; the same handle keeps reporting.\n\nReplace_module sequence (ROBOT-SERVICE §8.3): accept → reserve spare → retrieve → travel → isolate slot → remove module → install → connection check → return. Typical duration for sector 4 exterior slots from the Fabrication Hall bay: 12–20 min.',
-    params: 'replace_module · target (SLOT<CTL_LINK>, required). Installation slot whose module will be replaced. Use the slot ID from the equipment drawing or installation record (e.g. comms.service_connection_b or comms.service_connection_b2 on DWG-SVC-CONDUIT-S4).\n\nreplace_module · replacement (STOCK<CTL_LINK>, required). Compatible spare to retrieve from stores and install in that slot. Use the stock ID from the inventory record at a Stores terminal. Binding a stock ID does not reserve it; availability and condition must be established from actual observations. A stock item of another type (for example a coolant cartridge) is rejected at validation.\n\ninspect_equipment · target (equipment ID, required). Visual and electrical inspection of reachable equipment; the result is a condition report, not a repair.\n\nspeed_limit (SPEED). Travel limit on the ring service lanes (hardware 8 m/s; lanes normally run at 6 m/s). Indoor and exterior segments have lower hardware limits (1.0 and 0.5 m/s) that the setting cannot raise.\nObservations: battery (FRACTION), location (TEXT), job (TEXT), state (ENUM docked/idle/travelling/working/waiting/depleted/damaged), queue (INT, jobs waiting behind the current one). state waiting means the robot stands at a boundary or airlock that has not given passage (ROBOT-SERVICE §8.1).',
-    example: 'PROCEDURE replace_service_link\n\nSETTINGS\n  robot           : ROB_SVC         = robots.service_unit_a\n  slot            : SLOT<CTL_LINK>  = comms.service_connection_b\n  spare           : STOCK<CTL_LINK> = stores.service_link_module_b\n  service_timeout : DURATION        = 20 min\n\nSTEPS\n  010  robot.replace_module\n         target = slot\n         replacement = spare\n         RESULT job\n\n  020  WAIT  job.done\n         TIMEOUT service_timeout\nEND',
-    prereq: 'Robot battery sufficient for the round trip (see ROBOT-SERVICE §8.2). Route open: every door on the route powered and operable (for sector 4 exterior slots this includes bnd.hull_door_4). Replacement present at its recorded location and not reserved by another job. Tool head TH-3 fitted (standard).',
-    effects: 'The spare is reserved on acceptance and consumed on installation; the removed module is returned to stores as a failed item. The slot is electrically isolated during the swap; any path through it is down for the duration. Robot travel uses ring lanes and powered doors.',
-    completion: 'job.done: replacement installed and connection checks passed (the slot reports the module and a link test completed).\njob failed: the robot reported a failure (route blocked beyond its wait limit, spare absent or failed its pre-install test, tool fault). The handle keeps the reason.\nA WAIT timeout does not stop the robot; read job progress and robot location to see where it is.',
-    errors: 'E-ROB-* codes are reported by the robot (route, battery, tool, part); see ROBOT-SERVICE §9. V-* validation codes for type errors on target or replacement (OPS-LANG §4). E-LINK-0217 if the robot itself is unreachable (CTRL-LINK §4.2).',
   });
 
+  // Note: the effective-operand example is the installed procedure source, copied unchanged; the binding of each REPAIR control overrides slot and spare.
+  const REPLACE_SOURCE = 'PROCEDURE replace_service_link\n\nSETTINGS\n  robot           : ROB_SVC         = robots.service_unit_a\n  slot            : SLOT<CTL_LINK>  = comms.service_connection_b\n  spare           : STOCK<CTL_LINK> = stores.locker_a.link_03\n  service_timeout : DURATION        = 45 min\n\nSTEPS\n  010  robot.replace_module\n         target = slot\n         replacement = spare\n         RESULT job\n\n  020  WAIT  job.done\n         TIMEOUT service_timeout\nEND';
+
   man({
-    id: 'ROBOT-SERVICE', rev: 6, title: 'Service robots · operation and supported work', kind: 'service', terminal: 'doc.robotics',
-    covers: { equipment: ['robots.service_unit_a'], interfaces: ['ROB_SVC@1'] },
+    id: 'ROBOT-SERVICE', rev: 7, title: 'Service robots · operation and supported work', kind: 'service', terminal: 'doc.robotics', canonical: true,
+    covers: { equipment: ['robots.service_unit_a'].concat(linkSlots().map(([sid]) => sid)), interfaces: ['ROB_SVC@1'] },
+    legacy: { '1': 'operation', '2': 'controls', '3': 'controls', '4': 'procedure', '5': 'during-work', '6': 'completion', '7': 'troubleshooting', '8': 'operation', '8.1': 'during-work', '8.2': 'before-starting', '8.3': 'procedure.replace', '9': 'reference' },
     sections: [
-      S(1, 'Operation', 'ROBOT-SERVICE covers supported inspection and module replacement by the general service robots; ROB_SVC v1 exposes replace_module and inspect_equipment for robots.service_unit_a, with each requested job running on the robot and reporting through its operation handle.'),
-      SDocTable(2, 'Before starting', ['Condition to check', 'Where/how to check', 'Blocking indication'], [
-        ['Battery for route and return', 'ROB_SVC battery observation and the intended route/work.', 'The robot declines a job it cannot complete and return from.'],
-        ['Route access', 'Trace the route drawing and check the supply/state of doors; the sector 4 exterior route uses bnd.hull_door_4.', 'A closed or unpowered door blocks passage; the robot waits or reports a blocked route.'],
-        ['Named spare', 'At a Stores terminal, check the current record, location, reservation and condition; binding an ID does not reserve it.', 'A spare absent from its recorded location ends the job with E-STO-0303.'],
-        ['Module compatibility', 'For the retrofitted sector 4 slots, check CONTROL-LINK §4.2.', 'Use CL-2. A CL-1 module physically fits but does not come up on the link; a different stock type fails validation.'],
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Replace control-link modules and inspect equipment with the general service robots (ROB_SVC v1: replace_module and inspect_equipment on robots.service_unit_a); each job runs on the robot and reports through its operation handle.' },
       ]),
-      S(3, 'Controls', 'The physical legends are REPAIR · LINK B (MAIN) and REPAIR · LINK B2 (BACKUP), on the receiver B service panel beside the Robotics programming terminal in Fabrication Hall. Each binding starts replace_service_link with its matching slot and configured spare. The automatic link_recovery procedure can also request one replacement after a failed controller B configuration transfer; a completed replacement rearms it.\n\nA second press while the job is running is refused as busy. STOP at the robot bay stops a job; leaving a terminal does not.'),
-      SDocSteps(4, 'Procedure', [
-        'For a supported control-link module replacement, open the installed binding for the selected control at the Robotics programming terminal: bind.receiver_b_repair_button (main) or bind.receiver_b2_repair_button (backup).',
-        'Check that its slot operand matches the selected link. Check the spare operand against the current Stores record and CONTROL-LINK §4.2.',
-        'If the spare binding is outdated or unavailable, edit it to an available compatible stock ID and Save the binding. Save installs the edit; it does not start the procedure.',
-        'Leave the terminal and press the matching REPAIR · LINK B or REPAIR · LINK B2 control on the receiver B service panel.',
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['Battery for the round trip', 'Robot state and battery observations at the Robotics terminal (inspect robots.service_unit_a).', 'The job is declined with E-ROB-0203.'],
+          ['Route open', 'Door supply and state along the route (DWG-ROBOT-ROUTE-S4). The sector 4 exterior route passes hull service door 4, fed from breaker power.cb.s4.hull.', 'The robot waits at the door (state waiting) or the job reports route obstructed (E-ROB-0205).'],
+          ['Exterior tether', 'Only service unit A carries the exterior tether.', 'Service unit B is refused for exterior slots (E-ROB-0204).'],
+          ['Named spare', 'At a Stores terminal: the stock record, locker, reservation and last test. A record is not a fresh count, and naming an ID reserves nothing.', 'A spare absent from its recorded location ends the job with E-STO-0303.'],
+          ['Module compatibility', 'The slot class against the stock class (CONTROL-LINK §4.2).', 'A stock item of another type or class is refused at validation (E-ROB-0202).'],
+        ] },
       ]),
-      S(5, 'During work', 'The robot accepts the job and reserves the spare, retrieves and tests it, travels to the slot, isolates the connection, removes the installed module, installs the replacement, restores slot power and checks the connection to the sector switch. At the Robotics terminal, inspect robots.service_unit_a and follow its job, state and location observations. Leaving the terminal does not stop the job; its operation handle keeps reporting. A blocked door can leave the robot waiting or end the job as route blocked. STOP is at the robot bay.'),
-      S(6, 'Completion', 'Success means the replacement is installed and its connection check passes; the removed module is returned to stores and the robot returns to the bay. For loop B, restored link reachability and restored controller configuration are separate. After the DONE event, verify_controller_link checks that controller B answers and runs restore_loop_config with its baseline (THERM-SERVICE §6).'),
-      SDocTable(7, 'Troubleshooting', ['Observed symptom', 'Check', 'Next physical action'], [
-        ['Robot waits or reports route blocked', 'Check the route and door supply/state, including bnd.hull_door_4 for the sector 4 exterior path.', 'Restore door supply or clear the obstruction; submit a new job from the matching REPAIR control after the failed job ends.'],
-        ['E-STO-0303 or spare absent at its recorded location', 'Compare the physical locker contents with the current Stores record and the binding spare operand.', 'Correct the stock record and bind an available compatible spare before pressing REPAIR again.'],
-        ['Replacement installed but link stays down', 'Check the sector switch and field-controller supply (CTRL-LINK §4.1).', 'Restore a path, then let verify_controller_link check the controller; use LOOP B · RESTORE CONFIG if the baseline remains unrestored (THERM-SERVICE §6).'],
-        ['CL-1 installed in a retrofitted slot', 'Confirm the slot variant in CONTROL-LINK §4.2.', 'Use a compatible CL-2 spare and the matching REPAIR control.'],
+      C('controls', 'Controls', [
+        { t: 'p', text: 'Every control-link slot has its own REPAIR control on the service panel beside the Robotics programming terminal in Fabrication Hall. Each control starts the procedure replace_service_link through its installed binding. The binding supplies the slot and the spare; the procedure default for the spare applies only where the binding gives none.' },
+        { t: 'table', columns: ['Control (panel legend)', 'Slot', 'Controller and role', 'Binding'], rows: linkSlots().map(([sid, s]) => [slotLegend(sid, s), sid, (s.controller || '—') + ' · ' + slotRoleWord(s), s.repairBinding || '—']) },
+        { t: 'p', text: 'The same panel carries the STOP control of each service robot. Leaving a terminal does not stop a job; STOP does.' },
+        { t: 'h', n: 'procedure-source', text: 'Installed procedure' },
+        { t: 'p', text: 'The source below is the installed procedure with its own defaults. A binding that sets slot or spare overrides these values, and the Controls view shows the effective value beside the default.' },
+        { t: 'example', text: REPLACE_SOURCE, caption: 'replace_service_link (procedure defaults)' },
+        { t: 'p', text: 'The automatic procedure link_recovery can also request one replacement after a failed configuration transfer to controller B. A completed replacement rearms it.' },
       ]),
-      S(8, 'Technical reference', 'Interface definition for the installed robot service interface. Member names, types and parameters below are generated from ROB_SVC v1.'),
+      C('procedure', 'Procedure', [
+        { t: 'h', n: 'replace', text: 'Replace a control-link module' },
+        { t: 'steps', items: [
+          'At a Stores terminal, search "control link" or "CL-2". Choose a compatible CL-2 module. The record shows compatibility, recorded quantity, reservations, locker, last test and its date. The module in locker B (stores.service_link_module_b) is the simplest choice for the main link of controller B; a compatible CL-2 module in another locker also works, as does a module made at Fabricator A. Making a module does not install it.',
+          'At the Robotics programming terminal, select the REPAIR control of the link (see the table under Controls). Choose Edit control binding. Check that the slot is the one you mean, and set spare to the stock ID you chose. Save. Save installs the new binding revision and starts nothing. An invalid draft keeps the old revision and shows the exact error.',
+          'Close the terminal. At the service panel, press the same REPAIR control, for example REPAIR · LINK B for the main link of controller B. Work shows the order as accepted, then the spare being collected.',
+          'Leave the console. Follow the order in Work at Robotics or Operations (During work).',
+        ] },
+        { t: 'p', text: 'Repair either link of controller B to restore control; repair both to restore the redundancy. Never apply the edit of one link to the other: B2 has its own control and its own binding.' },
+        { t: 'h', n: 'inspect', text: 'Inspect equipment' },
+        { t: 'p', text: 'inspect_equipment sends the robot to the service location of a target and records its visible condition. It is started by an installed program or binding at the Robotics programming terminal. The result is a condition report, not a repair.' },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'p', text: 'The order runs on the robot, not on the terminal. Work shows its phase, elapsed time, the robot position, the reason it is waiting, and the outcome.' },
+        { t: 'table', columns: ['Phase', 'What the robot does'], rows: [
+          ['Accepted', 'Takes its turn (claim) and estimates the energy for route and work.'],
+          ['Reserve spare', 'Reserves the named spare. The reservation is made now, not when the binding was written.'],
+          ['Collect spare', 'Travels to the store, retrieves the spare and runs a 40 s pre-install test. A missing spare ends the job (E-STO-0303); a failed test ends it with E-ROB-0209.'],
+          ['Travel to slot', 'Travels the route to the slot. At a door that has not opened the robot waits (state waiting) and reports the boundary.'],
+          ['Isolate and remove', 'Isolates the slot and removes the installed module. The path through the slot is down for the swap.'],
+          ['Install and check', 'Installs the spare and checks the connection to the sector switch (E-ROB-0206 on failure).'],
+          ['Return', 'Reports the outcome, deposits the removed module in returns, travels to the dock and releases.'],
+        ] },
+        { t: 'list', items: [
+          'Leaving the terminal, walking elsewhere or reloading does not stop the job. The same operation ID keeps reporting.',
+          'A second press of the same control while the job runs is refused as busy. Open Work to find the current order.',
+          'The 45 min of replace_service_link is how long the calling procedure waits. It is not an estimate of the job. When it expires the caller fails; the robot continues.',
+          'STOP for the robot, on the service panel, halts the work in progress (E-ROB-0214).',
+        ] },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'p', text: 'Read these as separate observations. A link repair is not receiver readiness.' },
+        { t: 'table', columns: ['Observation', 'Where to read it', 'What it shows'], rows: [
+          ['Replacement installed and link checked', 'The order in Work reaches done; the slot reports the new module.', 'The slot works. A still-failed other link remains a redundancy issue.'],
+          ['Robot returned', 'Robot state docked or idle.', 'The robot can take the next job.'],
+          ['Controller reachable', 'Current controller link_status and the verify_controller_link run.', 'A path exists. If absent or failed, inspect the run or press RESTORE CONFIG.'],
+          ['Baseline applied', 'Controller config_source matches the baseline record (THERM-SERVICE).', 'The controller runs its saved configuration.'],
+          ['Cooling and interlock', 'Measured outlet temperature against the trip setting; interlock state.', 'The protected equipment may run.'],
+          ['Receiver ready', 'Receiver supply, cooling, interlock and warm-up state at Operations.', 'Reception can start from its own control.'],
+        ] },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
+        { t: 'table', columns: ['Observed symptom', 'Check', 'Physical action'], rows: [
+          ['Retrieval failed with E-STO-0303', 'The failed retrieval and corrected count shown in the Stores record for the requested spare.', 'Choose another compatible spare, edit the binding, Save, and press the REPAIR control again.'],
+          ['Robot waits at hull service door 4 or reports route obstructed', 'Door and airlock supply; breaker power.cb.s4.hull and conductor power.cable.s4.hull.', 'At Switchgear, check the conductor fault and supply, then operate the CLOSE handle of power.cb.s4.hull (POWER-SERVICE).'],
+          ['Validation or E-ROB-0202: spare refused', 'Stock type and class against the slot class.', 'Use a CL-2 CTL_LINK stock. A CL-1 module fits physically but does not come up on a retrofitted slot.'],
+          ['E-ROB-0204 on an exterior slot', 'Which robot took the job.', 'Use service unit A, which carries the exterior tether.'],
+          ['Replacement installed but the controller stays unreachable', 'Sector switch and controller supply (CTRL-LINK §4.1).', 'Restore the path; then check verify_controller_link, or press LOOP B · RESTORE CONFIG.'],
+          ['Control refused as busy', 'Open Work: another order of this robot is current or queued.', 'Wait, or use STOP if the order is not wanted.'],
+          ['Caller timed out', 'Work shows the order still active under the same ID.', 'No action needed; read the order outcome later.'],
+        ] },
+      ]),
+      C('reference', 'Technical reference', [
+        { t: 'p', text: 'Route drawing: DWG-ROBOT-ROUTE-S4. Compatible modules: CONTROL-LINK §4.2. Controller paths: CTRL-LINK.' },
+      ], { reference: ['ROB_SVC'], errors: ['E-ROB-0201', 'E-ROB-0202', 'E-ROB-0203', 'E-ROB-0204', 'E-ROB-0205', 'E-ROB-0206', 'E-ROB-0207', 'E-ROB-0208', 'E-ROB-0209', 'E-ROB-0210', 'E-ROB-0211', 'E-ROB-0212', 'E-ROB-0213', 'E-ROB-0214', 'E-STO-0303'] }),
     ],
   });
 
   man({
-    id: 'CONTROL-LINK', rev: 3, title: 'Control-link modules · installation and compatibility', kind: 'service', terminal: 'doc.robotics',
-    covers: { equipment: ['comms.service_connection_b', 'mod.link_b', 'comms.service_connection_b2', 'mod.link_b2'] },
+    id: 'CONTROL-LINK', rev: 4, title: 'Control-link modules · installation and compatibility', kind: 'service', terminal: 'doc.robotics',
+    covers: { equipment: linkSlots().flatMap(([sid]) => [sid, 'mod.link_' + sid.replace(/^.*_/, '')]) },
     sections: [
-      S(1, 'Module types', 'CTL_LINK   control-link module, plug-in, slot-powered\n  CL-1     legacy, 2 Mbit/s, keyed for pre-retrofit slots\n  CL-2     current, 10 Mbit/s, keyed for all slots fitted after D120\n\nStock appears under category "control link" at the Stores terminals. The stock record gives variant, locker, reservation and last test result with its source and date.', true),
-      S(2, 'Service connections', 'A service connection (SLOT<CTL_LINK>) is a sealed plug-in bay on a data harness. The slot takes its network identity from the harness, so a replacement module needs no addressing.'),
+      { n: '1', h: '§1  Module types', blocks: [
+        { t: 'p', text: 'A control-link module has type CTL_LINK. It is plug-in and slot-powered.' },
+        { t: 'table', columns: ['Variant', 'Rate', 'Keyed for'], rows: [['CL-1', '2 Mbit/s, legacy', 'Pre-retrofit slots'], ['CL-2', '10 Mbit/s, current', 'All slots fitted after D120']] },
+        { t: 'p', text: 'Stock appears under the category "control link" at the Stores terminals. The stock record gives variant, locker, reservation and last test result with its source and date.' },
+      ] },
+      S(2, 'Service connections', 'A service connection (SLOT<CTL_LINK>) is a sealed plug-in bay on a data harness. The slot takes its network identity from the harness, so a replacement module needs no addressing. The registered slots, their controllers and their locations are listed under Controls in THERM-SERVICE.'),
       S(4, 'Replacement', 'Replacement is a supported robot job (ROBOT-SERVICE §8.3). Human replacement of exterior slots is not supported.'),
-      S('4.1', 'Choosing a spare', 'Use a module whose variant matches the slot keying. A recorded passing test shows the module passed when it was tested; it does not prove its condition now. Storage in a powered, pressurised locker is preferred to units kept in exterior caches.'),
-      S('4.2', 'Compatible modules for retrofitted slots', 'Retrofitted slots, including comms.service_connection_b and comms.service_connection_b2 (main and backup link of loop B, sector 4 exterior conduit, fitted D140 under WO-3317), accept CL-2 only.\n\nControl-link stock at the last audit (Stores terminal records govern):\n  stores.service_link_module_b   CL-2   locker B   bench test passed D188 (WO-3350)\n  stores.locker_c.link_09        CL-2   locker C   recorded pass D97 (pre-retrofit batch)\n  stores.locker_a.link_03        CL-2   locker A   recorded pass D90\n  stores.locker_d.link_11        CL-2   locker D   recorded pass D102, connector reseated D172\n  stores.link_module_cl1_04      CL-1   locker D   legacy, not accepted by retrofitted slots\n\nCL-1 modules physically fit a CL-2 slot but do not come up on its link. Items in other categories (coolant cartridges, filters) are not control-link modules and cannot be named as a replacement.\n\nAfter replacement the slot reports link up once its sector switch answers. If the path still fails, check the sector switch and the field controller supply (CTRL-LINK §4.1).'),
+      S('4.1', 'Choosing a spare', 'Use a module whose variant matches the slot keying. A recorded passing test shows that the module passed when it was tested; it does not prove its condition now. A module stored in a powered, pressurised locker is preferred to one kept in an exterior cache.'),
+      { n: '4.2', h: '§4.2  Compatible modules for retrofitted slots', blocks: [
+        { t: 'p', text: 'Retrofitted slots accept CL-2 only. This includes both links of controller B (comms.service_connection_b and comms.service_connection_b2, sector 4 exterior conduit, fitted D140 under WO-3317) and the primary link of each of the other controllers (the Machine Hall 1 controller link bay).' },
+        { t: 'list', items: [
+          'CL-2 modules are compatible. CL-1 modules physically fit a CL-2 slot but do not come up on its link.',
+          'Items of other categories (coolant cartridges, filters) are not control-link modules and are refused as a replacement.',
+          'To find candidates, search Stores for "control link" or "CL-2". The record shows compatibility, recorded quantity, reservations, locker, last test and test date. It is a record, not a fresh count, and selecting an item reserves nothing.',
+          'A module can also be fabricated at Fabricator A (job CL-2 link module). The new module is not installed until a replacement job installs it.',
+        ] },
+        { t: 'p', text: 'After replacement the slot reports link up once its sector switch answers. If the path still fails, check the sector switch and the controller supply (CTRL-LINK §4.1).' },
+      ] },
     ],
   });
 
@@ -289,6 +470,7 @@ END`,
         ['Hull Service Door 4 · bnd.hull_door_4', 'Supply from power.cb.s4.hull; with that breaker open the door stays closed. Exterior conduit rail is limited to 0.5 m/s and requires the unit A tether.', 'comms.service_connection_b (main), then comms.service_connection_b2 (backup, about 1 m farther).'],
         ['Gate E1, E2 or F1 held closed', 'The robot can take the other way around the ring (about 7.8 km) if those gates are open.', 'Sector 4 exterior route; otherwise it waits or reports the route blocked.'],
         ['Service unit B', 'No exterior tether is fitted.', 'It cannot work in the exterior conduit; service unit A is tethered.'],
+        ['Fabrication Hall robot bay', 'Ring lanes to the Machine Hall 1 track, then the indoor connection to the controller link bay (no hull door).', 'comms.service_connection_a, comms.service_connection_c and comms.service_connection_d, the primary links of controllers A, C and D.'],
       ]),
     ],
   });
@@ -740,46 +922,144 @@ priority (INT 0–4, power capability): load-shedding priority of the circuit be
   });
 
   man({
-    id: 'POWER-SERVICE', rev: 6, title: 'Power distribution service manual', kind: 'service', terminal: 'doc.power',
-    covers: { interfaces: ['PWR_BUS@1', 'PWR_STORE@1', 'PWR_CB@1'], equipment: ['power.cb.s4.hull'] },
+    id: 'POWER-SERVICE', rev: 7, title: 'Power distribution service manual', kind: 'service', terminal: 'doc.power', canonical: true,
+    covers: { interfaces: ['PWR_BUS@1', 'PWR_STORE@1', 'PWR_CB@1', 'PWR_CABLE@1'], equipment: ['power.cb.s4.hull', 'power.cable.s4.hull', 'bnd.hull_door_4'] },
+    absorbs: [{ code: 'PWR_CB' }, { code: 'PWR_BUS' }, { code: 'PWR_STORE' }, { code: 'PWR_CABLE' }],
+    legacy: { '1': 'operation', '2': 'operation.loads', '3': 'troubleshooting.tripped-breakers', '4': 'eclipse', '5': 'load-shedding', '6': 'troubleshooting.transients' },
     sections: [
-      S(1, 'Architecture', `Supply: the photovoltaic drum on the outer hull (six sections power.pv.s1 … s5, about 2 MW each in full sun), two battery strings (power.store_a, power.store_b, 6 000 kWh each) and the regenerative fuel cell (power.fuel_cell, 2.4 MW). The reactor on the spindle boom is held at standby and does not feed the ring buses in this configuration. Distribution: 6 kV DC sector buses power.bus.s1 … s6 in the lower hull, the hub bus power.bus.garden and the spoke bus power.bus.spokes. Each bus has a main breaker (power.cb.<bus>.main) and a tie feeder to its neighbour (power.cb.<bus>.tie), so any fault is limited to one 60° sector.`),
-      S(2, 'Loads', `Largest continuous loads: ECLSS and water recovery, grow and crop lighting, thermal loop pumps, data halls, lift machines. The ship was sized for 30 crew; habitat loads (galley, hygiene, cabin circuits) now draw only what their still-running schedules switch on.`),
-      S(3, 'Tripped breakers', `A tripped sector breaker isolates one circuit. Before reclosing:\n  3.1  Read the breaker state and trip_count at a Power programming terminal (Switchgear & Storage).\n  3.2  A single trip after a transient (supply dip, lightning-like discharge on the hull, debris strike on a conductor) is normally cleared by one reclose.\n  3.3  If the breaker trips again, the fault persists. Move the loads to another circuit with PWR_BUS.assign_circuit only if the faulted conductor is outside the moved section.\n\nHull service circuits (power.cb.s<k>.hull) do not reclose automatically: a hull fault may involve exterior damage, and the designers required a deliberate reclose. The circuit feeds the sector hull service door; while it is open, robots cannot pass that door.`),
-      S(4, 'Storage and eclipse', `Central eclipses last about 49 min per 7 h 24 min orbit in the current season. ctl.power runs the rule eclipse_watch: when flight.gnc reports the next umbra entry less than 25 min away, it runs prepare_eclipse_power (charge limits 95 %, fuel cell auto). Limits stay at 95 % through the season. If the flight dynamics reading is unavailable, the rule does not fire and the limits stay as they are.`),
-      S(5, 'Load shedding', `When a bus cannot carry its load, circuits are shed in priority order 4 → 1. Priority 1: life support, thermal pumps, Ops and Alt Ops consoles, record stores. Priority 2: lifts, robot charging, doors. Priority 3: lighting, fabrication. Priority 4: habitat and convenience circuits. Shed circuits return automatically when capacity allows.`),
-      S(6, 'Transients', `A fault on a hull conductor produces a short voltage sag on its sector bus. Controllers on that bus without their own hold-up capacitors brown out and restart on their stored default configurations (e.g. thermal.controller_b, THERM-SERVICE §6).`),
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Operate the power distribution: sector buses, circuit breakers and transfer switches, including the hull-service circuit power.circuit.s4.hull that feeds the robot airlock of hull service door 4.' },
+        { t: 'h', n: 'architecture', text: 'Supply and distribution' },
+        { t: 'p', text: 'Supply comes from the photovoltaic drum on the outer hull (sections power.pv.s1 to s5), two battery strings (power.store_a, power.store_b) and the regenerative fuel cell (power.fuel_cell). The reactor on the spindle boom is held at standby and does not feed the ring buses in this configuration.' },
+        { t: 'p', text: 'Distribution uses 6 kV DC sector buses power.bus.s1 to s6 in the lower hull, the hub bus power.bus.garden and the spoke bus power.bus.spokes. Each bus has a main breaker (power.cb.<bus>.main) and a tie feeder to its neighbour (power.cb.<bus>.tie), so a fault is limited to one 60° sector. Circuits and buses are listed in PWR-DIST.' },
+        { t: 'h', n: 'loads', text: 'Loads' },
+        { t: 'p', text: 'The largest continuous loads are ECLSS and water recovery, grow and crop lighting, thermal loop pumps, data halls and lift machines. The ship was sized for 30 crew; habitat loads now draw only what their still-running schedules switch on.' },
+      ]),
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['Breaker state', 'READ the breaker state and trip_count at the Power programming terminal in Switchgear & Storage.', 'tripped or open.'],
+          ['Conductor fault', 'READ power.cable.s4.hull.fault (condition and insulation of the same conductor).', 'A persistent fault: closing retrips the breaker (E-PWR-0102).'],
+          ['Supply to the breaker', 'READ the voltage of the feeding bus, power.bus.s4 for the hull circuit.', 'Bus not energised (E-PWR-0103); closing has no effect.'],
+          ['What is downstream', 'The circuit and its loads in DWG-PWR-S4.', 'Loads stay unpowered while the breaker is open.'],
+        ] },
+      ]),
+      C('controls', 'Controls', [
+        { t: 'p', text: 'Every breaker has a CLOSE and an OPEN pushbutton on its front, on the switchboard panel of its bus in Switchgear & Storage. Both run the installed procedures breaker_close and breaker_open through bindings. A transfer switch has a source selector for the circuits that have an alternate route.' },
+        { t: 'h', n: 'hull-circuit', text: 'Hull-service circuit' },
+        { t: 'table', columns: ['Item', 'Role'], rows: [
+          ['power.cb.s4.hull', 'Breaker of circuit power.circuit.s4.hull.'],
+          ['power.cable.s4.hull', 'Conductor of that circuit, in the exterior conduit (exposure zone ext.ring.s4).'],
+          ['power.cb.s4.hull.close_button', 'Physical CLOSE handle (legend HULL, CLOSE) on the Switchboard S4 panel in Switchgear & Storage.'],
+          ['bnd.hull_door_4', 'Robot airlock of hull service door 4. Its hatches, valves and depress pump are fed from this breaker. With the breaker open they hold their last positions (closed) and the robot route is blocked.'],
+          ['Conduit lights and heater strip', 'Also fed from this breaker.'],
+          ['power.circuit.s4.hull source selector', 'Chooses the bus feeding the circuit: its normal bus s4 or the adjacent bus s3.'],
+        ] },
+        { t: 'p', text: 'Hull service circuits do not reclose automatically. A hull fault may involve exterior damage, so the reclose is a deliberate action. The same applies to power.cb.s6.hull for hull access 6.' },
+      ]),
+      C('procedure', 'Procedure', [
+        { t: 'h', n: 'reclose', text: 'Reclose a tripped breaker' },
+        { t: 'steps', items: [
+          'At the Power programming terminal, read the breaker state and trip_count.',
+          'Read the conductor fault and the bus supply before closing. For the hull circuit read power.cable.s4.hull.fault and the voltage of power.bus.s4. If the conductor reports a persistent fault, do not close: the breaker retrips (E-PWR-0102) and the fault remains.',
+          'Leave the terminal. At the Switchboard S4 panel in Switchgear & Storage, operate CLOSE for power.cb.s4.hull. The installed breaker program acts.',
+          'Read the result. If the breaker holds closed, the airlock bnd.hull_door_4 reports restored supply (READ bnd.hull_door_4.blocked). If it retrips, read the real fault. Nothing recloses it automatically.',
+        ] },
+        { t: 'p', text: 'A single trip after a transient (supply dip, a discharge on the hull, a debris strike on a conductor) is normally cleared by one reclose. Reclosing power does not repair a data link: a damaged control-link module still needs the robot (ROBOT-SERVICE).' },
+        { t: 'h', n: 'transfer', text: 'Move a circuit to another bus' },
+        { t: 'p', text: 'If the breaker trips again the fault persists. Move loads to another circuit with PWR_BUS.assign_circuit, or operate the source selector, only if the faulted conductor lies outside the section being moved.' },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'p', text: 'Closing a breaker is quick (a charged spring, about half a second) and its operation reports done when the breaker is closed and holding, or failed if it retrips on a persisting fault. Leaving the terminal does not matter. Follow the result at the breaker lamp, the state reading and the work order.' },
+        { t: 'p', text: 'A fault on a hull conductor produces a short voltage sag on its sector bus. Controllers on that bus without their own hold-up capacitors brown out and restart on their stored default configurations (for example thermal.controller_b, THERM-SERVICE §6).' },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'list', items: [
+          'The breaker reads closed and trip_count has not increased after the close.',
+          'The downstream loads are powered. For the hull circuit, the airlock bnd.hull_door_4 no longer reports an unpowered drive (E-BND-0403 clear).',
+          'Robot passage depends on more than supply: the pressure cycle and the route are separate (ROBOT-SERVICE).',
+        ] },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
+        { t: 'h', n: 'tripped-breakers', text: 'Tripped breakers' },
+        { t: 'table', columns: ['Observed symptom', 'Check', 'Physical remedy'], rows: [
+          ['Breaker tripped once (E-PWR-0101)', 'trip_count, conductor fault, bus supply.', 'One reclose with CLOSE if the conductor is sound.'],
+          ['Breaker retrips on close (E-PWR-0102)', 'Conductor fault and insulation.', 'Leave it open. Move loads to another circuit only if the fault lies outside the moved section.'],
+          ['Bus not energised (E-PWR-0103)', 'Feeder breakers and generation or storage.', 'Restore the feeder or the supply.'],
+          ['Boundary drive unpowered (E-BND-0403)', 'The circuit breaker of the boundary.', 'Close it; hull door 4 uses power.cb.s4.hull.'],
+          ['Storage unavailable (E-PWR-0105)', 'State of charge and unit state.', 'See load shedding in the background section.'],
+        ] },
+        { t: 'h', n: 'transients', text: 'Transients' },
+        { t: 'p', text: 'A fault on a hull conductor sags its sector bus for a moment. Controllers without hold-up restart on their default configurations (E-THM-0205); restore their baselines afterwards.' },
+      ]),
+      C('reference', 'Technical reference', [
+      ], { reference: ['PWR_CB', 'PWR_BUS', 'PWR_STORE', 'PWR_CABLE'], errors: ['E-PWR-0101', 'E-PWR-0102', 'E-PWR-0103', 'E-PWR-0104', 'E-PWR-0105', 'E-PWR-0106', 'E-PWR-0107', 'E-PWR-0108'] }),
+      C('eclipse', 'Storage and eclipse', [
+        { t: 'p', text: 'Central eclipses last about 49 min per 7 h 24 min orbit in the current season. ctl.power runs the rule eclipse_watch: when flight.gnc reports the next umbra entry less than 25 min away, it runs prepare_eclipse_power (charge limits 95 %, fuel cell auto). The limits stay at 95 % through the season. If the flight dynamics reading is unavailable, the rule does not fire and the limits stay as they are.' },
+      ], { collapsed: true }),
+      C('load-shedding', 'Load shedding', [
+        { t: 'p', text: 'When a bus cannot carry its load, circuits are shed in priority order 4 to 1. Shed circuits return automatically when capacity allows.' },
+        { t: 'table', columns: ['Priority', 'Circuits'], rows: [['1', 'Life support, thermal pumps, Ops and Alt Ops consoles, record stores.'], ['2', 'Lifts, robot charging, doors.'], ['3', 'Lighting, fabrication.'], ['4', 'Habitat and convenience circuits.']] },
+      ], { collapsed: true }),
     ],
   });
 
   man({
-    id: 'PWR-DIST', rev: 2, title: 'Distribution schedule · sector circuits and buses', kind: 'service', terminal: 'doc.power',
+    id: 'PWR-DIST', rev: 3, title: 'Distribution schedule · sector circuits and buses', kind: 'service', terminal: 'doc.power',
     covers: { equipment: ['power.bus.s1', 'power.bus.s4', 'power.bus.garden', 'power.cb.s4.hull'] },
     sections: [
-      S(1, 'Bus list', `power.bus.s1   sector 1 · Spoke A · home core, Ops Centre, clinic, data hall A\npower.bus.s2   sector 2 · Spoke B · labs, observatory, containment\npower.bus.s3   sector 3 · Spoke C · grow halls, crop bays, aquaponics & stores\npower.bus.s4   sector 4 · Spoke D · machine halls, power conditioning, switchgear, Haven D\npower.bus.s5   sector 5 · Spoke E · ECLSS-A/B, water recovery\npower.bus.s6   sector 6 · Spoke F · fabrication, spares vault, hull access\npower.bus.garden hub feeders · garden pumps, lighting, central lift\npower.bus.spokes spoke feeders · spoke lifts, spoke lighting`, true),
-      S(2, 'Circuits by function', `Circuits are named power.circuit.<bus>.<function>, each with its breaker power.cb.<bus>.<function>:\n  control      controller hosts and field controllers (priority 1)\n  thermal      loop pumps (1)\n  eclss        life support (1)\n  boundaries   gate doors, membranes, ducts (2)\n  water        water plant pumps and masts (2)\n  garden       garden care and crop bay services (2)\n  lighting     area lighting (3)\n  hull         hull service door, conduit lights and heaters (2; sectors 4 and 6)\n  aux          habitat and convenience (4)\nNot every bus has every circuit. Spoke lift machines are on power.bus.spokes (about 40 kW each while travelling) and keep a battery rescue drive that finishes a trip at reduced speed if supply is lost (LIFT-OPS §5). Circuit assignment and reclose are done at the Power programming terminal in Switchgear & Storage.`, true),
+      { n: '1', h: '§1  Bus list', blocks: [
+        { t: 'table', columns: ['Bus', 'Serves'], rows: [
+          ['power.bus.s1', 'Sector 1 · Spoke A · home core, Ops Centre, clinic, data hall A'],
+          ['power.bus.s2', 'Sector 2 · Spoke B · labs, observatory, containment'],
+          ['power.bus.s3', 'Sector 3 · Spoke C · grow halls, crop bays, aquaponics and stores'],
+          ['power.bus.s4', 'Sector 4 · Spoke D · machine halls, power conditioning, switchgear, Haven D'],
+          ['power.bus.s5', 'Sector 5 · Spoke E · ECLSS-A/B, water recovery'],
+          ['power.bus.s6', 'Sector 6 · Spoke F · fabrication, spares vault, hull access'],
+          ['power.bus.garden', 'Hub feeders · garden pumps, lighting, central lift'],
+          ['power.bus.spokes', 'Spoke feeders · spoke lifts, spoke lighting'],
+        ] },
+      ] },
+      { n: '2', h: '§2  Circuits by function', blocks: [
+        { t: 'p', text: 'Circuits are named power.circuit.<bus>.<function>, each with its breaker power.cb.<bus>.<function>. Not every bus has every circuit.' },
+        { t: 'table', columns: ['Function', 'Serves', 'Priority'], rows: [
+          ['control', 'Controller hosts and field controllers', '1'], ['thermal', 'Loop pumps', '1'], ['eclss', 'Life support', '1'], ['boundaries', 'Gate doors, membranes, ducts', '2'], ['water', 'Water plant pumps and masts', '2'], ['garden', 'Garden care and crop bay services', '2'], ['lighting', 'Area lighting', '3'], ['hull', 'Hull service door, conduit lights and heaters (sectors 4 and 6)', '2'], ['aux', 'Habitat and convenience', '4'],
+        ] },
+        { t: 'p', text: 'Spoke lift machines are on power.bus.spokes (about 40 kW each while travelling) and keep a battery rescue drive that finishes a trip at reduced speed if supply is lost (LIFT-OPS §5). Circuit assignment and reclose are done at the Power programming terminal in Switchgear & Storage.' },
+      ] },
     ],
   });
 
   man({
-    id: 'DWG-PWR-S4', rev: 1, title: 'Drawing · sector 4 substation and hull service circuit', kind: 'drawing', terminal: 'doc.power',
+    id: 'DWG-PWR-S4', rev: 2, title: 'Drawing · sector 4 substation and hull service circuit', kind: 'drawing', terminal: 'doc.power',
     covers: { equipment: ['power.bus.s4', 'power.cb.s4.hull', 'bnd.hull_door_4'] },
     sections: [
-      S(1, 'Single-line', [
-        '   power.bus.s3 ══[cb s3.tie]══╗                      ╔══[cb s5.tie]══ power.bus.s5',
-        '                               ║                      ║',
-        '   power.bus.s4 (6 kV DC) ═════╩══[cb s4.main]════════╩═════════════════════',
-        '        │            │            │            │             │',
-        '    [cb s4.      [cb s4.      [cb s4.      [cb s4.       [cb s4.hull]',
-        '     control]     thermal]     eclss]       lighting]        │',
-        '        │            │            │            │             ├── bnd.hull_door_4 actuator',
-        '    ctl hosts,   pumps A/B    ECLSS         ring s4        ├── conduit lighting',
-        '    thermal.     (MH1 skids)  services      lamps          └── conduit heater strip',
-        '    controller_*                                              conductor power.cable.s4.hull',
-        '                                                              (exterior conduit, ext.ring.s4)',
-        '',
-        '   Each circuit can be moved to power.bus.s3 or power.bus.s5 through its transfer switch.',
-      ].join('\n'), true),
+      C('1', 'Single-line', [
+        { t: 'figure', title: 'Sector 4 substation (6 kV DC)', groups: [
+          { label: 'Neighbour buses', nodes: [{ id: 'power.bus.s3', label: 'Bus s3', note: 'through breaker s3.tie' }, { id: 'power.bus.s5', label: 'Bus s5', note: 'through breaker s5.tie' }] },
+          { label: 'Bus s4', nodes: [{ id: 'power.bus.s4', label: 'Bus s4 (6 kV DC)', note: 'main breaker s4.main' }] },
+          { label: 'Feeder circuits', nodes: [
+            { id: 'power.cb.s4.control', label: 'Breaker s4.control', note: 'controller hosts, thermal.controller_*' },
+            { id: 'power.cb.s4.thermal', label: 'Breaker s4.thermal', note: 'pumps A and B (Machine Hall 1 skids)' },
+            { id: 'power.cb.s4.eclss', label: 'Breaker s4.eclss', note: 'ECLSS services' },
+            { id: 'power.cb.s4.lighting', label: 'Breaker s4.lighting', note: 'ring sector 4 lamps' },
+            { id: 'power.cb.s4.hull', label: 'Breaker s4.hull', note: 'hull service circuit' },
+          ] },
+          { label: 'Hull service circuit loads', nodes: [
+            { id: 'bnd.hull_door_4', label: 'Hull door 4 actuators', note: 'robot airlock' },
+            { id: 'conduit lighting', label: 'Conduit lighting' },
+            { id: 'conduit heater', label: 'Conduit heater strip' },
+            { id: 'power.cable.s4.hull', label: 'Conductor power.cable.s4.hull', note: 'exterior conduit, ext.ring.s4' },
+          ] },
+        ], links: [
+          { from: 'power.bus.s3', via: 'breaker s3.tie', to: 'power.bus.s4' },
+          { from: 'power.bus.s5', via: 'breaker s5.tie', to: 'power.bus.s4' },
+          { from: 'power.bus.s4', via: 'breaker s4.control', to: 'controller hosts, thermal.controller_*' },
+          { from: 'power.bus.s4', via: 'breaker s4.thermal', to: 'pumps A and B' },
+          { from: 'power.bus.s4', via: 'breaker s4.eclss', to: 'ECLSS services' },
+          { from: 'power.bus.s4', via: 'breaker s4.lighting', to: 'ring sector 4 lamps' },
+          { from: 'power.bus.s4', via: 'breaker s4.hull, conductor power.cable.s4.hull', to: 'hull door 4 actuators, conduit lighting, conduit heater strip' },
+        ], note: 'Each circuit can be moved to power.bus.s3 or power.bus.s5 through its transfer switch.' },
+      ]),
     ],
   });
 
@@ -845,7 +1125,7 @@ mode needs the lifesupport capability (Life Support programming terminal). power
       S(2, 'Normal routines', `ctl.lifesupport runs eclss_daily_check at 06:30 ship time (rule eclss_daily_0630): reads ECLSS-A and the home core, raises fan speed if CO2 exceeds 0.7 kPa, and requests sign-off from the duty ECLSS engineer named in its settings. It still runs. The sign-off has not been given since D210 (records.log.eclss_daily).`),
       S(3, 'Sensor cross-check', `Each compartment has two independent sensor racks. A disagreement beyond 0.5 % O2 or 0.1 kPa CO2 marks both readings suspect until a manual calibration.`),
       S(4, 'Sector isolation', `Isolation closes every boundary of a sector group (BOUNDARY-SERVICE §3). Use it for a pressure loss or contamination. An isolated sector keeps its own air handling. The ECLSS supply to an isolated sector continues through its own ducts only if that sector's dampers are part of the group.`),
-      S(5, 'Leak response', `A pressure decay above 0.1 kPa/h in a sector is logged. Glazing cell leaks are handled by vault gantries (ROBOT-SERVICE §2). A fast decay isolates the sector automatically only through the gate membranes' local pressure-differential trigger (a mechanical function of the cassette).`),
+      S(5, 'Leak response', `A pressure decay above 0.1 kPa/h in a sector is logged. Glazing cell leaks are handled by vault gantries. A fast decay isolates the sector automatically only through the gate membranes' local pressure-differential trigger (a mechanical function of the cassette).`),
     ],
   });
 
@@ -1617,6 +1897,11 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
   // Note: META-08: the REPAIR binding still names the pre-WO-3350 spare in locker A (written D141, never updated); the ship's own attempt fails there with E-STO-0303.
   BIND('bind.receiver_b_repair_button', 'ctl.robotics', 'robotics', 2, 'comms.receiver_b.repair_button', 'PRESSED', 'replace_service_link', 'BUSY', ['slot = comms.service_connection_b', 'spare = stores.locker_a.link_03'], { by: 'installation record (K. Nakamura, D141)' });
   BIND('bind.receiver_b2_repair_button', 'ctl.robotics', 'robotics', 2, 'comms.receiver_b.repair_backup_button', 'PRESSED', 'replace_service_link', 'BUSY', ['slot = comms.service_connection_b2', 'spare = stores.locker_c.link_09']);
+  // Note: G9: every other registered control-link slot (A, C, D primary links) gets the same REPAIR binding; the spare it names is a recorded CL-2 module, not reserved or consumed by the binding.
+  for (const [sid, s] of Object.entries((O.services && O.services.SLOTS) || {})) {
+    if (s.legacyBinding || !s.repairControl || !s.repairBinding) continue;
+    BIND(s.repairBinding, 'ctl.robotics', 'robotics', 1, s.repairControl, 'PRESSED', 'replace_service_link', 'BUSY', ['slot = ' + sid, 'spare = stores.vault.link_cl2_spare'], { by: 'installation record (service link retrofit)' });
+  }
   // Note: §12.5 automatic entry: a failed configuration transfer requests the slot's repair once; a completed module replacement rearms it.
   routine({
     id: 'link_recovery', name: 'link_recovery', kind: 'procedure', host: 'ctl.robotics', subsystem: 'robotics', rev: 4, runPrefix: 'LINKREC', runId0: 1, by: 'installation record (K. Nakamura, D141)',
@@ -2669,30 +2954,7 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
     for (const d of O.docs.list()) { const b = best.get(d.id); if (!b || d.rev > b.rev) best.set(d.id, d); }
     return [...best.values()].map((d) => ({ manual: d.id, rev: d.rev, title: d.title, kind: d.kind, terminal: d.terminal, terminalLabel: content.termLabel(d.terminal) })).sort((a, b) => a.manual.localeCompare(b.manual));
   };
-  // Note: resolves a written reference to its current manual section while keeping the requested alias visible to search.
-  content.resolveRef = (ref) => {
-    const m = /^([A-Z0-9-]+)(?:\s*§\s*([0-9.]+))?/.exec(String(ref || '').trim());
-    if (!m) return null;
-    const requested = m[1] + (m[2] ? ' §' + m[2] : '');
-    let manual = m[1], section = m[2] || null;
-    let aliased = false;
-    const robotSectionAliases = { '1': '1', '2': '3', '8': '1', '8.1': '5', '8.2': '2', '8.3': '4', '9': '8' };
-    const interfaceSectionAliases = { '1': '1', '2': '1', '3': '8', '4': '4', '5': '2', '6': '5', '7': '6', '8': '8' };
-    if (manual === 'IF-ROB-SVC-001') {
-      manual = 'ROBOT-SERVICE';
-      section = section ? interfaceSectionAliases[section] : '8';
-      if (!section) return null;
-      aliased = true;
-    } else if (manual === 'ROBOT-SERVICE' && section && robotSectionAliases[section]) {
-      section = robotSectionAliases[section];
-      aliased = true;
-    }
-    const d = O.docs.get(manual);
-    if (!d) return null;
-    const sec = section ? d.sections.find((s) => s.n === section) : null;
-    if (section && !sec) return null;
-    return { manual: d.id, rev: d.rev, section: sec ? sec.n : null, heading: sec ? sec.h : null, terminal: d.terminal, terminalLabel: content.termLabel(d.terminal), matchedRef: requested, aliased };
-  };
+  // Note: reference resolution (aliases, legacy section numbers) lives in 86a-ops-docs.js as content.resolveRef.
 
   // ------------------------------------------------------------ registration
   const done = { docs: false, baselines: false, records: false, routines: new Set() };
@@ -2799,35 +3061,6 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
   function schematicParagraphs(body) {
     return String(body == null ? '' : body).split('\n').map(oneLine).filter(Boolean).join('\n');
   }
-  let staticManualsCompacted = false;
-  function compactStaticManuals() {
-    if (staticManualsCompacted) return;
-    staticManualsCompacted = true;
-    for (const d of MANUALS) {
-      if (d.code) continue;
-      const sections = d.sections || [];
-      for (let i = 0; i < sections.length; i++) {
-        const sec = sections[i];
-        const body = String(sec.body == null ? '' : sec.body);
-        if (sec.mono || /^\s*(PROCEDURE|RULE|CONTROLLER|BINDING)\s+[a-z]/m.test(body)) continue;
-        const error = /\b((?:E|R|V)-[A-Z0-9]+-\d{4})\b/.exec(String(sec.h || ''));
-        if (error) {
-          const def = O.diag && O.diag.get(error[1]);
-          const meaning = body.match(/Meaning:\s*([\s\S]*?)(?:\n\s*\n|\n(?:The code|What the code|Recovery:)|$)/i);
-          const fix = body.match(/Recovery:\s*([\s\S]*)$/i);
-          const desc = oneLine(def && (def.semantics || def.title) || meaning && meaning[1] || body);
-          const action = oneLine(fix && fix[1]) || (def && def.causes && def.causes.length ? 'Inspect for ' + def.causes.join('; ') + '.' : 'Inspect the reported device and its service prerequisites.');
-          const detail = body.split(/\n\s*\n/).map(oneLine).filter((p) => p && !/^(Reported by:|Meaning:|Recovery:)/i.test(p));
-          sec.body = error[1] + '\n' + desc + '\n' + action + detail.map((p) => '\n' + p).join('');
-        } else if (i === 0) {
-          const paragraphs = body.split(/\n\s*\n/).map(oneLine).filter(Boolean);
-          sec.body = (paragraphs.length ? paragraphs.shift() : d.title) + paragraphs.map((p) => '\n' + p).join('');
-        } else {
-          sec.body = schematicParagraphs(body);
-        }
-      }
-    }
-  }
   function autoManualFor(decl) {
     const users = O.equip.list((e) => e.interfaces.some((i) => i.code === decl.code));
     const votes = new Map();
@@ -2863,26 +3096,31 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
       id: decl.manual || ifId(decl.code), code: decl.code, rev: decl.manualRev || 1, generated: true, title: (decl.title || decl.code) + ' · ' + decl.code + ' v' + decl.version, kind: 'interface', terminal,
       covers: { interfaces: [decl.code + '@' + decl.version], equipment: eq },
       sections: [
-        S(1, 'Overview', oneLine(decl.doc || (decl.title || decl.code) + ' interface.') + (eq.length ? ' Equipment: ' + eq.join(', ') + (users.length > eq.length ? ' and ' + (users.length - eq.length) + ' more.' : '.') : '')),
-        S(2, 'Methods and members', catalogueMembers([decl]), true),
-        S(3, 'Parameters', 'Each method lists its parameter name, type, required status and description above.'),
+        S(1, 'Overview', oneLine(decl.doc || (decl.title || decl.code) + ' interface.') + (eq.length ? '\n\nEquipment: ' + eq.join(', ') + (users.length > eq.length ? ' and ' + (users.length - eq.length) + ' more.' : '.') : '')),
+        Object.assign(S(2, 'Technical reference', ''), { reference: [decl.code] }),
         S(4, 'Worked example', ex.length ? ex.join('\n') : 'See the service manual of the equipment.', true),
         S(5, 'Physical prerequisites', 'Supply of the equipment and a working connection to its host controller.'),
         S(6, 'Side effects', prim ? prim.effects + (primitive ? ' Mechanical protections act regardless of any request.' : '') : primitive ? 'A setting of this interface is a request. The equipment responds with its own physical dynamics (torque and inertia, stroke speed, thermal mass), and mechanical protections act regardless of the request.' : 'As described for each member; issued operations continue when the issuing program ends.'),
         S(7, 'Completion semantics', ms.some((m) => m.kind === 'op') ? 'Operations report done or failed through their handle and fire DONE or FAILED events (OPS-LANG §13).' : 'Settings take effect at the equipment\'s next control cycle; observations carry their sample time and quality.'),
-        S(8, 'Error references', catalogueErrors([decl], decl.errors ? { errors: decl.errors } : null)),
+        Object.assign(S(8, 'Error references', ''), { errors: catalogueErrors([decl], decl.errors ? { errors: decl.errors } : null).split('\n').filter((c) => /^[EVR]-/.test(c)) }),
       ],
     };
   }
   content.registerAutoManuals = () => registerAutoManuals();
   // Note: catalogue owners are authoritative for member names, types, descriptions and errors; authored prose supplies the physical and operational context.
   const memberManualSignatures = new Map();
+  // Note: authored text keeps its place; the catalogue supplies one generated Technical reference (members) and one deduplicated error list per page (G5, I3).
+  const CODE_SENTENCE = /^(?:[EVR]-[A-Z]+-(?:\d{4}|\*)|E-[A-Z]+-\* codes)\b/;
+  function stripCodeSentences(text) {
+    const kept = String(text == null ? '' : text).split(/\n+/).flatMap((line) => line.split(/(?<=[.])\s+(?=[A-Z])/)).map(oneLine).filter((x) => x && !CODE_SENTENCE.test(x));
+    return kept.join('\n\n');
+  }
   function completeMemberText() {
     const mine = new Set(MANUALS.filter((d) => d.code).map((d) => d.code));
     const byDoc = new Map();
     for (const decl of O.catalog.list()) {
       const m = O.docs.get(decl.manual || ifId(decl.code));
-      if (!m || m.generated || !(mine.has(decl.code) || (m.code && mine.has(m.code)))) continue;
+      if (!m || m.generated || m.aliasOf || !(mine.has(decl.code) || (m.code && mine.has(m.code)))) continue;
       if (!byDoc.has(m)) byDoc.set(m, []);
       byDoc.get(m).push(decl);
     }
@@ -2892,16 +3130,23 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
       memberManualSignatures.set(m.id, signature);
       const synopsis = decls.map((decl) => oneLine(decl.doc || decl.title || decl.code)).filter(Boolean).join(' ');
       const purpose = m.sections.find((x) => x.n === '1');
-      if (purpose) purpose.body = (synopsis || oneLine(purpose.body)) + (m.covers && m.covers.equipment && m.covers.equipment.length ? '\nEquipment · ' + m.covers.equipment.join(', ') : '');
-      for (const sec of m.sections) {
-        if (sec.n === '3') { sec.h = '§3  Methods and members'; sec.body = catalogueMembers(decls); }
-        else if (sec.n === '8') sec.body = catalogueErrors(decls, m.covers);
-        else if (sec.n !== '1' && !sec.mono) sec.body = schematicParagraphs(sec.body);
+      if (purpose) purpose.body = (synopsis || oneLine(purpose.body)) + (m.covers && m.covers.equipment && m.covers.equipment.length ? '\n\nEquipment: ' + m.covers.equipment.join(', ') : '');
+      if (!m.sections.some((x) => x.reference)) {
+        const third = m.sections.find((x) => x.n === '3');
+        if (third) { third.h = '§3  Parameter guidance'; third.body = bodyOf(third.body).replace(/\n*The authoritative member list[\s\S]*$/, ''); }
+        m.sections.push({ n: '9', h: '§9  Technical reference', body: '', reference: decls.map((d) => d.code) });
+      }
+      const err = m.sections.find((x) => x.n === '8');
+      if (err) {
+        const codes = new Set(catalogueErrors(decls, m.covers).split('\n').filter((c) => /^[EVR]-/.test(c)));
+        for (const c of String(err.body || '').match(/\b[EVR]-[A-Z]+-\d{4}\b/g) || []) codes.add(c);
+        err.errors = [...codes].sort();
+        err.body = stripCodeSentences(err.body);
       }
     }
   }
+  const bodyOf = (b) => (Array.isArray(b) ? b.join('\n') : String(b == null ? '' : b));
   function registerAutoManuals() {
-    compactStaticManuals();
     completeMemberText();
     let n = 0;
     for (const decl of O.catalog.list()) {

@@ -8,7 +8,7 @@ probe({ file: __filename, log: 'guided-h1-geometry-walk' }, async (h) => {
   const info = await page.evaluate(() => {
     const R = H.C.R_FLOOR, L = 2 * Math.PI * R, posts = [];
     for (const sg of H.ring.signs) {
-      if (sg.site !== 'exit-board' && sg.site !== 'signpost-end') continue;
+      if ((sg.site !== 'exit-board' && sg.site !== 'signpost-end') || sg.mount !== 'posts') continue;
       const c = H.geo.toCyl(sg.pos);
       posts.push({ site: sg.site, label: sg.label, s: ((c.theta * R) % L + L) % L, y: c.y, w: sg.w, n: sg.n });
     }
@@ -55,5 +55,6 @@ probe({ file: __filename, log: 'guided-h1-geometry-walk' }, async (h) => {
     const a = await page.evaluate(() => ({ grounded: H.player.grounded, rho: H.geo.toCyl(H.player.pos).rho }));
     h.check(`${b.site} "${b.label}": player still grounded on the deck afterwards`, a.grounded && Math.abs(a.rho - 1675) < 0.6, a);
   }
-  h.check('board geometry was found on the exit and the Sector 1 lanes', boards.some((b) => b.site === 'exit-board') && boards.some((b) => b.site === 'signpost-end'), boards.length);
+  // Note: F5 removed the standalone posts; the exit plates ride on the portal canopy (mount beam) and carry no collider, so no post may remain.
+  h.check('no standalone sign posts remain (exit plates are canopy-mounted)', boards.length === 0, boards.length);
 });

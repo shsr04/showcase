@@ -6,27 +6,12 @@ const { INCIDENT_T, EPOCH_HOUR, IMPACT_CLOCK } = require('./lib/opening.cjs');
 const graph = require('./lib/source-graph.cjs').sourceGraph('public/endurance/index.html');
 const html = graph.map(asset => asset.source).join('\n');
 
+// Note: E4 removed records.ops.wayfinding, the only holder of the other readable addresses; arch re-publishes them through directories/labels (F2) and owns their check.
 const required = [
   ['Operations address', 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE'],
-  ['Operations documentation address', 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / BRIEFING / OPERATIONS DOCUMENTATION TERMINAL'],
-  ['Flight Director address', 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / FLIGHT DIRECTOR / FLIGHT DIRECTOR CONSOLE'],
-  ['Comms address', 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / COMMS / COMMS PROGRAMMING TERMINAL'],
-  ['Sector Computers address', 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / SECTOR COMPUTERS / SECTOR COMPUTERS TERMINAL'],
-  ['Thermal DOC address', 'POWER · SECTOR 4 : RING DECK / MACHINE HALL 1 / CONTROL ROOM 1 / THERMAL PLANT PROGRAMMING TERMINAL · THERMAL DOC · THERMAL STATION'],
-  ['Home Core address key', 'FUNCTION · SECTOR : LEVEL / FACILITY / ROOM / TERMINAL'],
-  ['Garden address', 'GARDEN · SHARED LEVEL / EXISTING SPOKE LIFT / GARDEN STOP / KIOSK EXIT / PATHS / GREAT FOUNTAIN'],
-  ['Observatory address', 'LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / OBSERVATORY PROGRAMMING TERMINAL'],
   ['Stores address', 'HYDROPONICS · SECTOR 3 : RING DECK / AQUAPONICS & STORES / OFFICE / STORES'],
-  ['Deck −2 address', 'FABRICATION · SECTOR 6 : DECK −2 / SPARES VAULT / RECEIVING · RFID / STORES TERMINAL'],
   ['Deck −2 entry route', 'ENTRY VIA: RING DECK / SECTOR 6 / SPARES VAULT · DECK −2 ↓'],
-  ['Fabrication address', 'FABRICATION · SECTOR 6 : RING DECK / FABRICATION HALL / FABRICATION HALL / ROBOTICS PROGRAMMING TERMINAL'],
-  ['Power Conditioning address', 'POWER · SECTOR 4 : RING DECK / POWER CONDITIONING / POWER CONTROL / POWER DOCUMENTATION TERMINAL'],
-  ['Hull Access address', 'FABRICATION · SECTOR 6 : RING DECK / HULL ACCESS / LOCK CONTROL / HULL ACCESS PROGRAMMING TERMINAL'],
-  ['Hull service door approach', 'NOT A HUMAN ROUTE TO THE LINK SLOTS'],
   ['Science Offices address', 'LABS · SECTOR 2 : RING DECK / SCIENCE WING / SCIENCE OFFICES / INFO LABS'],
-  ['Medical address', 'CREW & OPS · SECTOR 1 : HOME CORE / MEDICAL CENTRE / COUNSELING / MEDICAL RECORDS TERMINAL'],
-  ['Medical entry', 'ENTRY VIA: HOME CORE LEVEL · CONNECTED HOME CORE HALL / MEDICAL ENTRANCE'],
-  ['Haven A address', 'CREW & OPS · SECTOR 1 : HOME CORE / HAVEN A / SHELTER COMMONS / HAVEN A RECORDS TERMINAL'],
   ['Haven D address', 'POWER · SECTOR 4 : DECK −2 / HAVEN D / ALT OPS / ALTERNATE OPS CONSOLE'],
   ['Haven D entry route', 'ENTRY VIA: RING DECK / SECTOR 4 / HAVEN D · ALT OPS ↓'],
   ['provenance labels', 'CONSULT AT:'],
@@ -62,9 +47,8 @@ assert.ok(newAttemptStart >= 0 && newAttemptEnd > newAttemptStart, 'new-attempt 
 const newAttempt = html.slice(newAttemptStart, newAttemptEnd);
 assert.match(newAttempt, /H\.simThread\.restart/, 'new attempts must restart the simulation worker in place');
 assert.doesNotMatch(newAttempt, /location\.reload\s*\(/, 'new-attempt handling must not reload the scene and textures');
-// Note: E-008 removed the debris report; the surviving wayfinding record keeps the opening event clock stamp D214 10:05.
-const wayfStart = html.indexOf("id: 'records.ops.wayfinding'");
-assert.ok(wayfStart >= 0 && /provenance:[^\n]*t: at\(214, 10, 5\)/.test(html.slice(wayfStart, wayfStart + 900)), 'the wayfinding record must match the opening event clock');
+// Note: E4 removed the wayfinding and debris-report records.
+assert.ok(!html.includes('records.ops.wayfinding'), 'bundle must not contain the removed records.ops.wayfinding');
 
 assert.match(html, /H\.url\.get\('place'\)\s*\|\|\s*'home-cabin'/);
 assert.match(html, /H\.ops\.advance\(remaining,\s*Math\.ceil\(remaining\s*\/\s*H\.ops\.clock\.DT\)\s*\+\s*2\)/);
@@ -76,8 +60,8 @@ assert.ok(!overview.includes('records.ops.active_debris_report'), 'Operations ov
 // Note: E-008 removed the debris report record from the whole bundle, not only from the overview.
 assert.ok(!html.includes('records.ops.active_debris_report'), 'bundle must not contain the removed records.ops.active_debris_report');
 assert.match(overview, /overviewData\(t\)/, 'Operations overview must render the shared live snapshot');
-assert.match(overview, /data\.active/, 'Operations overview must render active C&W faults');
-assert.match(overview, /data\.runs/, 'Operations overview must render current work from real runs');
+assert.match(overview, /workRowsFor\(t/, 'Operations overview must render current work from the shared work model');
+assert.match(overview, /faultData\(t\)/, 'Operations overview must render the shared fault model (active faults independent of acknowledgement)');
 assert.match(overview, /Recent C&W history/, 'Operations overview must retain timestamped C&W history');
 assert.match(html, /read\('cw\.active', \[\]\)/, 'Operations live snapshot must read worker-authoritative active faults');
 assert.match(html, /read\('cw\.history', \[30\]\)/, 'Operations live snapshot must read worker-authoritative C&W history');

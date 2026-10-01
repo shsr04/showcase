@@ -118,6 +118,8 @@ window.__halcyonFile = "95-ops-controls.js";
   ] }));
   // Note: lighting circuits without a board of their own stand on the first board so no member is left out.
   for (const l of LIGHTS) if (!BOARDS.includes(lightBoard(l)) && BOARD_STATIONS[0]) BOARD_STATIONS[0].controls.push(lightSel(l));
+  // Note: F4: the board of the power terminal's own sector is placed first, so it stands nearest to that terminal (the ids and controls are unchanged).
+  { const pt = OPS.term && OPS.term.get ? OPS.term.get('term.power.prog') : null, own = pt ? 'station.board.s' + ((pt.sector | 0) + 1) : null, bi = BOARD_STATIONS.findIndex((b) => b.id === own); if (bi > 0) BOARD_STATIONS.unshift(...BOARD_STATIONS.splice(bi, 1)); }
   // Note: per-loop thermal service column: RESTORE CONFIG, COOLANT TOP-UP, NH3 ISOLATE (null = empty cell where a loop has no ammonia line).
   const LOOPS = eqOf('THM_LOOP').map((l) => l.slice(13));
   const NH3 = eqOf('THM_NH3');
@@ -152,9 +154,11 @@ window.__halcyonFile = "95-ops-controls.js";
       B('comms.receiver_b.receive_button', 'RECEIVE|NEXT CONTACT', 'Receiver B · receive next contact', 'ctl.comms', 'comms', 'green'),
       B('comms.receiver_b.hold_set_button', 'HOLD|FULL SET', 'Receiver B · hold full set', 'ctl.comms', 'comms', 'yellow'),
     ] },
-    { id: 'station.receiver_service', label: 'Receiver B service panel · robot jobs', anchor: 'term.robotics.prog', rows: 2, controls: [
+    { id: 'station.receiver_service', label: 'Receiver B service panel · robot jobs', anchor: 'term.robotics.prog', rows: 3, controls: [
       B('comms.receiver_b.repair_button', 'REPAIR · LINK B|MAIN', 'Receiver B · repair service link (main)', 'ctl.robotics', 'robotics', 'blue'),
       B('comms.receiver_b.repair_backup_button', 'REPAIR · LINK B2|BACKUP', 'Receiver B · repair service link B2 (backup)', 'ctl.robotics', 'robotics', 'blue'),
+      // Note: G9: one REPAIR control for every other registered control-link slot (A, C, D primary links); the control starts the installed binding of the slot.
+      ...Object.entries((OPS.services && OPS.services.SLOTS) || {}).filter(([, s]) => !s.legacyBinding && s.repairControl).map(([sid, s]) => B(s.repairControl, 'REPAIR · LINK ' + sid.replace(/^.*_/, '').toUpperCase() + '|' + String(s.role || 'link').toUpperCase(), 'Service connection ' + sid.replace(/^.*_/, '').toUpperCase() + ' · repair control link (' + (s.role || 'link') + ')', 'ctl.robotics', 'robotics', 'blue')),
       ...RADS.map((k) => B('robots.service_unit_a.inspect_radiator_' + k + '_button', 'INSPECT|RADIATOR ' + k.toUpperCase(), 'Service unit A · inspect radiator ' + k.toUpperCase(), 'ctl.robotics', 'robotics', 'white')),
       ...ROBOTS.filter((r) => r.startsWith('robots.service_unit_')).map((r) => robotStop(r, 'ctl.robotics', 'robotics')),
     ] },
@@ -241,6 +245,20 @@ window.__halcyonFile = "95-ops-controls.js";
   ];
   const DOC_OF = { thermal: 'doc.thermal', power: 'doc.power', lighting: 'doc.power', lifesupport: 'doc.lifesupport', radiation: 'doc.lifesupport', water: 'doc.water', garden: 'doc.garden', robotics: 'doc.robotics', fabrication: 'doc.robotics', science: 'doc.science', docking: 'doc.docking', comms: 'doc.ops', computers: 'doc.ops', transport: 'doc.ops', flight: 'doc.ops' };
   const PROG_OF = { thermal: 'term.thermal.prog', power: 'term.power.prog', lighting: 'term.power.prog', lifesupport: 'term.lifesupport.prog', radiation: 'term.lifesupport.prog', water: 'term.water.prog', garden: 'term.garden.prog', robotics: 'term.robotics.prog', fabrication: 'term.robotics.prog', science: 'term.science.prog', docking: 'term.docking.prog', comms: 'term.comms.prog', computers: 'term.computers.prog', transport: 'term.transport.prog', flight: 'term.flight.prog' };
+  // Note: F4 groups: a group fills whole plate columns, so REPAIR · LINK controls stand apart from INSPECT / STOP on the same panel (control ids and legends unchanged).
+  const GROUPS = { 'station.receiver_service': [(c) => /^REPAIR/.test(c.legend || '')] };
+  for (const st of STATIONS) {
+    const tests = GROUPS[st.id];
+    if (!tests) continue;
+    const used = new Set(), out = [];
+    for (const t of tests) {
+      const g = st.controls.filter((c) => c && !used.has(c) && t(c));
+      g.forEach((c) => used.add(c)); out.push(...g);
+      while (out.length % st.rows) out.push(null);
+    }
+    out.push(...st.controls.filter((c) => c && !used.has(c)));
+    st.controls = out;
+  }
   const ALL = new Map();
   const STN = new Map();
   for (const st of STATIONS) {
@@ -273,7 +291,7 @@ window.__halcyonFile = "95-ops-controls.js";
       const a = OPS.term.get(c.station.anchor);
       OPS.controls.add({
         id: c.id, label: c.label, kind: c.kind, values: c.kind === 'selector' ? c.values.slice() : undefined, initial: c.initial,
-        host: c.host, bus: c.station.bus, subsystem: c.sub, station: c.station.id, guard: !!c.guard, legend: c.legend.replace('|', ' · '),
+        host: c.host, bus: c.station.bus, subsystem: c.sub, station: c.station.id, guard: !!c.guard, legend: c.legend.replace('|', ' · '), legendLines: c.legend.split('|'),
         location: { area: a ? a.area : c.station.area || null, room: (a ? a.room + ' · ' : '') + c.station.label, pos: c.pos || null },
         powered: c.powered || c.station.powered || undefined,
         pos: c.pos || null, normal: c.normal || null, docTerminal: DOC_OF[c.sub] || null, progTerminal: PROG_OF[c.sub] || null,
@@ -339,15 +357,76 @@ window.__halcyonFile = "95-ops-controls.js";
     if (c.station.damaged || !(c.powered ? safe(c.powered, false) : stationPowered(c.station))) return 0;
     if (c.lamp) return safe(c.lamp, 0) || 0;
     if (c.kind !== 'button') return c.kind === 'selector' ? 0 : posOf(c) === 'on' ? 1 : 0;
-    // Note: default button lamp = its last press started work that is still active (the lamp is wired to the receiving controller's run relay).
-    const s = OPS.controls && OPS.controls.state(c.id);
-    const ev = s && s.last && OPS.events && OPS.events.get(s.last);
-    if (!ev || !ev.delivered) return 0;
-    for (const d of ev.delivered) {
-      const r = d.result && OPS.runs && OPS.runs.get ? safe(() => OPS.runs.get(d.result), null) : null;
-      if (r && !r.ended && r.status !== 'done' && r.status !== 'failed' && r.status !== 'stopped') return 1;
+    // Note: default button lamp follows the feedback model: steady while its work is active (run relay), pulsing only for a current blocked/failed press.
+    return statusOf(c).lamp;
+  }
+  // ------------------------------------------------------------ G4 feedback model (ready / accepted / busy / blocked / failed / completed), derived only from the control's last event and its runs
+  // Note: pulse is local presentation; viewing the work detail stops it but never acknowledges a C&W alarm.
+  const viewedAt = new Map();
+  const statusCache = new Map();
+  const RANK = { completed: 1, accepted: 2, blocked: 3, failed: 4, busy: 5 };
+  const reducedMotion = () => safe(() => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches, false);
+  const mkStatus = (state, text, o) => Object.assign({ state, text, lamp: 0, since: null, detail: '', event: null }, o || {});
+  const runActive = (r) => !!r && !r.ended && r.status !== 'done' && r.status !== 'failed' && r.status !== 'stopped';
+  const diagTitle = (code) => { const d = OPS.diag && OPS.diag.get ? safe(() => OPS.diag.get(code), null) : null; return d && d.title && d.title !== code ? d.title : code; };
+  const runOf = (id) => (id && OPS.runs && OPS.runs.get ? safe(() => OPS.runs.get(id), null) : null);
+  function computeStatus(c) {
+    if (c.station.damaged) return mkStatus('blocked', 'Out of order', { detail: 'The panel is damaged; contacts deliver nothing.' });
+    if (!(c.powered ? safe(c.powered, false) : stationPowered(c.station))) return mkStatus('blocked', 'No supply', { detail: 'The panel has no supply.' });
+    const s = OPS.controls && OPS.controls.state ? OPS.controls.state(c.id) : null;
+    const ev = s && s.last && OPS.events && OPS.events.get ? OPS.events.get(s.last) : null;
+    if (!ev) return mkStatus('ready', 'Ready');
+    const fmt = (t) => OPS.clock.fmt(t);
+    const pulse = viewedAt.get(c.id) === ev.id ? 0 : reducedMotion() ? 1 : 2;
+    const base = { since: ev.t, event: ev.id };
+    const idle = (why) => mkStatus('ready', 'Ready', Object.assign({ detail: why }, base));
+    if (ev.status === 'undelivered') {
+      const cur = !(OPS.equip.alive && OPS.equip.alive(c.id)) || !!(c.host && OPS.net && OPS.net.reachable && !OPS.net.reachable(c.id, c.host));
+      return cur ? mkStatus('blocked', 'Blocked: ' + (ev.reason || 'not delivered'), Object.assign({ lamp: pulse, detail: 'Press at ' + fmt(ev.t) + ' was not delivered.' }, base)) : idle('Press at ' + fmt(ev.t) + ' was not delivered (' + (ev.reason || '—') + '); the cause has cleared.');
     }
-    return 0;
+    if (ev.status === 'rejected') return mkStatus('failed', 'Failed: ' + (ev.reason || 'rejected'), Object.assign({ lamp: pulse, detail: diagTitle(ev.reason) }, base));
+    if (ev.status === 'no-receiver') {
+      const none = !(OPS.events.subscribers && OPS.events.subscribers(c.id, '*').some((x) => x.kind !== 'native'));
+      return none ? mkStatus('blocked', 'Blocked: no binding installed', Object.assign({ lamp: pulse, detail: 'Press at ' + fmt(ev.t) + ' started nothing.' }, base)) : idle('Press at ' + fmt(ev.t) + ' found no binding; one is installed now.');
+    }
+    let best = null;
+    const take = (st) => { if (!best || RANK[st.state] > RANK[best.state]) best = st; };
+    const ofRun = (run, late) => {
+      const ended = fmt(run.ended === null || run.ended === undefined ? ev.t : run.ended);
+      if (runActive(run)) return mkStatus('busy', 'Busy: ' + run.id, Object.assign({ lamp: 1, detail: late ? 'Press at ' + fmt(ev.t) + ' was not accepted while ' + run.id + ' is active.' : 'Work ' + run.id + ' is running.' }, base));
+      if (run.status === 'done') return mkStatus('completed', 'Completed ' + ended, Object.assign({ detail: 'Run ' + run.id + ' ended normally.' }, base));
+      if (run.status === 'stopped') return mkStatus('failed', 'Stopped ' + ended, Object.assign({ detail: 'Run ' + run.id + ' was stopped.' }, base));
+      return mkStatus('failed', 'Failed: ' + ((run.diag && run.diag.code) || run.status), Object.assign({ lamp: pulse, detail: 'Run ' + run.id + (run.diag && run.diag.detail ? ' · ' + run.diag.detail : '') }, base));
+    };
+    for (const d of ev.delivered || []) {
+      const note = String(d.result === null || d.result === undefined ? '' : d.result);
+      if (d.error) {
+        const m = /(\S+) active/.exec(note), act = m ? runOf(m[1]) : null;
+        // Note: a press refused because work was active reports that work, even after it ended.
+        if (d.error === 'R-RUN-0006') { if (act) take(ofRun(act, true)); continue; }
+        take(mkStatus('blocked', 'Blocked: ' + diagTitle(d.error), Object.assign({ lamp: pulse, detail: d.error + (note ? ' · ' + note : '') }, base)));
+        continue;
+      }
+      const run = runOf(d.result);
+      if (run) { take(ofRun(run, false)); continue; }
+      const q = /behind (\S+)/.exec(note), qr = q ? runOf(q[1]) : null;
+      if (/^(queued|ignored)/.test(note) && runActive(qr)) take(mkStatus('busy', 'Busy: ' + qr.id, Object.assign({ lamp: 1, detail: note }, base)));
+      else take(mkStatus('accepted', 'Accepted ' + fmt(ev.t), Object.assign({ detail: note || 'Delivered; no run was started.' }, base)));
+    }
+    if (!best) best = mkStatus('accepted', 'Accepted ' + fmt(ev.t), Object.assign({ detail: 'Delivered.' }, base));
+    // Note: a bare acceptance fades to Ready after 30 s; completed and failed stay until the next press.
+    if (best.state === 'accepted' && OPS.clock.t - ev.t > 30) return idle(best.text + '. ' + best.detail);
+    return best;
+  }
+  // Note: cached per simulation time and viewed marker, so sampling many plates stays cheap.
+  function statusOf(c) {
+    const s0 = OPS.controls && OPS.controls.state ? OPS.controls.state(c.id) : null;
+    const k = OPS.clock.t + '|' + (viewedAt.get(c.id) || '') + '|' + (s0 && s0.last || '') + '|' + (s0 ? s0.count : '');
+    const hit = statusCache.get(c.id);
+    if (hit && hit.k === k) return hit.st;
+    const st = computeStatus(c);
+    statusCache.set(c.id, { k, st });
+    return st;
   }
   function stationPowered(st) {
     if (st.powered) return !!safe(st.powered, false);
@@ -359,12 +438,16 @@ window.__halcyonFile = "95-ops-controls.js";
     list: () => [...ALL.values()].filter((c) => !c.missing).map((c) => ({ id: c.id, kind: c.kind, station: c.station.id, label: c.label, values: c.values || null, guard: !!c.guard, pos: c.pos || null, foreign: !!c.foreign, adopted: !!c.adopt })),
     operate,
     lamp: (id) => { const c = ALL.get(id); return c ? lampOf(c) : null; },
+    // Note: G4: { state: ready|accepted|busy|blocked|failed|completed, text, lamp 0|1|2, since, detail, event } for any registered control, or null.
+    status: (id) => { const c = ALL.get(id); return c && !c.foreign && !c.missing ? Object.assign({}, statusOf(c)) : null; },
+    // Note: stops the local pulse of the control's current blocked/failed press; text stays; this is not a C&W acknowledgement.
+    acknowledgeView(id) { const c = ALL.get(id); const s = c && OPS.controls && OPS.controls.state(id); if (s && s.last) { viewedAt.set(id, s.last); statusCache.delete(id); } return !!(s && s.last); },
     guardOpen: (id) => guardUntil.get(id) > nowReal(),
     record(id) {
       const c = ALL.get(id);
       const r = OPS.controls && OPS.controls.record ? OPS.controls.record(id) : null;
       if (!c) return r;
-      return Object.assign({}, r || {}, { station: c.station.id, stationLabel: c.station.label, anchor: c.station.anchor, legend: c.legend.replace('|', ' · '), values: c.values || null, guard: !!c.guard, lamp: lampOf(c), pos: c.pos || null });
+      return Object.assign({}, r || {}, { station: c.station.id, stationLabel: c.station.label, anchor: c.station.anchor, legend: c.legend.replace('|', ' · '), legendLines: c.legend.split('|'), values: c.values || null, guard: !!c.guard, lamp: lampOf(c), status: statusOf(c), pos: c.pos || null });
     },
     // Note: other owners may mark a station physically damaged (fire, debris); its contacts then deliver nothing and its lamps go dark.
     damage(stationId, dmg = true) { const s = STN.get(stationId); if (s) s.damaged = !!dmg; },
@@ -653,6 +736,8 @@ window.__halcyonFile = "95-ops-controls.js";
         dyn.push({ c, st, p });
       });
       mb.popTransform();
+      // Note: F4 header plate with the station name above the cabinet (not on fire call points).
+      if (st.style !== 'callpoint' && PZ === 'ring' && H.ringKit && H.ringKit.stationPlate) H.ringKit.stationPlate(mb, st, top);
       const ang = Math.atan2(st.n[0], -st.n[1]);
       H.phys.addObstacles(PZ, [{ type: 'box', s: st.s, y: st.y, hw: st.hw, hd: HD, angle: ang, hMax: top + 0.05, rho0: st.base, tag: 'ops-controls' }]);
       for (const c of st.controls) {
@@ -726,6 +811,9 @@ window.__halcyonFile = "95-ops-controls.js";
       ctx.fillText(l1, cx, cy - 0.066 * sy);
       ctx.fillStyle = S.dim; ctx.font = `500 ${Math.round(0.014 * sy)}px ${S.sans}`;
       if (l2) ctx.fillText(l2, cx, cy + 0.07 * sy);
+      // Note: G4: a push-button shows its persistent state word between lamp ring and legend; other controls list it in the bottom strip.
+      const sw = on && c.kind === 'button' ? STATUS_WORD[(view.stat.get(c.id) || {}).state] : null;
+      if (sw) { ctx.fillStyle = STATUS_INK[view.stat.get(c.id).state]; ctx.font = `700 ${Math.round(0.011 * sy)}px ${S.mono}`; ctx.fillText(sw, cx, cy + 0.05 * sy); }
       const lamp = on ? view.lamp.get(c.id) || 0 : 0;
       const lit = lamp === 1 || (lamp === 2 && Math.floor(H.time.real * 2) % 2 === 0);
       ctx.lineWidth = Math.max(2, 0.004 * sx);
@@ -745,10 +833,22 @@ window.__halcyonFile = "95-ops-controls.js";
     });
     ctx.fillStyle = S.dim; ctx.font = `500 ${Math.round(0.011 * sy)}px ${S.mono}`; ctx.textAlign = 'left';
     ctx.fillText(st.label.toUpperCase(), 0.012 * sx, h - 0.012 * sy);
+    // Note: G4 strip: the worst non-ready control with its full status text, right-aligned; dropped when it would overlap the station label.
+    let worst = null;
+    if (on) for (const c of st.controls) { const q = view.stat.get(c.id); if (q && q.state !== 'ready' && q.state !== 'accepted' && (!worst || RANK[q.state] > RANK[worst.q.state])) worst = { c, q }; }
+    if (worst) {
+      const txt = (worst.c.legend.split('|')[1] || worst.c.legend.split('|')[0]) + ': ' + worst.q.text;
+      const lw = ctx.measureText(st.label.toUpperCase()).width;
+      ctx.textAlign = 'right'; ctx.fillStyle = STATUS_INK[worst.q.state];
+      if (lw + ctx.measureText(txt.toUpperCase()).width + 0.04 * sx < w) ctx.fillText(txt.toUpperCase(), w - 0.012 * sx, h - 0.012 * sy);
+      ctx.textAlign = 'left';
+    }
   }
 
   // ------------------------------------------------------------ view state (lamps sampled at 4 Hz real time; plates redraw on change)
-  const view = { lamp: new Map(), next: 0 };
+  const view = { lamp: new Map(), stat: new Map(), next: 0 };
+  const STATUS_WORD = { accepted: 'ACCEPTED', busy: 'BUSY', blocked: 'BLOCKED', failed: 'FAILED', completed: 'DONE' };
+  const STATUS_INK = { accepted: '#5d656c', busy: '#d4570d', blocked: '#b3261e', failed: '#b3261e', completed: '#2e6b3a' };
   function sampleLamps(force) {
     const t = nowReal();
     if (!force && t < view.next) return;
@@ -758,7 +858,14 @@ window.__halcyonFile = "95-ops-controls.js";
       if (!st.pos) continue;
       if (!force && eye && v3.distSq(eye, st.pos) > 30 * 30) continue;
       let changed = false;
-      for (const c of st.controls) { const l = lampOf(c); if (view.lamp.get(c.id) !== l) { view.lamp.set(c.id, l); changed = true; } }
+      for (const c of st.controls) {
+        const l = lampOf(c);
+        if (view.lamp.get(c.id) !== l) { view.lamp.set(c.id, l); changed = true; }
+        // Note: the status text is part of the plate; a changed word or time redraws it.
+        if (c.foreign || c.missing) continue;
+        const q = statusOf(c), o = view.stat.get(c.id);
+        if (!o || o.text !== q.text || o.state !== q.state) { view.stat.set(c.id, q); changed = true; }
+      }
       if (changed && st.panel) st.panel.lastDraw = -1e9;
     }
   }
