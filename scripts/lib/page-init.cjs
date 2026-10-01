@@ -52,8 +52,10 @@ module.exports = function PAGE_INIT(opts) {
         if (message && message.type === 'jump') probe.jumps.push(message.seconds);
         if (message && message.type === 'advance') probe.advances.push(message.dt);
         if (message && message.type === 'frame-advance') rec.fa++;
-        if (message && message.requestId) rec.req.add(message.requestId);
-        return post(message, transfer);
+        // Attention: the id is counted only if the native post succeeds; a DataCloneError would otherwise leave it pending forever.
+        const id = message && message.requestId;
+        if (id) rec.req.add(id);
+        try { return post(message, transfer); } catch (e) { if (id) rec.req.delete(id); throw e; }
       };
       super.addEventListener('message', (event) => {
         const d = event.data || {};

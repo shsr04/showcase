@@ -28,7 +28,10 @@ exports.install = (page) => page.evaluate(() => {
     const wall0 = F.realNow(), game0 = W.frames;
     let i = 0, last = cur(), lastF = 0, side = 1;
     X.key('KeyW', true);
+    // Note: wall-clock cap so a stuck barrier fails the walk instead of running for hours.
+    const maxWall = (o.maxWallSec || (maxSec / speed) * 1.5 + 120) * 1000;
     while (i < wps.length && W.frames / 60 < maxSec + game0 / 60) {
+      if (F.realNow() - wall0 > maxWall) { X.key('KeyW', false); res.ok = false; res.failed = 'wall-cap'; res.end = W.cur(); res.t1 = H.ops.clock.t; res.wall = (F.realNow() - wall0) / 1000; res.jumps = res.jumps || []; res.falls = res.falls || []; res.gameSec = r2(res.frames / 60); return res; }
       const q = cur(), wp = wps[i];
       const ds = wrapD(wp.s - q.s), dy = wp.y - q.y, d = Math.hypot(ds, dy);
       if (d < (wp.tol || 0.6)) { res.reached.push({ label: wp.label || i, at: W.cur(), gameT: r2(H.ops.clock.t), frames: res.frames, doors: doorsNear(6).slice(0, 3) }); i++; continue; }

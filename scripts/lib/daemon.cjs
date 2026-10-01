@@ -83,7 +83,7 @@ async function main() {
         }
         if (msg.op === 'run') {
           // Note: GUIDED_* overrides are process-wide here, so a run with different ones is refused and the client runs it in-process.
-          if (JSON.stringify(msg.env || {}) !== env0) return send({ type: 'done', code: null, refused: 'GUIDED_* environment differs from the daemon' });
+          if (JSON.stringify(harness.pick(msg.env || {})) !== env0) return send({ type: 'done', code: null, refused: 'GUIDED_* environment differs from the daemon' });
           running++;
           const t0 = Date.now();
           try {

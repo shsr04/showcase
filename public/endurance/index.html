@@ -11804,7 +11804,8 @@ bool ring_inBuilding(float s, float y, float hgt) {
     const lpp = geo.cyl(wrapS(U(26)) / R, -11.8, FR - 1.7);
     mountPanel(mb, lp, { pos: lpp, normal: [0, 1, 0], width: 3.2, mount: 'wall', wallGap: 0.05, site: 'core-planet', label: 'CALLIOPE-3 TODAY' });
     const cst = H.panel.create(512, 288, statusDraw('Haven A · Home Core', 'core', true));
-    const csp = geo.cyl(wrapS(U(-32)) / R, -12.81, FR - 1.7);
+    // Note: raised 0.4 m so the Haven A shelter cabinet (1.5 m tall) beside the console no longer hides its lower edge.
+    const csp = geo.cyl(wrapS(U(-32)) / R, -12.81, FR - 2.1);
     mountPanel(mb, cst, { pos: csp, normal: [0, 1, 0], width: 1.8, mount: 'wall', wallGap: 0.04, site: 'core-status', label: 'HAVEN A' });
     // Note: haven screens on the shelter commons wall (research: dose, shelter readiness, family messages, ship day).
     if (KIT) [['checklist', -56], ['messages', -52.8], ['daynight', -49.6], ['dose', -46.4]].forEach(([n, u]) => kitAdd('monitorWall', U(u), -12.85, 1.6, 'y+', { w: 1.3, h: 0.73, area: 'haven', layout: layoutIdx('haven', n) }, FR));
@@ -14078,15 +14079,10 @@ window.__halcyonFile = "36-screens.js";
     }
     dot(cx, cy, 18, P.bg); ring(cx, cy, 18, P.rule, 1);
     for (let k = 0; k < 6; k++) { const th = C.SPOKE_THETA[k]; dot(cx + Math.cos(th) * R0, cy - Math.sin(th) * R0, 6, P.acc); text(C.SPOKE_LABELS[k], cx + Math.cos(th) * R0, cy - Math.sin(th) * R0 + 3, 7, '#fff', 700, 'center'); }
-    card(160, 30, 190, 164, 'FIND OPERATIONS · SPOKE A');
-    text('CREW & OPS · SECTOR 1', 168, 58, 7, P.acc, 700, 'left', true);
-    text('RING DECK / OPERATIONS CENTRE', 168, 76, 6.4, P.ink, 600, 'left', true);
-    text('/ OPERATIONS / OPERATIONS CENTRE', 168, 91, 6.1, P.ink, 600, 'left', true);
-    text('CONSOLE', 168, 106, 6.4, P.ink, 600, 'left', true);
-    text('First pair = area and sector.', 168, 132, 5.8, P.dim, 500, 'left', true);
-    text('Slashes narrow the location.', 168, 144, 5.8, P.dim, 500, 'left', true);
-    text('Follow spoke arrows as you walk.', 168, 156, 5.8, P.dim, 500, 'left', true);
-    text('HOME CORE · PORTAL LIFTS', 168, 180, 5.6, P.dim, 600, 'left', true);
+    // Note: general six-sector program list as in the original directory, plus one Operations row.
+    C.SEGMENT_PROGRAMS.forEach((p, i) => { const y = 34 + i * 21; text(String(i + 1), 164, y + 4, 12, P.acc, 300, 'left', true); text(p.toUpperCase(), 182, y, 7.3, P.ink, 600); text('SPOKE ' + C.SPOKE_LABELS[i] + ' → ' + C.SPOKE_LABELS[(i + 1) % 6], 182, y + 9, 6.1, P.dim, 500); });
+    text('OPS', 164, 34 + 6 * 21 + 3, 8, P.acc, 700, 'left', true); text('OPERATIONS CENTRE', 182, 34 + 6 * 21, 7.3, P.ink, 600); text('SECTOR 1 · SPOKE A · RING DECK', 182, 34 + 6 * 21 + 9, 6.1, P.dim, 500);
+    foot('HOME CORE BELOW SECTOR 1 · PORTAL LIFTS');
   });
   L('lobby', 'status', 0.5, false, (w, h) => {
     head('Station status');
@@ -44278,7 +44274,6 @@ window.__halcyonFile = "87-ops-ui.js";
       main.appendChild(el('div', { class: 'card', style: 'border-left: 4px solid #c28a00; margin-bottom: 12px' },
         el('div', { class: 'mono', style: 'font-weight:700; color:#8b6100' }, `${CW_CLS[selected.cls] || String(selected.cls || 'FAULT').toUpperCase()} · ${selected.acked ? 'ACKNOWLEDGED' : 'UNACKNOWLEDGED'} · ANNUNCIATION ACTIVE`),
         el('div', { style: 'margin-top:6px' }, selected.title || selected.code || selected.id),
-        selected.cond ? el('div', { class: 'dim', style: 'margin-top:4px' }, String(selected.cond)) : null,
         el('div', { class: 'dim mono', style: 'margin-top:4px' }, selected.cond ? 'CURRENT CONDITION PRESENT' : 'NO CONTINUOUS CONDITION REPORTED'),
         el('div', { class: 'dim mono', style: 'margin-top:4px' }, `${selected.where || 'Location not reported'} · SOURCE ${selected.src || 'Unknown'} · OBSERVED ${fmtT(selected.t)}`)));
     }
@@ -44367,7 +44362,7 @@ window.__halcyonFile = "87-ops-ui.js";
     main.scrollTop = keep;
   };
 
-  // -- shared read-only Work rows: event → installed binding → caller run → entry operation → robot observation.
+  // Note: shared read-only Work rows: event → installed binding → caller run → entry operation → robot observation.
   function workRowsFor(t, data) {
     if (!data || !Array.isArray(data.runs)) return null;
     const runs = data.runs, operations = Array.isArray(data.operations) ? data.operations : [];
@@ -48473,8 +48468,7 @@ window.__halcyonFile = "90-ops-cw.js";
     const flash = list.some((x) => x.cls === a.cls && !x.acked);
     const label = DEF[a.code] ? DEF[a.code].label : a.code;
     const more = list.length - 1;
-    const response = list.some((x) => x.code === 'IMPACT' || x.code === 'TRIP') ? ' · REPORT: OPS · SPOKE A' : '';
-    return { cls: a.cls, flash, id: a.id, text: CLS_TEXT[a.cls] + ' · ' + label + (a.where ? ' · ' + a.where : '') + response, title: a.title, count: list.length, more, unacked: list.filter((x) => !x.acked).length };
+    return { cls: a.cls, flash, id: a.id, text: CLS_TEXT[a.cls] + ' · ' + label + (a.where ? ' · ' + a.where : ''), title: a.title, count: list.length, more, unacked: list.filter((x) => !x.acked).length };
   }
   // Note: true while an emergency is annunciated for either compartment a gate bounds (gate door lamps flash red).
   function gateEmergency(gi) {
@@ -55889,7 +55883,7 @@ window.__halcyonFile = "94-ops-campaign.js";
         '',
         'Prepare and Save observation or receiver programs at their existing specialist terminals before you travel here.',
         '',
-        'Use the existing HAVEN A · SHELTER control at the shelter door. Installed refuge rules handle the automatic closure and services.',
+        'Use the existing HAVEN A · SHELTER control beside the Haven A routine console. Installed refuge rules handle the automatic closure and services.',
         'After the event, use the existing HAVEN A · RELEASE control only when its procedure reports a safe ring dose rate.',
         '',
         'ADDRESS: CREW & OPS · SECTOR 1 : HOME CORE / HOME CORE / SHELTER COMMONS / HAVEN A INFO',
@@ -57085,7 +57079,8 @@ window.__halcyonFile = "95-ops-controls.js";
       SW('lighting.crop_bays.manual_switch', 'CROP LIGHTS|AUTO / MANUAL', 'Crop bay lights · manual switch', 'ctl.lighting', 'garden', 'off', { values: ['AUTO', 'MAN'] }),
       B('garden.crop_bays.care_button', 'CARE|ROUNDS', 'Garden care rounds', 'ctl.garden', 'garden', 'white'),
     ] },
-    { id: 'station.haven', label: 'Haven A shelter controls', anchor: 'term.ops.haven', rows: 1, controls: [
+    // Note: sideFirst -1 tries the console's east side first, because the decorative wall box west of it (u -45..-35) is not a physics obstacle.
+    { id: 'station.haven', label: 'Haven A shelter controls', anchor: 'term.ops.haven', rows: 1, sideFirst: -1, controls: [
       B('rad.refuge.home_core.shelter_button', 'HAVEN A|SHELTER', 'Haven A · shelter', 'ctl.lifesupport', 'radiation', 'yellow', { lamp: devLamp('rad.refuge.home_core', 'sealed', (v) => v === true) }),
       B('rad.refuge.home_core.release_button', 'HAVEN A|RELEASE', 'Haven A · release', 'ctl.lifesupport', 'radiation', 'green'),
       SEL('lighting.core.scene_selector', 'CORE LIGHTS|SCENE', 'Home Core lighting · scene selector', 'ctl.lighting', 'lighting', ['DAY', 'QUIET'], 'DAY'),
@@ -57385,7 +57380,7 @@ window.__halcyonFile = "95-ops-controls.js";
     const aHW = t.aHW;
     const cands = [];
     // Note: room walls are ~0.25 m obstacle boxes on the wall line; the cabinet stands 0.32 m (0.4 m) off that line like the consoles.
-    for (const d of [0.4, 0.75, 1.2, 1.8, 2.6, 3.5]) for (const sg of [1, -1]) for (const back of t.backs) {
+    for (const d of [0.4, 0.75, 1.2, 1.8, 2.6, 3.5]) for (const sg of st.sideFirst === -1 ? [-1, 1] : [1, -1]) for (const back of t.backs) {
       const off = sg * (aHW + hw + d);
       cands.push({ s: t.s + w[0] * off - n[0] * back, y: t.y + w[1] * off - n[1] * back, n: n.slice() });
     }
@@ -58433,7 +58428,7 @@ window.__halcyonFile = "99-main.js";
     // Note: the worker owns the clock; wait until it is ready before the fresh-world advance or the request can be lost in frame buffering.
     if (H.simThread && H.simThread.mode === 'worker' && H.simThread.start) {
       try { await H.simThread.start(); }
-      catch (_) { /* The simulation host records the worker error and restores main-thread authority. */ }
+      catch (_) { /* Note: the simulation host records the worker error and restores main-thread authority. */ }
     }
     await H.app.openRun();
     // Note: SHADER-FIX (Q19): deferred console screens/plates near the start view are built now, before the first frame (the rest follow after Ready).

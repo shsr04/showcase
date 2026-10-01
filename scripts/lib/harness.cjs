@@ -189,5 +189,6 @@ exports.probe = (meta, fn) => {
 };
 
 // Note: only GUIDED_* variables travel to the daemon (bundle, ledger and fixture overrides).
-const pick = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith('GUIDED_')));
+// Note: keys are sorted so equal GUIDED_* values compare equal in any insertion order.
+const pick = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith('GUIDED_')).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 exports.pick = pick;
