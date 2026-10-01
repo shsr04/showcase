@@ -23207,12 +23207,13 @@ H.ops = (() => {
   // ------------------------------------------------------------ world clock and tick phases
   // Note: one elapsed world-time basis; t = world seconds since the run epoch (1 s play = 1 s station). The ship day is 24 h.
   const clock = {
-    t: 0,
+    // Note: the clock boots at the former D214 10:00:00 epoch (t = -H.C.RUN_EPOCH_SHIFT_S); fresh worlds are pre-rolled silently to t=0 (E-005).
+    t: -H.C.RUN_EPOCH_SHIFT_S,
     DT: 0.25,
     acc: 0,
     tick: 0,
     // Note: the run epoch is D214 10:04:59 (10:00 + H.C.RUN_EPOCH_SHIFT_S); the opening debris event at world t=1 reads 10:05:00 and control starts at t=2, 10:05:01.
-    epochHour: 10 + 299 / 3600,
+    epochHour: 10 + H.C.RUN_EPOCH_SHIFT_S / 3600,
     epochDay: 214,
     shipHour() { return (((this.epochHour + this.t / 3600) % 24) + 24) % 24; },
     dayIndex() { return this.epochDay + Math.floor((this.epochHour * 3600 + this.t) / 86400); },
@@ -25872,7 +25873,8 @@ window.__halcyonFile = "82-ops-lang.js";
     const st = p.rule;
     if (!T || !st) return;
     const t = O.clock.t;
-    if (T.every) { const v = litValue({ type: 'DURATION', value: T.every }, {}); st.nextDue = t + (O.isQty(v) ? v.v : 60); }
+    // Note: a rule installed before the run starts (t <= 0) keeps its EVERY grid on the calendar epoch D214 10:00:00, so boot-installed cadences keep their ship-clock times after the E-004 shift.
+    if (T.every) { const v = litValue({ type: 'DURATION', value: T.every }, {}); const per = O.isQty(v) && v.v > 0 ? v.v : 60; st.nextDue = (t <= 0 ? Math.min(t, -H.C.RUN_EPOCH_SHIFT_S) : t) + per; while (st.nextDue <= t) st.nextDue += per; }
     if (T.at) { const now = O.clock.shipHour() * 3600; let dtS = (T.at.h * 3600 + T.at.mi * 60 - now + 86400) % 86400; if (dtS < 1) dtS += 86400; st.nextAt = t + dtS; }
   }
   function initState(p, ast, keep, reset) {
@@ -33552,7 +33554,8 @@ window.__halcyonFile = "83-ops-plant.js";
     for (const sid of ['power.store_a', 'power.store_b']) s.stores[sid] = { kWh: 0.9 * STORE_KWH, kw: 0, charge_limit: 95, priority: sid.endsWith('a') ? 1 : 2, cond: 1, T: 22 };
     for (const id of Object.keys(HOSTS)) s.hosts[id] = { ups: 1, cond: 1 };
     for (const k of Object.keys(LOOPS)) {
-      s.ctl['thermal.controller_' + k] = { pump_speed: 80, setpoint: 16, high_temp_trip: k === 'b' ? 48 : 60, trip_enabled: true, mode: 'regulate', config_source: k === 'b' ? 'records.thermal_loop_b.baseline' : 'records.thermal_loop_' + k + '.baseline', cond: 1, bootUntil: 0, restarts: 0 };
+      // Note: controllers count as booted at the clock boot (t = -H.C.RUN_EPOCH_SHIFT_S, E-005) so they regulate through the pre-roll.
+      s.ctl['thermal.controller_' + k] = { pump_speed: 80, setpoint: 16, high_temp_trip: k === 'b' ? 48 : 60, trip_enabled: true, mode: 'regulate', config_source: k === 'b' ? 'records.thermal_loop_b.baseline' : 'records.thermal_loop_' + k + '.baseline', cond: 1, bootUntil: -H.C.RUN_EPOCH_SHIFT_S, restarts: 0 };
       s.thermal[k] = { Ts: 16, Tr: 20, bypass: 0.5, vreq: 0.5, coolant: LOOPS[k].mass, flow: 0, Q: 0, qRad: 0, tripped: false, relief: false };
       s.radiators['thermal.radiator_' + k] = { cond: 1, leak: 0, leakLeft: 0, Tp: 18, punctures: 0 };
       s.pumps['thermal.pump_' + k] = { actual: 0.8, cmd: 80, local: 80, master: 'thermal.controller_' + k, stopped: false, hold: false, cond: 1, kW: LOOPS[k].pumpKW };
@@ -34620,6 +34623,8 @@ window.__halcyonFile = "84-ops-services.js";
   const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
   const now = () => O.clock.t;
   const DAY = 86400;
+  // Note: world time of the calendar epoch D214 10:00:00; historical stamps count whole days from it so they keep their calendar times after the E-004 shift.
+  const EPOCH0 = -H.C.RUN_EPOCH_SHIFT_S;
   const pct = (f) => O.qty('FRACTION', Math.round(f * 1000) / 10, '%');
   const degC = (c) => O.qty('TEMPERATURE', c, 'degC');
   const qv = (x, dim, unit) => (O.isQty(x) && x.q === dim ? O.qtyIn(x, unit) : typeof x === 'number' ? x : null);
@@ -35267,8 +35272,8 @@ window.__halcyonFile = "84-ops-services.js";
     },
   };
   const MODULE0 = {
-    'mod.link_b': { label: 'Control-link module B (installed)', spec: { class: 'CL-2', model: 'CLM-2 Rev B', connector: 'SC-12' }, slot: 'comms.service_connection_b', installedAt: -412 * DAY },
-    'mod.link_b2': { label: 'Control-link module B2 (installed, backup)', spec: { class: 'CL-2', model: 'CLM-2 Rev B', connector: 'SC-12' }, slot: 'comms.service_connection_b2', installedAt: -412 * DAY },
+    'mod.link_b': { label: 'Control-link module B (installed)', spec: { class: 'CL-2', model: 'CLM-2 Rev B', connector: 'SC-12' }, slot: 'comms.service_connection_b', installedAt: EPOCH0 - 412 * DAY },
+    'mod.link_b2': { label: 'Control-link module B2 (installed, backup)', spec: { class: 'CL-2', model: 'CLM-2 Rev B', connector: 'SC-12' }, slot: 'comms.service_connection_b2', installedAt: EPOCH0 - 412 * DAY },
   };
   const modAlive = (m) => { const st = S.modules[m]; return !!st && st.integrity > 0.2 && !st.fault; };
   function registerModule(mid) {
@@ -36335,7 +36340,7 @@ window.__halcyonFile = "84-ops-services.js";
     for (const r of O.records.list()) {
       if (!r.copies || !r.copies.length || r.replicate === false) continue;
       const born = r.provenance && typeof r.provenance.t === 'number' ? r.provenance.t : -1;
-      if (born < 0 && r.replicate !== true) continue;
+      if (born < EPOCH0 && r.replicate !== true) continue;
       const c = r.copies.find((x) => x.store === sid && x.ok !== false);
       if (!c || r.copies.some((x) => x.store === to && x.ok !== false)) continue;
       if (now() - (c.t || 0) < minAge) continue;
@@ -36929,7 +36934,7 @@ window.__halcyonFile = "84-ops-services.js";
   }
   function defFab() {
     for (const [id, J] of Object.entries(FAB_JOBS)) {
-      O.records.add({ id, type: 'FAB_JOB', title: J.title, category: 'config', data: { text: fabJobText(id), inputs: J.inputs, feed: J.feed, minutes: J.minutes, qaMinutes: J.qaMin, powerKW: J.kW, output: J.out }, copies: [], provenance: { source: 'fabrication job library', t: -800 * DAY, note: 'documented job' } });
+      O.records.add({ id, type: 'FAB_JOB', title: J.title, category: 'config', data: { text: fabJobText(id), inputs: J.inputs, feed: J.feed, minutes: J.minutes, qaMinutes: J.qaMin, powerKW: J.kW, output: J.out }, copies: [], provenance: { source: 'fabrication job library', t: EPOCH0 - 800 * DAY, note: 'documented job' } });
     }
     O.equip.add({
       id: FAB, label: 'Fabricator A', kind: 'fabricator', subsystem: 'fabrication', interfaces: [{ code: 'FAB_CTL', version: 1 }, { code: 'FAB_DRV', version: 1 }], host: 'ctl.fabrication',
@@ -37119,7 +37124,7 @@ window.__halcyonFile = "84-ops-services.js";
     S = freshState();
     for (const id of Object.keys(STOCK)) S.stock[id] = freshStockState(id);
     for (const [mid, m] of Object.entries(MODULE0)) S.modules[mid] = { label: m.label, spec: Object.assign({}, m.spec), integrity: 1, fault: false, slot: m.slot, stock: null, installedAt: m.installedAt };
-    for (const [sid, d] of Object.entries(SLOTS)) S.slots[sid] = { installed: d.initial, history: [{ t: MODULE0[d.initial] ? MODULE0[d.initial].installedAt : -400 * DAY, event: 'installed ' + d.initial + ' (factory installation record)', module: d.initial }] };
+    for (const [sid, d] of Object.entries(SLOTS)) S.slots[sid] = { installed: d.initial, history: [{ t: MODULE0[d.initial] ? MODULE0[d.initial].installedAt : EPOCH0 - 400 * DAY, event: 'installed ' + d.initial + ' (factory installation record)', module: d.initial }] };
     for (const id of Object.keys(ROBOTS)) S.robots[id] = freshRobot(id);
     S.rx = freshRx();
     S.dock = freshDock();
@@ -37801,7 +37806,7 @@ window.__halcyonFile = "85-ops-flight.js";
     R_ORBIT: C.PLANET_DIST,
     SUN_BETA: C.SUN_BETA,
     SUN_ANG: 0.00465,
-    // Note: PHASE0_DEG, RELAY_A0_DEG and GATEWAY_LON0_DEG are the former D214 10:00 values; they are rebased to world t=0 below (E-004).
+    // Note: PHASE0_DEG is the D214 10:00 value used at clock boot; RELAY_A0_DEG and GATEWAY_LON0_DEG are 10:00 values rebased to world t=0 below (E-004).
     PHASE0_DEG: 150,
     PLANET_ROT_S: 16 * 3600,
     // Note: relay A: low circular equatorial relay (1,600 km altitude); the equator is the planet XZ plane (spin axis +Y).
@@ -37942,7 +37947,6 @@ window.__halcyonFile = "85-ops-flight.js";
   const nRelay = Math.sqrt(P.MU / Math.pow(P.RELAY_R, 3));
   const wPlanet = TAU / P.PLANET_ROT_S;
   // Note: E-004: world t=0 now is D214 10:04:59, so the t=0 phases carry H.C.RUN_EPOCH_SHIFT_S of motion and orbit, eclipses, passes and windows keep their ship-clock times.
-  P.PHASE0_DEG += (V_ORBIT / P.R_ORBIT) * EPOCH_SHIFT_S * R2D;
   P.RELAY_A0_DEG += nRelay * EPOCH_SHIFT_S * R2D;
   P.GATEWAY_LON0_DEG += wPlanet * EPOCH_SHIFT_S * R2D;
   const relay = { alive: true, damage: 0 };
@@ -39909,7 +39913,8 @@ window.__halcyonFile = "85-ops-flight.js";
     order: 92,
     headless: true,
     init() {
-      initTrajectory(H.url.num('phase', P.PHASE0_DEG));
+      // Note: PHASE0_DEG is the 10:00 phase; the trajectory starts at the boot clock, which is 10:00 (t = -EPOCH_SHIFT_S) unless a save restores it.
+      initTrajectory(H.url.num('phase', P.PHASE0_DEG + (V_ORBIT / P.R_ORBIT) * (O.clock.t + EPOCH_SHIFT_S) * R2D));
       defineCatalogue();
       registerEquipment();
       attachAll();
@@ -51343,6 +51348,8 @@ window.__halcyonFile = "92-ops-damage.js";
   // Note: VAL-HULL: impact scatter uses a stream seeded from the hit (event, target, time), so the global ops RNG sequence is untouched and positions persist in the cell records.
   function spotRng(key) { let a = hash01(String(key))[0] * 4294967296 >>> 0; return { next() { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; } }; }
   let SPOT = null;
+  // Note: impact-spot seeds use the ship-clock second (world t + RUN_EPOCH_SHIFT_S, E-005) so the shifted epoch draws the same craters.
+  const spotT = () => now() + C.RUN_EPOCH_SHIFT_S;
   // Note: VAL-HULL: impact point inside hull cell k from the footprint Gaussian (truncated to the cell), in tube coordinates.
   function hullSpot(geo, k, thf, af, sig) {
     const R = SPOT || (SPOT = spotRng('hull'));
@@ -51377,7 +51384,7 @@ window.__halcyonFile = "92-ops-damage.js";
     const cs = u ? clamp(-(u[0] * nO[0] + u[1] * nO[1] + u[2] * nO[2]) / (Math.hypot(u[0], u[1], u[2]) || 1), 0.05, 1) : 1;
     const cell = (k) => { if (!rec.hcells[k]) rec.hcells[k] = { k, b: 0, w: 0, hole: 0, t: now() }; const c = rec.hcells[k]; if (!changed.some((x) => x[0] === k)) changed.push([k, hullCellState(c)]); return c; };
     const imps = [];
-    SPOT = spotRng((hit.event || '') + ':' + t.id + ':' + now() + ':' + fp.pos.join(','));
+    SPOT = spotRng((hit.event || '') + ':' + t.id + ':' + spotT() + ':' + fp.pos.join(','));
     for (const [k, n, lam] of allocate(t.geo, fp, sig, N)) {
       if (lam > best) { best = lam; centre = k; }
       if (n <= 0) continue;
@@ -51420,7 +51427,7 @@ window.__halcyonFile = "92-ops-damage.js";
     const cs = u ? clamp(-dot3(u, n0) / (Math.hypot(u[0], u[1], u[2]) || 1), 0.05, 1) : 1;
     const changed = [], imps = [];
     const cell = (k) => { if (!rec.hcells[k]) rec.hcells[k] = { k, b: 0, w: 0, hole: 0, t: now() }; const c = rec.hcells[k]; if (!changed.some((x) => x[0] === k)) changed.push([k, hullCellState(c)]); return c; };
-    const R = spotRng((hit.event || '') + ':' + t.id + ':' + now() + ':' + r3(p0).join(','));
+    const R = spotRng((hit.event || '') + ':' + t.id + ':' + spotT() + ':' + r3(p0).join(','));
     const spot = (k) => { const c = g.center(k), a = g.axis(k), n = c.normal, w = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]], x = (R.next() - 0.5) * 0.9 * g.cs[0], y = (R.next() - 0.5) * 0.9 * g.cs[1]; return g.proj([c.pos[0] + a[0] * x + w[0] * y, c.pos[1] + a[1] * x + w[1] * y, c.pos[2] + a[2] * x + w[2] * y]); };
     const load = (k, e, p) => { const im = loadHull(cell(k), e, v, rho, cs, 0, 0, W); if (im) { im.p = r3(p); im.n = r3(nOf(p)); imps.push(im); } };
     let centre = null, best = 0;
@@ -58270,7 +58277,7 @@ window.__halcyonFile = "99-main.js";
     }
     const view = forceFresh ? null : H.app.viewFromUrl();
     if (view) {
-      if (H.app.applyView(view)) { H.app.startView = view; return; }
+      if (H.app.applyView(view)) { H.app.startView = view; await openingAdvance(0); return; }
       H.warn('view link: no ground at ' + view.pos.join(','));
     }
     const want = forceFresh ? 'home-cabin' : H.url.get('place') || 'home-cabin';
@@ -58281,8 +58288,14 @@ window.__halcyonFile = "99-main.js";
     }
     H.player.teleport(p.pos, p.look);
     // Note: fresh story starts after the existing D214 10:05:00 debris event (world t=1); advance the authoritative simulation to t=2 (10:05:01), including its physical effects and annunciation.
-    if (H.ops && H.ops.clock.t < 2 && (forceFresh || (!rest && !view && (!H.url.get('place') || H.url.get('place') === 'home-cabin')))) {
-      const remaining = 2 - H.ops.clock.t;
+    const story = forceFresh || (!rest && !view && (!H.url.get('place') || H.url.get('place') === 'home-cabin'));
+    // Note: view links (?pos=, ?place=) start at t=0 with no opening; the pre-roll from the 10:00 boot clock still runs (E-004, E-005).
+    await openingAdvance(story ? 2 : rest ? -Infinity : 0);
+  }
+  // Note: advances the authoritative simulation silently from the boot clock to world t = goal (no-op when already there).
+  async function openingAdvance(goal) {
+    if (H.ops && H.ops.clock.t < goal) {
+      const remaining = goal - H.ops.clock.t;
       if (H.simThread && H.simThread.mode === 'worker') {
         await H.simThread.jump(remaining);
       } else {
@@ -58292,8 +58305,8 @@ window.__halcyonFile = "99-main.js";
         finally { if (H.ops.save) H.ops.save.hold = hold; }
       }
       // Note: the opening is complete only when the page mirror itself reads 2 s; a short remainder is advanced once more before control can be handed over.
-      for (let n = 0; n < 3 && H.ops.clock.t < 2 - 1e-6; n++) {
-        const left = 2 - H.ops.clock.t;
+      for (let n = 0; n < 3 && H.ops.clock.t < goal - 1e-6; n++) {
+        const left = goal - H.ops.clock.t;
         if (H.simThread && H.simThread.mode === 'worker') await H.simThread.jump(left);
         else H.ops.advance(left, Math.ceil(left / H.ops.clock.DT) + 2);
       }
