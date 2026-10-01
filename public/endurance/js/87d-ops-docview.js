@@ -25,10 +25,14 @@ window.__halcyonFile = "87d-ops-docview.js";
         return s || '—';
       }
       function rangeText(p) {
+        const span = (a) => plain(a[0]) + ' … ' + plain(a[1]);
         const r = p.range || p.recommended || p.limits;
         if (!r) return '';
-        if (Array.isArray(r)) return plain(r[0]) + ' … ' + plain(r[1]);
-        if (typeof r === 'object') return [r.min !== undefined ? 'min ' + plain(r.min) : '', r.max !== undefined ? 'max ' + plain(r.max) : '', r.note || ''].filter(Boolean).join(' · ');
+        if (Array.isArray(r)) return span(r);
+        if (typeof r === 'object') {
+          // Note: a catalogue range is {recommended, limits}; both stay visible.
+          return [r.recommended ? 'recommended ' + (Array.isArray(r.recommended) ? span(r.recommended) : plain(r.recommended)) : '', r.limits ? 'limits ' + (Array.isArray(r.limits) ? span(r.limits) : plain(r.limits)) : '', r.min !== undefined ? 'min ' + plain(r.min) : '', r.max !== undefined ? 'max ' + plain(r.max) : '', r.note || ''].filter(Boolean).join(' · ');
+        }
         return String(r);
       }
       function limitsText(p) {

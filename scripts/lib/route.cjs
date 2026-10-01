@@ -3,6 +3,10 @@
 const walk = require('./walk.cjs');
 
 // Note: waypoint tables in (s, y), copied from the removed guided-h1-route-probe.cjs (see git 7f1257b); SPORT is the Home Core portal arc position.
+// Note: Operations hall rows mirror 92-ops-damage.js YF = 15.5 and HALLS = [5.5, 10.5]: hall centre 15.5 + 8.0 = 23.5, hall back wall and door ring-door-11 at 26.0.
+const OPS_YF = 15.5, OPS_HALLS = [5.5, 10.5];
+const OPS_HALL_Y = OPS_YF + (OPS_HALLS[0] + OPS_HALLS[1]) / 2, OPS_DOOR_Y = OPS_YF + OPS_HALLS[1];
+exports.OPS_ANCHORS = { hallY: OPS_HALL_Y, doorY: OPS_DOOR_Y, roomY: OPS_DOOR_Y + 1.5 };
 exports.tables = (SPORT, A1) => ({
   cabinDoor: [{ s: SPORT - 28, y: 3.0, tol: 0.35, label: 'C-09 doorway' }],
   hallWest: [{ s: SPORT - 24, y: 0.0, tol: 1.0, label: 'Home Core hall west' }],
@@ -16,8 +20,8 @@ exports.tables = (SPORT, A1) => ({
   throughA1: [{ s: A1 - 12, y: -1.5, tol: 1.2, label: 'A1 beyond' }, { s: 135, y: -1.5, tol: 2, label: 'Sector 1 opposite Operations' }, { s: 104, y: 6, tol: 1.2, label: 'Operations facade approach' }],
   opsDoor: [{ s: 102, y: 12, tol: 0.9, label: 'Operations door (outside)' }],
   opsInside: [{ s: 102, y: 19, tol: 0.9, label: 'Operations door (inside)' }],
-  opsHall: [{ s: 102, y: 22.3, tol: 0.8, label: 'Operations hall' }, { s: 119.5, y: 22.3, tol: 0.9, label: 'hall before the OPERATIONS room door' }],
-  opsRoom: [{ s: 122, y: 26.0, tol: 0.7, label: 'OPERATIONS room (inside its door)' }],
+  opsHall: [{ s: 102, y: OPS_HALL_Y, tol: 0.8, label: 'Operations hall' }, { s: 119.5, y: OPS_HALL_Y, tol: 0.9, label: 'hall before the OPERATIONS room door' }],
+  opsRoom: [{ s: 122, y: OPS_DOOR_Y + 1.5, tol: 0.7, label: 'OPERATIONS room (inside its door)' }],
   medDoor: [{ s: SPORT + 50, y: 0, tol: 1.2, label: 'Medical door approach' }, { s: SPORT + 56, y: 0, tol: 1.0, label: 'through the Medical door' }],
   medHallA: [{ s: SPORT + 120 + 10.5 - 12, y: 0, tol: 1.5, label: 'Medical hall (portal corridor mouth ahead)' }],
   medHallB: [{ s: SPORT + 120 + 10.5, y: 2.5, tol: 0.8, label: 'Medical portal corridor entrance' }],

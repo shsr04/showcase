@@ -35,7 +35,7 @@ window.__halcyonFile = "83-ops-plant.js";
   const op = (params, result, doc, x) => Object.assign({ kind: 'op', params, result, doc }, x || {});
   const par = (type, required, doc, x) => Object.assign({ type, required, doc }, x || {});
   // Note: folded interfaces are documented under a canonical service page (A55); they carry no IF- manual id.
-  const FOLDED = new Set(['THM_CTL', 'THM_LOOP', 'PUMP_CTL', 'PWR_CB', 'PWR_BUS', 'PWR_STORE', 'PWR_CABLE']);
+  const FOLDED = new Set(['THM_CTL', 'THM_LOOP', 'PUMP_CTL', 'PWR_CB', 'PWR_BUS', 'PWR_STORE', 'PWR_CABLE', 'GATE_REL']);
   function iface(code, title, doc, members, refs) {
     return ops.catalog.define({ code, version: 1, title, doc, manual: FOLDED.has(code) ? null : MAN(code), manualRev: 1, owner: 'plant', refs: refs || [], members });
   }
@@ -68,6 +68,10 @@ window.__halcyonFile = "83-ops-plant.js";
     ['E-BND-0403', 'boundary drive unpowered', 'boundary controller', 'The boundary drive has no supply; it holds its present position.', ['circuit breaker open', 'bus not energised'], ['BOUNDARY-SERVICE §3', 'POWER-SERVICE §3']],
     ['E-BND-0404', 'seal not achieved', 'boundary seal monitor', 'The boundary reports closed but its seal does not hold.', ['seal damage', 'membrane damage'], ['BOUNDARY-SERVICE §3']],
     ['E-BND-0405', 'boundary motion timeout', 'boundary controller', 'The commanded motion did not complete within the drive time limit.', ['stall', 'no supply'], ['BOUNDARY-SERVICE §3']],
+    ['E-BND-0410', 'emergency release: battery depleted', 'gate release unit', 'The gate\'s emergency release battery has no complete open/close cycle left; the leaf did not move. The battery recharges from the gate circuit while it is powered.', ['three releases used', 'gate circuit unpowered for a long time'], ['BOUNDARY-SERVICE §3', 'POWER-SERVICE §3']],
+    ['E-BND-0411', 'emergency release: pressure difference', 'gate release unit', 'The pressure difference across the gate is above the release interlock threshold (hardware, not a program setting); the leaf did not move.', ['sector isolation with a pressure difference', 'breach on one side'], ['BOUNDARY-SERVICE §3']],
+    ['E-BND-0412', 'emergency release: membrane deployed', 'gate release unit', 'The sector isolation membrane of the gate is deployed or moving; the release does not open the pedestrian leaf into a sealed arch.', ['sector isolated', 'membrane moving'], ['BOUNDARY-SERVICE §3']],
+    ['E-BND-0413', 'emergency release: leaf jammed or damaged', 'gate release unit', 'The leaf is jammed or its drive is damaged; the release cannot move it.', ['debris in the track', 'impact damage'], ['BOUNDARY-SERVICE §3']],
     ['E-WTR-0501', 'tank low', 'water tank monitor', 'Tank level below its low alarm.', ['consumption above recovery', 'leak', 'transfer'], ['WATER-SERVICE §3']],
     ['E-WTR-0502', 'transfer incomplete', 'water controller', 'The requested volume was not delivered (source empty, destination full or pump stopped).', ['source empty', 'destination full', 'pump unpowered'], ['WATER-SERVICE §3']],
     ['E-WTR-0503', 'pump no flow', 'pump monitor', 'The pump is commanded on but reports no flow.', ['drive unpowered', 'suction dry'], ['WATER-SERVICE §3']],
@@ -362,7 +366,15 @@ window.__halcyonFile = "83-ops-plant.js";
       open: op({}, 'OP<BOUNDARY>', 'Open (airlocks: cycle for passage).', { cap: 'boundaries', completion: 'done when fully open; failed when stalled or refused', errors: ['E-BND-0401', 'E-BND-0402', 'E-BND-0403', 'E-BND-0405'] }),
       close: op({}, 'OP<BOUNDARY>', 'Close.', { cap: 'boundaries', completion: 'done when closed (and sealed where applicable)', errors: ['E-BND-0401', 'E-BND-0403', 'E-BND-0404', 'E-BND-0405'] }),
     }, ['BOUNDARY-SERVICE §3']);
-    iface('WTR_CTL', 'Water plant control interface', 'Water plant controller: irrigation, misting schedule, tank transfers.', {
+    // Note: G16: observation-only interface of a gate's emergency release unit (battery, cycles, state); it has no setting or call, so no program can disable or fake the release.
+    iface('GATE_REL', 'Gate emergency release interface', 'Battery-backed emergency release of one pedestrian gate leaf: a pushbutton on each face drives the leaf open from its own battery, independent of the gate circuit breaker, bus and programs, and holds it open for a bounded time. Observations only.', {
+      charge: obs('FRACTION', '%', 'Battery state of charge.'),
+      cycles: obs('INT', null, 'Complete open/close cycles left in the battery.'),
+      state: obs('ENUM', null, 'ready, charging (recharging from the gate circuit), released (cycle running) or depleted (no complete cycle left).', { values: ['ready', 'charging', 'released', 'depleted'] }),
+      last_release: obs('TEXT', null, 'Last release attempt: time, face and result or refusal reason.'),
+      hold_left: obs('DURATION', 's', 'Seconds the leaf is still held open by a release (0 when none).'),
+    }, ['BOUNDARY-SERVICE §3']);
+    iface('WTR_CTL','Water plant control interface', 'Water plant controller: irrigation, misting schedule, tank transfers.', {
       level: obs('VOLUME', 'L', 'Garden reservoir level.'),
       flow: obs('FLOW', 'L/s', 'Irrigation delivery.'),
       losses: obs('VOLUME', 'L', 'Water lost from the closed loop since installation reset (brine, vapour in leaked air, overflow).'),
@@ -1612,10 +1624,18 @@ window.__halcyonFile = "83-ops-plant.js";
     const L = S.loads[id], c = L && S.circuits[L.circuit];
     if (!c) return null;
     const f = feederOf(L.circuit), st = brk(f).state, loc = ops.equip.get(f);
-    const why = S.cables[L.circuit] && S.cables[L.circuit].severed ? 'conductor severed' : st !== 'closed' ? 'breaker ' + st : !busEnergised(c.source) ? 'bus ' + c.source + ' not energised' : L.shed ? 'load shed' : 'no supply';
+    const sev = !!(S.cables[L.circuit] && S.cables[L.circuit].severed), dead = !busEnergised(c.source);
+    const why = sev ? 'conductor severed' : st !== 'closed' ? 'breaker ' + st : dead ? 'bus ' + c.source + ' not energised' : L.shed ? 'load shed' : 'no supply';
+    // Note: short panel text of the computed cause (a closed breaker is not blamed when the bus is dead or the load shed).
+    const causeText = sev ? 'CABLE SEVERED' : st !== 'closed' ? 'BREAKER ' + String(st).toUpperCase() : dead ? 'BUS ' + String(c.source).split('.').pop().toUpperCase() + ' DEAD' : L.shed ? 'LOAD SHED' : 'NO SUPPLY';
+    // Note: CB-at comes from the breaker's own registered control (close pushbutton first), not from a power terminal.
     let ctl = null;
-    try { const t = ops.term.list().find((x) => (x.caps || []).includes('power')); if (t) ctl = { id: t.id, room: t.room, sector: t.sector + 1 }; } catch (e) { ctl = null; }
-    return { circuit: L.circuit, breaker: f, breakerState: st, bus: c.source, cause: why, area: loc && loc.location ? loc.location.area : null, room: loc && loc.location ? loc.location.room : null, control: ctl };
+    try {
+      const own = ops.controls.list((d) => String(d.id).startsWith(f + '.')).sort((a, b) => (/close/.test(b.id) ? 1 : 0) - (/close/.test(a.id) ? 1 : 0))[0];
+      const at = own && own.location;
+      if (at) ctl = { id: own.id, station: own.station || null, room: String(at.room || '').split(' · ')[0], area: at.area || null, sector: Number(String(own.bus || '').replace(/\D+/g, '')) || null };
+    } catch (e) { ctl = null; }
+    return { circuit: L.circuit, breaker: f, breakerState: st, bus: c.source, cause: why, causeText, area: loc && loc.location ? loc.location.area : null, room: loc && loc.location ? loc.location.room : null, control: ctl };
   }
   // Note: FINAL-INT: boundary states aligned with BNDS for the per-tick loops, rebuilt when the state or the table is replaced.
   let bstC = null;
@@ -1643,19 +1663,72 @@ window.__halcyonFile = "83-ops-plant.js";
     for (const cid of rc) { const d = S.fire.det[cid]; if (d && d.ventStopped && panelAlive()) return true; }
     return false;
   }
+  // ---- G16: battery-backed gate emergency release (E-018). The unit drives the main pedestrian leaf of a gate from its own battery, independent of the gate breaker, bus and every program.
+  // Note: hardware constants of the unit; the pressure threshold is fixed here and is NOT the program-writable dp_limit, so no program can weaken the interlock or disable the release.
+  const REL = { cycles: 3, holdS: 120, dpKPa: 2, rechargeS: 600 };
+  const relLeafId = (i) => gids(i).d[1];
+  let relIdx = null;
+  // Note: gate index of a BNDS slot that is a release leaf, else -1.
+  function relOf(k) {
+    if (relIdx === null || relIdx.n !== BNDS.length) {
+      const m = new Array(BNDS.length).fill(-1);
+      for (let i = 0; i < 12; i++) { const k2 = BIDX[relLeafId(i)]; if (k2 !== undefined) m[k2] = i; }
+      relIdx = { n: BNDS.length, m };
+    }
+    return relIdx.m[k];
+  }
+  const relCycles = (i) => Math.floor(S.grel[i].ch * REL.cycles + 1e-6);
+  // Note: real isolation stays in force: a deployed membrane, a pressure difference above the threshold, a jam or damage refuse; an open cycle already running skips the battery test.
+  function relRefusal(i, held) {
+    const leaf = relLeafId(i), b = BNDS[BIDX[leaf]], s = S.bnd[leaf], m = S.bnd[gids(i).m];
+    if (m.pos < 0.98) return ['E-BND-0412', 'Membrane deployed'];
+    const dp = Math.abs(dpAcross(b));
+    if (dp > REL.dpKPa) return ['E-BND-0411', 'Pressure difference ' + dp.toFixed(1) + ' kPa above ' + REL.dpKPa.toFixed(1) + ' kPa'];
+    if (s.jam) return ['E-BND-0413', 'Leaf jammed'];
+    if (s.cond <= 0.05) return ['E-BND-0413', 'Leaf damaged'];
+    if (!held && relCycles(i) < 1) return ['E-BND-0410', 'Battery depleted'];
+    return null;
+  }
+  // Note: the press of a release control on face a or b: a native handler (not a program) calls this; returns an event-handler result.
+  function gateRelease(i, face) {
+    const g = S.grel[i], t = ops.clock.t, held = g.hold > t, why = relRefusal(i, held);
+    if (why) { g.last = { t, face, ok: false, code: why[0], text: why[1] }; return { ok: false, code: why[0], note: why[1] }; }
+    g.hold = t + REL.holdS; g.cyc = true;
+    if (!held) { g.ch = Math.max(0, g.ch - 1 / REL.cycles); g.n++; }
+    g.last = { t, face, ok: true, code: null, text: held ? 'hold restarted' : 'leaf released' };
+    return { ok: true, note: (held ? 'hold restarted' : 'leaf released') + ', held open ' + REL.holdS + ' s, ' + relCycles(i) + ' of ' + REL.cycles + ' cycles left' };
+  }
+  function relView(i) {
+    const g = S.grel[i], t = ops.clock.t, cy = relCycles(i), pw = bndPowered(BNDS[BIDX[relLeafId(i)]]);
+    return { charge: 100 * g.ch, cycles: cy, capacity: REL.cycles, state: g.cyc ? 'released' : cy < 1 ? 'depleted' : g.ch < 1 - 1e-6 && pw ? 'charging' : 'ready', holdLeft: Math.max(0, g.hold - t), holdS: REL.holdS, dpKPa: REL.dpKPa, uses: g.n, last: g.last ? Object.assign({}, g.last) : null, refusal: relRefusal(i, g.hold > t), leaf: relLeafId(i) };
+  }
+  // Note: recharge from the gate circuit (one cycle per rechargeS) while the leaf drive is supplied.
+  function releaseTick(dt) {
+    for (let i = 0; i < 12; i++) {
+      const g = S.grel[i];
+      if (g.ch < 1 && bndPowered(BNDS[BIDX[relLeafId(i)]])) g.ch = Math.min(1, g.ch + dt / (REL.rechargeS * REL.cycles));
+    }
+  }
   function boundaryTick(dt) {
     const BS = bstates();
     fireRelMap();
+    releaseTick(dt);
     for (let i = 0; i < BNDS.length; i++) {
       const b = BNDS[i], s = BS[i];
-      const target = fireRelease(i) ? 0 : s.req;
+      let target = fireRelease(i) ? 0 : s.req, batt = false;
+      // Note: G16: while a release cycle runs, the unit's battery drives the leaf open for the hold time, then back to the position the normal policy asks; the cycle ends there.
+      const rg = relOf(i);
+      if (rg >= 0 && S.grel[rg].cyc) {
+        const gr = S.grel[rg];
+        if (gr.hold > ops.clock.t) { target = 1; batt = true; } else if (Math.abs(s.pos - target) < 1e-4 || s.jam || s.cond <= 0.05) gr.cyc = false; else batt = true;
+      }
       if (Math.abs(target - s.pos) < 1e-4) {
         s.pos = target; s.stall = false;
         continue;
       }
       const powered = bndPowered(b);
       s.powered = powered;
-      if (!powered || s.jam || s.cond <= 0.05) { s.stall = true; continue; }
+      if ((!powered && !batt) || s.jam || s.cond <= 0.05) { s.stall = true; continue; }
       // Note: drive force limit (physical) against the pressure load on the leaf.
       const dp = Math.abs(dpAcross(b)) * 1000;
       if (b.leafArea && dp * (b.kind === 'membrane' ? b.leafArea : b.leafArea * 0.3) > b.force) { s.stall = true; continue; }
@@ -5283,6 +5356,16 @@ window.__halcyonFile = "83-ops-plant.js";
           close: (a, o) => { for (const p of parts) commandBoundary(p, false, null); startJob(o, 'multi_bnd', { parts, target: 0 }); },
         },
       });
+      // Note: G16: the gate's emergency release unit (observations only) and the native handlers of its two face pushbuttons; generated for every gate, none special-cased.
+      addDev(id + '.release', {
+        label: 'Gate ' + H.C.GATE_NAMES[i] + ' emergency release', code: 'GATE_REL', sector: Math.floor(i / 2), subsystem: 'boundaries', host: 'ctl.lifesupport', groups: ['bnd.gate_releases'], docTerminal: 'doc.lifesupport',
+        alive: () => true,
+        obs: { charge: () => 100 * S.grel[i].ch, cycles: () => relCycles(i), state: () => relView(i).state, last_release: () => { const l = S.grel[i].last; return l ? ops.clock.fmt(l.t) + ' side ' + l.face.toUpperCase() + ': ' + (l.ok ? l.text : 'refused, ' + l.text) : 'none'; }, hold_left: () => Math.max(0, S.grel[i].hold - ops.clock.t) },
+      });
+      for (const face of ['a', 'b']) {
+        const cid = id + '.release_' + face + '_button';
+        ops.events.subscribe(cid, 'PRESSED', () => gateRelease(i, face), { id: 'native.gate_release.' + cid, kind: 'native', order: 10 });
+      }
     }
     // ---- water
     // Note: C12-PLANT-A: each tank also carries its two transfer-manifold valves (primitives of the water_transfer program).
@@ -5689,6 +5772,9 @@ window.__halcyonFile = "83-ops-plant.js";
       acc: { slow: 0, loss: 0, th: 0, ec: 0, at: 0, tp: 0 },
     };
     for (const b of BUSES) s.power.bus[b] = { on: true, kW: 0, cond: 1 };
+    // Note: G16: emergency release unit per gate: ch battery fraction, n releases so far, hold = clock time until which the leaf is held open, cyc = a release cycle is running, last = last attempt.
+    s.grel = {};
+    for (let k = 0; k < 12; k++) s.grel[k] = { ch: 1, n: 0, hold: -1, cyc: false, last: null };
     for (let k = 0; k < 6; k++) s.gen['power.pv.s' + (k + 1)] = { out: 0, cond: 1 };
     s.gen['power.fuel_cell'] = { out: 0, cond: 1, reactant: 0.9, run: 0, mode: 'auto', runReq: false };
     for (const sid of ['power.store_a', 'power.store_b']) s.stores[sid] = { kWh: 0.9 * STORE_KWH, kw: 0, charge_limit: 95, priority: sid.endsWith('a') ? 1 : 2, cond: 1, T: 22 };
@@ -6555,7 +6641,7 @@ window.__halcyonFile = "83-ops-plant.js";
     const doors = [0, 1, 2].map((di) => { const id = `bnd.gate_${H.C.GATE_TAGS[i]}_door_${di}`, s = S.bnd[id]; return { id, requested: s.req, position: s.pos, mode: s.mode, powered: bndPowered(BNDS[BIDX[id]]) }; });
     const m = S.bnd[`bnd.gate_${H.C.GATE_TAGS[i]}_membrane`], du = S.bnd[`bnd.gate_${H.C.GATE_TAGS[i]}_duct`];
     const main = doors[1];
-    return { id: 'bnd.gate_' + H.C.GATE_TAGS[i], requested: main.requested, position: main.position, sealed: gateSealed(i), doors, membrane: m.pos, duct: du.pos, mode: m.mode, openArea: gateArea(i), blocked: [...doors.map((d) => S.bnd[d.id]), m, du].some((x) => x.stall || x.jam), powered: doors.some((d) => d.powered) };
+    return { id: 'bnd.gate_' + H.C.GATE_TAGS[i], requested: main.requested, position: main.position, sealed: gateSealed(i), doors, membrane: m.pos, duct: du.pos, mode: m.mode, openArea: gateArea(i), blocked: [...doors.map((d) => S.bnd[d.id]), m, du].some((x) => x.stall || x.jam), powered: doors.some((d) => d.powered), release: relView(i) };
   }
   // Note: WORLD-B view. lighting(area) is the lamp output relative to the area's normal schedule (1 = normal, 0 = dark); lamp(area) is the absolute delivered fraction.
   const lightOfArea = (area) => { if (!S) return null; if (/^ring\.s[1-6]$/.test(area)) return S.lights['lighting.ring_' + area.slice(5)]; if (/^spoke\./.test(area)) return S.lights['lighting.spokes']; const id = LIGHT_OF_AREA[area]; return id ? S.lights[id] : null; };

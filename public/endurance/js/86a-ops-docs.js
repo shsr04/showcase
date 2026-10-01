@@ -305,6 +305,10 @@ window.__halcyonFile = "86a-ops-docs.js";
       const names = [...new Set(secs.filter((s) => !s.collapsed).map((s) => String(s.n).split('.')[0]))];
       D.CANONICAL_SECTIONS.forEach((n, i) => { if (names[i] !== n) issues.push('canonical order: expected ' + n + ' at ' + (i + 1) + ', found ' + (names[i] || 'none')); });
     }
+    // Note: a page has one Technical reference, and on a canonical page it holds generated members only (G5).
+    const isRef = (s) => /technical reference/i.test(String(s.h || '')) || String(s.n).split('.')[0] === 'reference';
+    if (secs.filter(isRef).length > 1) issues.push('duplicate Technical reference heading');
+    for (const s of secs.filter(isRef)) if (d.canonical && D.blocks(s).some((b) => b.t !== 'reference' && b.t !== 'errors')) issues.push('hand-written prose in Technical reference ' + s.n);
     for (const s of secs) {
       const blocks = D.blocks(s);
       for (const b of blocks) {

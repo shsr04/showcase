@@ -39,7 +39,11 @@ window.__halcyonFile = "96-ops-sim-host.js";
   const viewPending = new Set();
   // Note: a view key that carries a coordinate with four or more decimals follows the player's position and is volatile (see the worker's volatileWatches).
   const VOLATILE_KEY = /\d\.\d{4,}/;
-  const INTERVAL_VIEW = { 'diag.log': 0.5 };
+  // Note: every mirrored view is pushed at most every 0.5 s of world time (E-020, status refresh bound of 2 Hz).
+  const VIEW_INTERVAL = 0.5;
+  // Warning: door leaf positions drive main-thread collision every frame; they stay unthrottled (small payload, push only on change).
+  const REALTIME_VIEW = new Set(['world.gate']);
+  const intervalOf = (path) => REALTIME_VIEW.has(path) ? 0 : VIEW_INTERVAL;
   const physiology = {};
   const restore = [];
   let mirrorInstalled = false;
@@ -225,7 +229,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
       fab: ['jobs', 'library'],
       comms: ['receiver', 'packages'],
       content: ['docIndex', 'packageFor', 'packageCount'],
-      // Note: the diagnostics log is read-only here and re-read by the worker at most twice a second (INTERVAL_VIEW).
+      // Note: the diagnostics log is read-only here and re-read by the worker at most twice a second (VIEW_INTERVAL).
       diag: ['log'],
     };
     for (const [root, methods] of Object.entries(views)) {
@@ -243,7 +247,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
           const initial = original.apply(this, args);
           if (!viewPending.has(key)) {
             viewPending.add(key);
-            request('watch', { key, path, args, volatile: VOLATILE_KEY.test(key), every: INTERVAL_VIEW[path] || 0 }).catch((error) => H.warn('simulation view ' + path + ': ' + error.message)).finally(() => viewPending.delete(key));
+            request('watch', { key, path, args, volatile: VOLATILE_KEY.test(key), every: intervalOf(path) }).catch((error) => H.warn('simulation view ' + path + ': ' + error.message)).finally(() => viewPending.delete(key));
           }
           return initial;
         };

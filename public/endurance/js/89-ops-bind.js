@@ -59,14 +59,21 @@ window.__halcyonFile = "89-ops-bind.js";
     spoke: { rated: 1.5, slew: 3, friction: 0.05, stiction: 0.08, brake: 2.5, brakeOn: 0.15, brakeOff: 0.3, door: 1.4, rescue: 0.3, trip: 23, gear: 6, hatch: 1.5, pdOpen: 0.4, pdClose: 0.24, kW: 180 },
     central: { rated: 1.2, slew: 2.4, friction: 0.05, stiction: 0.08, brake: 2.0, brakeOn: 0.15, brakeOff: 0.3, door: 1.4, rescue: 0.12, trip: 9.6, gear: 5, kW: 60 },
     pod: { rated: 6, slew: 10, friction: 0.05, stiction: 0.08, brake: 4, brakeOn: 0.15, brakeOff: 0.3, door: 1.2, rescue: 0.3, trip: 50, gear: 8, kW: 30 },
+    // Note: below-deck level lift: short slow ride (top 1.6 m/s), car door with coupled landing doors, small motor.
+    level: { rated: 1.0, slew: 2, friction: 0.05, stiction: 0.08, brake: 2.0, brakeOn: 0.15, brakeOff: 0.3, door: 1.4, rescue: 0.3, trip: 2.6, gear: 3, kW: 8 },
   };
   const DOOR_ZONE = 0.2, LEVEL_TOL = 0.02;
-  const AT_VALUES = ['deck', 'garden', 'a', 'b', 'node', 'cupola', 'between'], TARGET_VALUES = ['deck', 'garden', 'a', 'b', 'node', 'cupola', 'none'];
+  // Note: ride depth of the level lifts (ring deck landing to level landing).
+  const LEVEL_D = C.LEVEL_RIDE_D;
+  const LEVEL_ROWS = C.LEVEL_LIFTS || [];
+  // Note: level cars were parked at the deck long before the run epoch (t starts near -300 s), so their dwell timer already exceeds the minimum dwell.
+  const LEVEL_PARKED_T = -1000;
+  const AT_VALUES = ['deck', 'garden', 'a', 'b', 'node', 'cupola', 'level', 'between'], TARGET_VALUES = ['deck', 'garden', 'a', 'b', 'node', 'cupola', 'level', 'none'];
   const lifts = [];
   const stops = new Map();
   const pending = [];
   let ctlPower = null, ctlOk = true, physicsClock = 'ops';
-  const liftId = (k) => (k === 'central' ? 'transport.central' : k === 'pod' ? 'transport.pod' : 'transport.spoke_' + L6[k]);
+  const liftId = (k) => (k === 'central' ? 'transport.central' : k === 'pod' ? 'transport.pod' : typeof k === 'string' ? 'transport.' + k : 'transport.spoke_' + L6[k]);
   const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
   function defineCatalogue() {
@@ -91,6 +98,7 @@ window.__halcyonFile = "89-ops-bind.js";
         at: { kind: 'obs', type: 'ENUM', values: AT_VALUES, doc: 'Landing where the car is docked (door zone sensor, car at rest, brake applied), or between.' },
         call_deck: { kind: 'obs', type: 'BOOL', doc: 'Spoke lifts: a call for the ring deck landing is registered.' },
         call_garden: { kind: 'obs', type: 'BOOL', doc: 'Spoke lifts: a call for the hub garden landing is registered.' },
+        call_level: { kind: 'obs', type: 'BOOL', doc: 'Level lifts: a call for the level landing (the room below the deck) is registered; the deck landing uses call_deck.' },
         call_a: { kind: 'obs', type: 'BOOL', doc: 'Central lift: a call for Station A is registered.' },
         call_b: { kind: 'obs', type: 'BOOL', doc: 'Central lift: a call for Station B is registered.' },
         call_node: { kind: 'obs', type: 'BOOL', doc: 'Central lift: a call for the node stop is registered; transfer pod: a call for the node dock.' },
@@ -130,13 +138,15 @@ window.__halcyonFile = "89-ops-bind.js";
         hatch: { kind: 'obs', type: 'FRACTION', unit: '%', doc: 'Spoke lifts: kiosk floor hatch opening.' },
         ring_door: { kind: 'obs', type: 'FRACTION', unit: '%', doc: 'Spoke lifts: ring pressure door opening.' },
         hub_door: { kind: 'obs', type: 'FRACTION', unit: '%', doc: 'Spoke lifts: hub pressure door opening.' },
+        deck_door: { kind: 'obs', type: 'FRACTION', unit: '%', doc: 'Level lifts: ring deck landing door opening; it follows the car door only while the car is in the deck landing\'s door zone.' },
+        level_door: { kind: 'obs', type: 'FRACTION', unit: '%', doc: 'Level lifts: level landing door opening; it follows the car door only while the car is in the level landing\'s door zone.' },
       },
     });
     O.diag.define({ code: 'E-LFT-0101', owner: 'c12-lifts', title: 'landing not served', reporter: 'lift controller', semantics: 'The requested stop is not a landing of this lift. No call was registered.', causes: ['stop of another lift passed', 'misspelt stop'], refs });
     O.diag.define({ code: 'E-LFT-0102', owner: 'c12-lifts', title: 'drive supply absent', reporter: 'lift controller', semantics: 'A call was registered while the lift machine reports no drive supply. The call stays registered; the dispatch program decides whether the car may travel.', causes: ['feeding bus unpowered', 'breaker open', 'circuit shed by load priority'], refs: ['LIFT-OPS §5', 'PWR-DIST §2'] });
     O.diag.define({ code: 'E-LFT-0103', owner: 'c12-lifts', title: 'rescue drive engaged', reporter: 'lift machine', semantics: 'Drive supply was lost while the car was travelling. The battery rescue drive feeds the motor at limited power; the motion program decides where the car stops.', causes: ['feeding bus lost supply during travel', 'breaker tripped'], refs: ['LIFT-OPS §5'] });
     O.diag.define({ code: 'E-LFT-0104', owner: 'c12-lifts', title: 'lift controller unavailable', reporter: 'transport host', semantics: 'The car controller did not accept the request because the lift controller host is not running.', causes: ['ctl.transport unpowered'], refs: ['LIFT-OPS §2'] });
-    O.diag.define({ code: 'E-LFT-0105', owner: 'c12-lifts', title: 'safety chain opened', reporter: 'lift machine', semantics: 'The hardware safety chain opened while the brake was released: the motor contactor dropped and the spring brake stopped the car.', causes: ['car door opened', 'hoistway door not open in the car path', 'overspeed governor tripped', 'controller watchdog'], refs: ['LIFT-OPS §6'] });
+    O.diag.define({ code: 'E-LFT-0105', owner: 'c12-lifts', title: 'safety chain opened', reporter: 'lift machine', semantics: 'The hardware safety chain opened while the brake was released: the motor contactor dropped and the spring brake stopped the car.', causes: ['car door opened', 'hoistway door not open in the car path', 'level lifts: a landing door not closed while the car is away from that landing', 'overspeed governor tripped', 'controller watchdog'], refs: ['LIFT-OPS §6'] });
     O.diag.define({ code: 'E-LFT-0106', owner: 'c12-lifts', title: 'call cancelled', reporter: 'lift controller', semantics: 'The registered call was removed by LIFT_CTL.cancel before the car docked there.', causes: ['cancel(stop) issued by a program'], refs });
   }
 
@@ -148,11 +158,11 @@ window.__halcyonFile = "89-ops-bind.js";
   }
   const valOf = (v) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? v : v && (v.v !== undefined ? v.v : v.value !== undefined ? v.value : v.w !== undefined ? v.w : v.ref));
 
-  // Note: kind 'spoke' | 'central' | 'pod'; only spoke lifts have hoistway doors (central and pod: `central` true, no hatch or pressure doors).
+  // Note: kind 'spoke' | 'central' | 'pod' | 'level'; only spoke lifts have hoistway doors with hatch and pressure doors (the others: `central` true); level lifts use ring/hub as the deck/level landing doors.
   function mkMachine(kind) {
     const central = kind !== 'spoke';
     return {
-      P: MACH[kind], D: kind === 'central' ? 2 * CL_S : kind === 'pod' ? POD_D : SPOKE_D, central, kind,
+      P: MACH[kind], D: kind === 'central' ? 2 * CL_S : kind === 'pod' ? POD_D : kind === 'level' ? LEVEL_D : SPOKE_D, central, kind, level: kind === 'level',
       x: 0, v: 0, a: 0, tq: 0, brake: 1, door: 0, hatch: 0, ring: 0, hub: 0, gear: false, gearRest: 0, chain: true, time: 0, run: false, supply: true, trips: 0,
       cmd: { torque: 0, brake: 'applied', door: 'off', hatch: 'close', ring: 'close', hub: 'close' },
     };
@@ -166,6 +176,11 @@ window.__halcyonFile = "89-ops-bind.js";
       if (m.x > m.D - 6 && m.hatch < 0.98) return false;
       if (Math.abs(m.x - X_RING) < 12 && m.ring < 0.98) return false;
       if (Math.abs(m.x - X_HUB) < 12 && m.hub < 0.98) return false;
+    }
+    // Note: level lifts: a landing door that is not closed while the car is away from that landing opens the chain.
+    if (m.level) {
+      if (Math.abs(m.x) >= DOOR_ZONE && m.ring > 0.003) return false;
+      if (Math.abs(m.x - m.D) >= DOOR_ZONE && m.hub > 0.003) return false;
     }
     return true;
   }
@@ -206,7 +221,11 @@ window.__halcyonFile = "89-ops-bind.js";
     const dz = inDoorZone(L) && m.v === 0;
     if (m.cmd.door === 'open' && dz) m.door = Math.min(1, m.door + h / P.door);
     else if (m.cmd.door === 'close') m.door = Math.max(0, m.door - h / P.door);
-    if (!m.central) {
+    if (m.level) {
+      // Note: the landing doors are coupled to the car door inside their landing's door zone and close at the operator speed elsewhere.
+      m.ring = Math.abs(m.x) < DOOR_ZONE ? m.door : Math.max(0, m.ring - h / P.door);
+      m.hub = Math.abs(m.x - m.D) < DOOR_ZONE ? m.door : Math.max(0, m.hub - h / P.door);
+    } else if (!m.central) {
       // Note: the hatch and the pressure doors cannot close on a car in their opening.
       const inHatch = m.x > m.D - 6, atRing = Math.abs(m.x - X_RING) < 3, atHub = Math.abs(m.x - X_HUB) < 3;
       if (m.cmd.hatch === 'open') m.hatch = Math.min(1, m.hatch + h / P.hatch); else if (!inHatch) m.hatch = Math.max(0, m.hatch - h / P.hatch);
@@ -247,7 +266,7 @@ window.__halcyonFile = "89-ops-bind.js";
       case 'service': return O.sample(L.service, src);
       case 'target': return O.sample(L.target, src);
       case 'at': return O.sample(atOf(L), src);
-      case 'call_deck': case 'call_garden': case 'call_a': case 'call_b': case 'call_node': case 'call_cupola': return O.sample(callsAt(L, field.slice(5)), src);
+      case 'call_deck': case 'call_garden': case 'call_level': case 'call_a': case 'call_b': case 'call_node': case 'call_cupola': return O.sample(callsAt(L, field.slice(5)), src);
       case 'door_obstructed': return O.sample(!!L.sense.obstructed, src);
       case 'calls': return O.sample(pending.filter((p) => p.lift === L.id).length, src);
       case 'occupied': return O.sample(!!L.sense.inside, src);
@@ -276,9 +295,11 @@ window.__halcyonFile = "89-ops-bind.js";
       case 'safety_gear': return O.sample(!!m.gear, src);
       case 'supply': return O.sample(!!m.supply, src);
       case 'rescue': return O.sample(!m.supply && m.brake < 0.999, src);
-      case 'hatch': return L.central ? O.sample(null, src, 'none', -Infinity) : pct(m.hatch);
-      case 'ring_door': return L.central ? O.sample(null, src, 'none', -Infinity) : pct(m.ring);
-      case 'hub_door': return L.central ? O.sample(null, src, 'none', -Infinity) : pct(m.hub);
+      case 'hatch': return L.central || L.level ? O.sample(null, src, 'none', -Infinity) : pct(m.hatch);
+      case 'ring_door': return L.central || L.level ? O.sample(null, src, 'none', -Infinity) : pct(m.ring);
+      case 'hub_door': return L.central || L.level ? O.sample(null, src, 'none', -Infinity) : pct(m.hub);
+      case 'deck_door': return L.level ? pct(m.ring) : O.sample(null, src, 'none', -Infinity);
+      case 'level_door': return L.level ? pct(m.hub) : O.sample(null, src, 'none', -Infinity);
       case 'motor_torque_request': return pct(m.cmd.torque);
       default: return CMD_OF[field] ? O.sample(m.cmd[CMD_OF[field]], src) : O.sample(null, src, 'none', -Infinity);
     }
@@ -296,7 +317,7 @@ window.__halcyonFile = "89-ops-bind.js";
     }
     const key = CMD_OF[name];
     if (!key) return bad('no setting ' + name);
-    if (L.central && (key === 'hatch' || key === 'ring' || key === 'hub')) return bad(name + ' belongs to the spoke lifts');
+    if ((L.central || L.level) && (key === 'hatch' || key === 'ring' || key === 'hub')) return bad(name + ' belongs to the spoke lifts');
     const allowed = key === 'brake' ? ['applied', 'released'] : key === 'door' ? ['open', 'close', 'off'] : ['open', 'close'];
     if (!allowed.includes(v)) return bad(name + ' must be ' + allowed.join(' or '));
     m.cmd[key] = v;
@@ -306,18 +327,19 @@ window.__halcyonFile = "89-ops-bind.js";
   function registerLifts() {
     const O = H.ops;
     O.equip.add({ id: 'ctl.transport', label: 'Transport controller host', kind: 'controller', subsystem: 'transport', location: { area: 'ring.s1', room: 'Spoke A Lobby · lift machine room' }, interfaces: [], impl: { alive: () => ctlOk } });
-    const mk = (k) => {
-      const id = liftId(k), pod = k === 'pod', central = k === 'central' || pod, U = central ? '' : L6[k].toUpperCase();
-      const m = mkMachine(pod ? 'pod' : central ? 'central' : 'spoke');
-      const stopList = pod ? [{ name: 'node', x: 0 }, { name: 'cupola', x: POD_D }] : central ? [{ name: 'a', x: 0 }, { name: 'node', x: CL_S }, { name: 'b', x: 2 * CL_S }] : [{ name: 'deck', x: 0 }, { name: 'garden', x: SPOKE_D }];
-      const L = { k, id, central, pod, m, stopList, stopNames: stopList.map((s) => s.name), target: 'none', service: 'normal', dockedAt: 0, lastAt: stopList[0].name, power: null, rideRaised: false, noSupplyRaised: false, sense: { inside: false, boardT: null, landing: false, zeroG: false, nearT: null, obstructed: false } };
+    const mk = (k, row) => {
+      const id = liftId(k), pod = k === 'pod', central = k === 'central' || pod, U = central || row ? '' : L6[k].toUpperCase();
+      const m = mkMachine(row ? 'level' : pod ? 'pod' : central ? 'central' : 'spoke');
+      const stopList = row ? [{ name: 'deck', x: 0 }, { name: 'level', x: LEVEL_D }] : pod ? [{ name: 'node', x: 0 }, { name: 'cupola', x: POD_D }] : central ? [{ name: 'a', x: 0 }, { name: 'node', x: CL_S }, { name: 'b', x: 2 * CL_S }] : [{ name: 'deck', x: 0 }, { name: 'garden', x: SPOKE_D }];
+      const L = { k, id, central, pod, level: row || null, m, stopList, stopNames: stopList.map((s) => s.name), target: 'none', service: 'normal', dockedAt: row ? LEVEL_PARKED_T : 0, lastAt: stopList[0].name, power: null, rideRaised: false, noSupplyRaised: false, sense: { inside: false, boardT: null, landing: false, zeroG: false, nearT: null, obstructed: false } };
       lifts.push(L);
-      const room = pod ? 'Central lift node · transfer pod dock' : central ? 'Central lift · Station A' : 'Spoke ' + U + ' Lobby';
-      const name = pod ? 'Transfer pod' : central ? 'Central lift' : 'Spoke ' + U + ' lift', px = pod ? 'pod' : central ? 'central' : L6[k];
+      const room = row ? row.room : pod ? 'Central lift node · transfer pod dock' : central ? 'Central lift · Station A' : 'Spoke ' + U + ' Lobby';
+      const name = row ? row.name : pod ? 'Transfer pod' : central ? 'Central lift' : 'Spoke ' + U + ' lift', px = row ? k : pod ? 'pod' : central ? 'central' : L6[k];
+      const secArea = row ? 'ring.s' + (row.sector + 1) : null;
       O.equip.add({
         id, label: name, kind: 'lift', subsystem: 'transport', host: 'ctl.transport',
-        location: central ? { area: 'garden', room } : { area: 'ring.s' + (k + 1), room },
-        interfaces: [{ code: 'LIFT_CTL', version: 1 }], groups: central ? ['transport.lifts'] : ['transport.lifts', 'transport.spokes'],
+        location: row ? { area: secArea, room } : central ? { area: 'garden', room } : { area: 'ring.s' + (k + 1), room },
+        interfaces: [{ code: 'LIFT_CTL', version: 1 }], groups: row ? ['transport.lifts', 'transport.levels'] : central ? ['transport.lifts'] : ['transport.lifts', 'transport.spokes'],
         programs: ['lift_dispatch_' + px, 'lift_doors_' + px, 'lift_motion_' + px],
         impl: {
           alive: () => ctlOk,
@@ -349,7 +371,7 @@ window.__halcyonFile = "89-ops-bind.js";
       });
       O.equip.add({
         id: id + '.drive', label: name + ' machine drive', kind: 'drive', subsystem: 'transport', host: 'ctl.transport',
-        location: pod ? { area: 'garden', room: 'Central lift node · pod linear drive' } : central ? { area: 'garden', room: 'Central lift · machine room under Station A' } : { area: 'ring.s' + (k + 1), room: 'Spoke ' + U + ' Lobby · lift machine room' },
+        location: row ? { area: secArea, room: row.room + ' · lift machine' } : pod ? { area: 'garden', room: 'Central lift node · pod linear drive' } : central ? { area: 'garden', room: 'Central lift · machine room under Station A' } : { area: 'ring.s' + (k + 1), room: 'Spoke ' + U + ' Lobby · lift machine room' },
         interfaces: [{ code: 'LIFT_DRV', version: 1 }], groups: ['transport.drives'],
         impl: {
           alive: () => true,
@@ -360,7 +382,7 @@ window.__halcyonFile = "89-ops-bind.js";
       });
       for (const s of stopList) {
         const sid = id + '.stops.' + s.name;
-        const obj = { id: sid, lift: id, name: s.name, label: pod ? (s.name === 'node' ? 'Node dock' : 'Spindle cupola dock') : central ? (s.name === 'node' ? 'Node stop' : 'Station ' + s.name.toUpperCase()) : s.name === 'deck' ? 'Ring deck landing' : 'Hub garden landing' };
+        const obj = { id: sid, lift: id, name: s.name, label: row ? (s.name === 'deck' ? 'Ring deck landing' : row.room + ' landing') : pod ? (s.name === 'node' ? 'Node dock' : 'Spindle cupola dock') : central ? (s.name === 'node' ? 'Node stop' : 'Station ' + s.name.toUpperCase()) : s.name === 'deck' ? 'Ring deck landing' : 'Hub garden landing' };
         stops.set(sid, obj);
         O.entity.add(sid, 'stop', ['STOP'], obj);
       }
@@ -371,6 +393,8 @@ window.__halcyonFile = "89-ops-bind.js";
     for (let k = 0; k < 6; k++) mk(k);
     mk('central');
     mk('pod');
+    // Note: level lifts are appended after the pod: persistence and the worker mirror index the lifts array.
+    for (const row of LEVEL_ROWS) mk('level_' + row.id, row);
     O.net.edge({ a: 'ctl.transport', b: 'net.sector.1', kind: 'data' });
   }
 
@@ -378,13 +402,19 @@ window.__halcyonFile = "89-ops-bind.js";
   function registerControls(L) {
     const CT = H.ops.controls;
     if (!CT || typeof CT.add !== 'function') return;
-    const U = L.central ? '' : L6[L.k].toUpperCase();
+    const U = L.central || L.level ? '' : L6[L.k].toUpperCase();
     const liftSup = () => pw(L.power) || L.m.brake < 0.999;
     const add = (suffix, label, room, area, bus, powered) => {
       const id = L.id + '.' + suffix;
       try { CT.add({ id, label, kind: 'button', host: 'ctl.transport', subsystem: 'transport', room, area, bus, powered, pos: null, drawnBy: 'elevators', progTerminal: 'term.transport.prog', docTerminal: 'doc.ops' }); } catch (e) { H.warn('ops-bind: control ' + id + ': ' + e.message); }
     };
-    if (L.pod) {
+    if (L.level) {
+      const R = L.level, sec = 'ring.s' + (R.sector + 1), bus = 'power.bus.s' + (R.sector + 1);
+      add('landing_deck.call_button', R.name + ' · deck landing call button', R.name + ' · ring deck landing', sec, bus);
+      add('landing_level.call_button', R.name + ' · level landing call button', R.room, R.levelArea || sec, bus);
+      add('cab.button_deck', R.name + ' · car panel RING DECK', R.name + ' car', sec, null, liftSup);
+      add('cab.button_level', R.name + ' · car panel LEVEL', R.name + ' car', sec, null, liftSup);
+    } else if (L.pod) {
       add('landing_node.call_button', 'Transfer pod · node dock call button', 'Central lift node', 'garden', 'power.bus.garden');
       add('landing_cupola.call_button', 'Transfer pod · cupola dock call button', 'Spindle traffic cupola', 'garden', 'power.bus.garden');
       add('cab.button_node', 'Transfer pod · car panel GARDEN NODE', 'Transfer pod', 'garden', null, liftSup);
@@ -410,7 +440,7 @@ window.__halcyonFile = "89-ops-bind.js";
     if (!has(P, 'attach')) return;
     try { ctlPower = P.attach('ctl.transport', { bus: 'power.bus.s1', kW: 1.5, priority: 1, circuit: 'controls' }); } catch (e) { H.warn('ops-bind: ctl.transport power attach failed: ' + e.message); }
     for (const L of lifts) {
-      try { L.power = P.attach(L.id, { bus: L.central ? 'power.bus.garden' : 'power.bus.s' + (L.k + 1), kW: 2, priority: 2, circuit: 'transport' }); } catch (e) { H.warn('ops-bind: ' + L.id + ' power attach failed: ' + e.message); }
+      try { L.power = P.attach(L.id, { bus: L.level ? 'power.bus.s' + (L.level.sector + 1) : L.central ? 'power.bus.garden' : 'power.bus.s' + (L.k + 1), kW: 2, priority: 2, circuit: 'transport' }); } catch (e) { H.warn('ops-bind: ' + L.id + ' power attach failed: ' + e.message); }
     }
   }
   const pw = (a) => { if (!a || !has(a, 'powered')) return true; try { return !!a.powered(); } catch (e) { return true; } };
@@ -437,6 +467,7 @@ window.__halcyonFile = "89-ops-bind.js";
     const tgt = (c) => (c === 'open' ? 1 : c === 'close' ? 0 : null);
     const d = tgt(m.cmd.door);
     if (d !== null && m.door !== d && (d === 0 || inDoorZone(L))) return true;
+    if (m.level) return m.ring !== (Math.abs(m.x) < DOOR_ZONE ? m.door : 0) || m.hub !== (Math.abs(m.x - m.D) < DOOR_ZONE ? m.door : 0);
     if (m.central) return false;
     return m.hatch !== tgt(m.cmd.hatch) || m.ring !== tgt(m.cmd.ring) || m.hub !== tgt(m.cmd.hub);
   }
@@ -734,8 +765,8 @@ window.__halcyonFile = "89-ops-bind.js";
   }
   // Note: motion law in the direction of travel (plain SI numbers): speed loop to the limit, braking curve (u² − v_level²)/2d with a taper, levelling creep, brake at the floor; the request moves one jerk step per period; it closes the car door only while the car still has to travel (the door program owns it at the landing).
   function motionSrc(x, kind) {
-    const central = kind === 'central', pod = kind === 'pod';
-    const id = central ? 'transport.central' : pod ? 'transport.pod' : 'transport.spoke_' + x, far = pod ? 'cupola' : 'garden';
+    const central = kind === 'central', pod = kind === 'pod', level = kind === 'level';
+    const id = central ? 'transport.central' : pod ? 'transport.pod' : level ? 'transport.' + x : 'transport.spoke_' + x, far = pod ? 'cupola' : level ? 'level' : 'garden';
     const goal = central
       ? ['  080    LET goal = 0 m',
         '  090    IF target = node',
@@ -772,12 +803,13 @@ window.__halcyonFile = "89-ops-bind.js";
       ...(central
         ? ['  node_at     : LENGTH   = ' + fmtM(CL_S) + ' m', '  b_at        : LENGTH   = ' + fmtM(2 * CL_S) + ' m', '  top_speed   : SPEED    = 8 m/s', '  crawl       : SPEED    = 1.5 m/s', '  crawl_zone  : LENGTH   = 40 m', '  accel       : ACCEL    = 0.8 m/s2', '  rated       : ACCEL    = 1.2 m/s2']
         : pod ? ['  cupola_at   : LENGTH   = ' + fmtM(POD_D) + ' m', '  top_speed   : SPEED    = 40 m/s', '  accel       : ACCEL    = 4 m/s2', '  rated       : ACCEL    = 6 m/s2']
+          : level ? ['  level_at    : LENGTH   = ' + fmtM(LEVEL_D) + ' m', '  top_speed   : SPEED    = 1.6 m/s', '  accel       : ACCEL    = 0.8 m/s2', '  rated       : ACCEL    = 1 m/s2']
           : ['  garden_at   : LENGTH   = ' + fmtM(SPOKE_D) + ' m', '  top_speed   : SPEED    = 20 m/s', '  accel       : ACCEL    = 1 m/s2', '  rated       : ACCEL    = 1.5 m/s2']),
-      '  ramp        : DURATION = ' + (pod ? '1.5 s' : '2 s'),
+      '  ramp        : DURATION = ' + (level ? '1.2 s' : pod ? '1.5 s' : '2 s'),
       '  friction    : ACCEL    = 0.05 m/s2',
       '  speed_gain  : NUM      = 1',
-      '  level_speed : SPEED    = ' + (pod ? '0.12' : '0.06') + ' m/s',
-      '  level_zone  : LENGTH   = ' + (pod ? '0.3' : '0.2') + ' m',
+      '  level_speed : SPEED    = ' + (level ? '0.1' : pod ? '0.12' : '0.06') + ' m/s',
+      '  level_zone  : LENGTH   = ' + (level ? '0.15' : pod ? '0.3' : '0.2') + ' m',
       '  period      : DURATION = 0.25 s',
       '',
       'STATE',
@@ -857,8 +889,14 @@ window.__halcyonFile = "89-ops-bind.js";
     inst('lift_landing_request', landingRequestSrc());
     inst('lift_car_request', carRequestSrc());
     for (const L of lifts) {
-      const x = L.pod ? 'pod' : L.central ? 'central' : L6[L.k], id = L.id;
-      if (L.pod) {
+      const x = L.level ? L.k : L.pod ? 'pod' : L.central ? 'central' : L6[L.k], id = L.id;
+      if (L.level) {
+        inst('lift_' + x + '_deck_call', bindingSrc('lift_' + x + '_deck_call', id + '.landing_deck.call_button', 'lift_landing_request', id, id + '.stops.deck'));
+        inst('lift_' + x + '_level_call', bindingSrc('lift_' + x + '_level_call', id + '.landing_level.call_button', 'lift_landing_request', id, id + '.stops.level'));
+        inst('lift_' + x + '_car_deck', bindingSrc('lift_' + x + '_car_deck', id + '.cab.button_deck', 'lift_car_request', id, id + '.stops.deck'));
+        inst('lift_' + x + '_car_level', bindingSrc('lift_' + x + '_car_level', id + '.cab.button_level', 'lift_car_request', id, id + '.stops.level'));
+        inst('lift_dispatch_' + x, dispatchSrc(x, id, 'deck', 'level', true));
+      } else if (L.pod) {
         for (const s2 of ['node', 'cupola']) inst('lift_pod_' + s2 + '_call', bindingSrc('lift_pod_' + s2 + '_call', id + '.landing_' + s2 + '.call_button', 'lift_landing_request', id, id + '.stops.' + s2));
         for (const s2 of ['node', 'cupola']) inst('lift_pod_car_' + s2, bindingSrc('lift_pod_car_' + s2, id + '.cab.button_' + s2, 'lift_car_request', id, id + '.stops.' + s2));
         inst('lift_dispatch_pod', dispatchSrc('pod', id, 'node', 'cupola', false));
@@ -877,7 +915,7 @@ window.__halcyonFile = "89-ops-bind.js";
         inst('lift_dispatch_central', centralDispatchSrc());
       }
       inst('lift_doors_' + x, doorsSrc(x, id, L.pod));
-      inst('lift_motion_' + x, motionSrc(x, L.pod ? 'pod' : L.central ? 'central' : 'spoke'));
+      inst('lift_motion_' + x, motionSrc(x, L.level ? 'level' : L.pod ? 'pod' : L.central ? 'central' : 'spoke'));
     }
   }
 
@@ -1162,7 +1200,7 @@ window.__halcyonFile = "89-ops-bind.js";
       call: callLift,
       press(id, ctx) { const CT = H.ops && H.ops.controls; return CT && CT.get(id) ? CT.press(id, Object.assign({ by: 'player' }, ctx || {}), { hold: false }) : null; },
       save: liftSave, load: liftLoad,
-      geom: { SPOKE_D, CL_S, X_RING, X_HUB, POD_D, DOOR_ZONE, LEVEL_TOL },
+      geom: { SPOKE_D, CL_S, X_RING, X_HUB, POD_D, LEVEL_D, DOOR_ZONE, LEVEL_TOL },
       sources: { landingRequestSrc, carRequestSrc, bindingSrc, dispatchSrc, centralDispatchSrc, doorsSrc, shaftSrc, motionSrc },
     },
   };

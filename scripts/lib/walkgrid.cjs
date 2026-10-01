@@ -35,6 +35,8 @@ class World {
     this.G = H.phys.queryGroundRaw;
     this.gout = {};
     this.errorsBefore = H.errors.length;
+    // Note: render-side lift modules (61-level-lifts.js) pose cabs and doors in update(); they run each frame like the ring and the structure.
+    this.liftMods = H.modules.filter((m) => !m.headless && typeof m.update === 'function' && /lift/i.test(m.name));
   }
   wrap(d) { const L = this.CIRC; return ((((d + L / 2) % L) + L) % L) - L / 2; }
   pos(s, y, rho) { return this.H.geo.cyl(s / this.R, y, rho); }
@@ -123,6 +125,7 @@ class World {
     H.phys.update(dt);
     this.structure.update(dt);
     this.ring.update(dt);
+    for (const m of this.liftMods) m.update(dt);
     this.O.advance(dt, 16);
   }
   // Note: steers the real capsule along the planned points at the normal 2.4 m/s; records every door crossing and stalls.

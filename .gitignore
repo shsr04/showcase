@@ -3,3 +3,6 @@ node_modules/
 tmp/
 
 yarn.lock
+# Note: route/check logs belong in the temp dir (ROUTES_LOG_DIR), never in scripts/
+scripts/*.log
+scripts/*.out

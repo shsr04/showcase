@@ -854,6 +854,8 @@ void main() {
   // Note: lamp above a door from the model: dark without supply, red when the leaf is commanded closed or the arch is sealed/deployed, amber while leaf or membrane travels or the boundary is blocked, else green.
   function lampState(d, m) {
     const g = m.gate, leaf = Array.isArray(g.doors) && g.doors[d.di] ? g.doors[d.di] : g;
+    // Note: G16: while the battery release drives the leaf, the lamp shows amber even without gate supply.
+    if (g.release && g.release.state === 'released') return 1;
     if (leaf.powered === false || g.powered === false) return -1;
     const mode = leaf.mode || g.mode || 'auto';
     if (g.sealed || m.sealed || m.membrane > 0.98) return 2;
@@ -917,8 +919,16 @@ void main() {
       ['PRESSURE', p0 === null ? '—' : 'A ' + p0.toFixed(1) + ' · B ' + p1.toFixed(1) + (q0 === 'good' ? '' : ' ?'), 'kPa'], ['MEMBRANE', mem, ''], ['O2', Number.isFinite(o2) ? o2.toFixed(1) : '—', '%']];
     // Note: unpowered leaves trade the ΔP and O2 rows for the supplying breaker and where to operate it (the pressure samples stay).
     if (supply) {
+      // Note: RC-2: the computed cause (open breaker, dead bus, load shed, severed cable) is shown; the pressure samples make room for it.
+      rows[3] = ['CAUSE', String(supply.causeText || supply.cause || 'NO SUPPLY').toUpperCase(), '', true];
       rows[2] = ['SUPPLY', 'CB ' + String(supply.breaker).replace(/^power\.cb\./, '').replace(/\./g, '/').toUpperCase() + (supply.breakerState && supply.breakerState !== 'closed' ? ' ' + String(supply.breakerState).toUpperCase() : ''), '', true];
-      rows[5] = ['CB AT', supply.control ? supply.control.room + ' · S' + supply.control.sector : String(supply.area || '—').toUpperCase(), ''];
+      rows[5] = ['CB AT', supply.control ? supply.control.room + (supply.control.sector ? ' · S' + supply.control.sector : '') : String(supply.area || '—').toUpperCase(), ''];
+    }
+    // Note: G16: the gate has a battery-backed emergency release on both faces; the row shows its battery state (cycles left, time held, or depleted), with the truthful refusal while one applies.
+    const rel = g.release;
+    if (rel) {
+      const word = rel.state === 'released' ? 'HELD ' + Math.ceil(rel.holdLeft) + ' s · ' + rel.cycles + '/' + rel.capacity : rel.state === 'depleted' ? 'BATTERY DEPLETED' : rel.cycles + '/' + rel.capacity + ' CYCLES' + (rel.state === 'charging' ? ' · CHARGING' : '');
+      rows.push(['RELEASE', word, '', rel.state === 'depleted']);
     }
     return rows;
   }

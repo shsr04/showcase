@@ -182,9 +182,9 @@ window.__halcyonFile = "37-routes.js";
     const SM = K.SPORT + 120;
     strip([[SM - 9.1, 20], [SM - 20, 20], [SM - 38, LANE.ops], [SM - 60, LANE.ops]], R, blue, 0.3);
     decal(SM - 22, 20, -1, [{ t: 'OPERATIONS ↑', px: 0.05 }, { t: 'SECTOR 1 · SPOKE A', px: 0.034 }], blue);
-    // Note: lift arrival (east of the portal frame): the line goes around the frame to the lane.
-    strip([[K.SPORT + 17.5, -20], [K.SPORT + 21, -14], [K.SPORT + 21, -6], [K.SPORT + 12, LANE.ops], [K.SPORT - 20, LANE.ops]], R, blue, 0.3);
-    decal(K.SPORT + 19.5, -20, -1, [{ t: 'OPERATIONS ←', px: 0.05 }, { t: 'RING DECK · LIFT EXIT', px: 0.034 }], blue);
+    // Note: lift arrival (C-033): the deck door faces -s at u 14.5 of the portal; the line leaves the strip in front of it (u 13.6) sideways to the lane, clear of the pit-end seal.
+    strip([[K.SPORT + 13.6, -20], [K.SPORT + 13.6, -15.6], [K.SPORT + 11, LANE.ops], [K.SPORT - 20, LANE.ops]], R, blue, 0.3);
+    decal(K.SPORT + 14.4, -12.6, -1, [{ t: 'OPERATIONS ←', px: 0.04 }, { t: 'RING DECK · LIFT EXIT', px: 0.03 }], blue);
   }
 
   // ---------------------------------------------------------------- sector gates (F3): legend plates that explain the isolation model on both faces of every bulkhead

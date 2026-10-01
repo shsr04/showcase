@@ -78,6 +78,8 @@ window.__halcyonFile = "92-ops-damage.js";
     hull: { s: segMid(5) + 30, side: -1, ls: 20, D: 21.5, h: 6.5, label: 'Hull Access' },
   };
   const YF = 15.5;
+  // Note: deck-wing hall walls (depth from the facade); single source for the glazing target and the PENETRATE boxes, mirrors the ring wing default hall.
+  const HALLS = [5.5, 10.5];
   // Note: point inside a deck building (centre s, half-length ls as in 30-ring wing()): u along the building (−0.5..0.5 of its length 2·ls), w across its depth (0 facade … 1 back wall), height h.
   function roomPt(key, u, w, h) { const b = DECK[key]; return deckPt(b.s + (u || 0) * 2 * b.ls, b.side * (YF + (w === undefined ? 0.5 : w) * b.D), h === undefined ? 1.5 : h); }
   // Note: equipment registers rooms by label only; fragments reach it at a stable spot of its room footprint (assumption logged).
@@ -331,9 +333,9 @@ window.__halcyonFile = "92-ops-damage.js";
       GEO[id] = geo;
       addTarget({ id, cls: 'glass', label, pane: kind, stack: STACK[kind], geo, pressure: false, sector: Math.floor(b.s / (TAU * C.R_FLOOR / 6)), room: b.label, compFn: () => compAt(deckPt(b.s, 0, 1)), pos: deckPt(b.s, y, 1.6) });
     }
-    // Note: PENETRATE: ECLSS-A hallway glazing of the Air Revitalization hall (30-ring: laminated run 0.12…3.15 m along the hallway wall 8 m behind the facade, door at u −40 m, 0.7 m end margins).
+    // Note: PENETRATE: ECLSS-A hallway glazing of the Air Revitalization hall (30-ring: laminated run 0.12…3.15 m along the hall back wall HALLS[1] behind the facade, door at u −40 m, 0.7 m end margins).
     {
-      const b = DECK.eclss, s0 = b.s - b.ls + 0.7, y = b.side * (YF + 8), lu = 2 * b.ls - 1.4, door = b.ls - 0.7 - 40;
+      const b = DECK.eclss, s0 = b.s - b.ls + 0.7, y = b.side * (YF + HALLS[1]), lu = 2 * b.ls - 1.4, door = b.ls - 0.7 - 40;
       const geo = arcGeo(s0, y, 0.12, [0, -b.side, 0], lu, 3.03, 2, [[door - 1.8, door + 1.8]]);
       GEO['glass.window.eclss_hall'] = geo;
       addTarget({ id: 'glass.window.eclss_hall', cls: 'glass', label: 'ECLSS-A hall glazing (hallway)', pane: 'window', stack: STACK.window, geo, pressure: false, sector: Math.floor(b.s / (TAU * C.R_FLOOR / 6)), room: b.label, compFn: () => compAt(roomPt('eclss', 0, 0.35, 1)), pos: deckPt(b.s, y, 1.6) });
@@ -1288,10 +1290,10 @@ window.__halcyonFile = "92-ops-damage.js";
     skin: { t: SKIN.H, bhn: 150, rho: 7.85, c: 5.9, sy: SKIN.sy, E: 200e9, nu: 0.3, label: 'steel skin' },
     shell: { t: HW.tM, bhn: HW.bhn, rho: HW.rhoW, c: HW.cAl, sy: HW.sigY, E: HW.E, nu: 0.33, label: 'hull pressure wall' },
     ceil: { t: 0.001, bhn: 60, rho: 2.7, c: 5.1, sy: 100e6, E: 70e9, nu: 0.33, label: 'suspended ceiling panel' },
-    step: 0.5, tMax: 20, vRest: 4, packets: 160, keep: 40, pts: 24, hits: 96, seeds: 24, halls: [5.5, 10.5],
+    step: 0.5, tMax: 20, vRest: 4, packets: 160, keep: 40, pts: 24, hits: 96, seeds: 24, halls: HALLS,
   };
-  // Note: ECLSS-A hallway glazing (30-ring deckWing hall [5.5, 8] m, back-band room glass 0.12…3.15 m, door at u −40 ± 1.5 m).
-  const HALL_GLASS = { eclss: { id: 'glass.window.eclss_hall', d: 8, h0: 0.12, h1: 3.15 } };
+  // Note: ECLSS-A hallway glazing (30-ring deckWing hall [5.5, 10.5] m, back-band room glass 0.12…3.15 m, door at u −40 ± 1.5 m).
+  const HALL_GLASS = { eclss: { id: 'glass.window.eclss_hall', d: HALLS[1], h0: 0.12, h1: 3.15 } };
   let PEN_Q = null, PEN_REC = null;
   const unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
   const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -1365,7 +1367,9 @@ window.__halcyonFile = "92-ops-damage.js";
   // Note: harm from one fragment strike and from a blast pulse (the burst() person numbers: 79 J hazardous-fragment criterion; Bowen/Baker lethality).
   function fragHarm(e) { return Math.min(100, e >= FRAG_HARM_J ? 30 + 50 * Math.log10(e / FRAG_HARM_J) : 20 * (e / FRAG_HARM_J)); }
   function blastHarm(kpa) { return kpa >= 400 ? 100 : kpa >= 250 ? 60 + ((kpa - 250) / 150) * 40 : kpa >= 100 ? 30 + ((kpa - 100) / 150) * 30 : kpa >= 35 ? 5 + ((kpa - 35) / 65) * 25 : kpa > 15 ? ((kpa - 15) / 20) * 5 : 0; }
-  // Note: deck buildings as boxes (DECK table: arc centre, facade |y| 15.5, depth D, height h) with the hallway walls at depth 5.5 and 8 m (30-ring deckWing default hall); suspended ceilings (1 mm Al panels, assumed) at 3.3 m over the front rooms and hallway, 0.7 m below the roof over the back halls (30-ring hc and room heights).
+  // Note: deck buildings as boxes (DECK table: arc centre, facade |y| 15.5, depth D, height h) with the hallway walls at depth 5.5 and 10.5 m (30-ring deckWing default hall); suspended ceilings (1 mm Al panels, assumed) at 3.3 m over the front rooms and hallway, 0.7 m below the roof over the back halls (30-ring hc and room heights).
+  // Note: hall ceiling height as 30-ring wing(): two-storey Operations keeps the 3.3 m slab, the others 4.2 m or 0.65 m under the roof; guided-hall-sync-check compares it with H.ring.wings.
+  const hallCeil = (key, b) => (key === 'ops' ? 3.3 : Math.min(4.2, b.h - 0.65));
   let BLD = null;
   function buildings() {
     if (BLD) return BLD;
@@ -1373,7 +1377,7 @@ window.__halcyonFile = "92-ops-damage.js";
       const yF = b.side * YF, yB = b.side * (YF + b.D);
       const yH = b.side * (YF + PEN.halls[1]);
       const yA = b.side * (YF + PEN.halls[0]);
-      return { key, b, th: b.s / C.R_FLOOR, ya: Math.min(yF, yB), yb: Math.max(yF, yB), ceils: [{ h: 3.3, y0: Math.min(yF, yA), y1: Math.max(yF, yA) }, { h: key === 'ops' ? 3.3 : Math.min(4.2, b.h - 0.65), y0: Math.min(yA, yH), y1: Math.max(yA, yH) }, { h: b.h - 0.7, y0: Math.min(yH, yB), y1: Math.max(yH, yB) }], walls: [0, PEN.halls[0], PEN.halls[1], b.D].map((d) => ({ d, y: b.side * (YF + d) })), win: TG.has('glass.window.' + key) ? 'glass.window.' + key : null };
+      return { key, b, th: b.s / C.R_FLOOR, ya: Math.min(yF, yB), yb: Math.max(yF, yB), ceils: [{ h: 3.3, y0: Math.min(yF, yA), y1: Math.max(yF, yA) }, { h: hallCeil(key, b), y0: Math.min(yA, yH), y1: Math.max(yA, yH) }, { h: b.h - 0.7, y0: Math.min(yH, yB), y1: Math.max(yH, yB) }], walls: [0, PEN.halls[0], PEN.halls[1], b.D].map((d) => ({ d, y: b.side * (YF + d) })), win: TG.has('glass.window.' + key) ? 'glass.window.' + key : null };
     });
     return BLD;
   }
@@ -3360,7 +3364,7 @@ window.__halcyonFile = "92-ops-damage.js";
     pipes: () => Object.keys(PIPES), vessels: () => Object.keys(VESSELS), pipeGeo, pipeState: (id) => S.pipe[id] || null, jetPath: (id) => (S.pipe[id] && S.pipe[id].jet) || null,
     geo: (id) => GEO[ALIAS[id] || id] || null, tubePt, deckPt, roomPt, overpressure,
     // Note: PENETRATE: residual-path records and the plate/residual relations for tests.
-    pen: (area) => S.pen.filter((r) => inArea(r, area)).map(penView), penModel: { PEN, HUBP, HUBM, plate: penPlate, split: penSplit, intact: penIntact, residual: (m, v, vbl, plugKg) => (m / (m + plugKg)) * Math.sqrt(Math.max(0, v * v - vbl * vbl)), ground: groundAt, poncelet, crater: craterPi, surfHub: penSurfaceHub, trace: (label, pieces) => penRun('debug', pieces.map((q) => ({ pos: q.pos, dir: unit(q.dir), v: q.v, m: q.m, pk: { n: q.n || 1, m: q.m, rho: q.rho || 2700, d: q.d || sphD(q.m, q.rho || 2700), pos: q.pos.slice(), vel: unit(q.dir).map((x) => x * q.v), gen: 1, L: 0, src: 'debug', frag: 0 } })), label) }, // Note: PENETRATE: trace() follows given pieces from a point (tests only).
+    pen: (area) => S.pen.filter((r) => inArea(r, area)).map(penView), penModel: { PEN, DECK, YF, hallCeil: (key) => hallCeil(key, DECK[key]), HUBP, HUBM, plate: penPlate, split: penSplit, intact: penIntact, residual: (m, v, vbl, plugKg) => (m / (m + plugKg)) * Math.sqrt(Math.max(0, v * v - vbl * vbl)), ground: groundAt, poncelet, crater: craterPi, surfHub: penSurfaceHub, trace: (label, pieces) => penRun('debug', pieces.map((q) => ({ pos: q.pos, dir: unit(q.dir), v: q.v, m: q.m, pk: { n: q.n || 1, m: q.m, rho: q.rho || 2700, d: q.d || sphD(q.m, q.rho || 2700), pos: q.pos.slice(), vel: unit(q.dir).map((x) => x * q.v), gen: 1, L: 0, src: 'debug', frag: 0 } })), label) }, // Note: PENETRATE: trace() follows given pieces from a point (tests only).
     get S() { return S; },
   };
   O.damage = api;

@@ -40,7 +40,7 @@ window.__halcyonFile = "95-ops-controls.js";
     ROB_SVC: ['robots.service_unit_a', 'robots.service_unit_b', 'robots.hull_crawler_c'],
     THM_RAD: ['thermal.radiator_a', 'thermal.radiator_b', 'thermal.radiator_c', 'thermal.radiator_d'],
     REC_DRV: ['store.datahall_a', 'store.ops_servers', 'store.havend', 'store.observatory', 'store.medical', 'store.labs', 'store.haven_a', 'records.incoming', 'records.observatory_plates'],
-    LIFT_CTL: ['transport.spoke_a', 'transport.spoke_b', 'transport.spoke_c', 'transport.spoke_d', 'transport.spoke_e', 'transport.spoke_f', 'transport.central', 'transport.pod'],
+    LIFT_CTL: ['transport.spoke_a', 'transport.spoke_b', 'transport.spoke_c', 'transport.spoke_d', 'transport.spoke_e', 'transport.spoke_f', 'transport.central', 'transport.pod', ...((H.C && H.C.LEVEL_LIFTS) || []).map((l) => 'transport.level_' + l.id)],
     SCI_OBS: ['science.telescope', 'science.survey_imager'],
     WTR_TANK: ['water.potable', 'water.grey', 'water.condensate', 'water.reservoir', 'water.reserve'],
     HULLVENT: ['bnd.room.mh1_hullvent', 'bnd.room.mh2_hullvent', 'bnd.room.pwr_hullvent', 'bnd.room.switch_hullvent', 'bnd.room.eclss_hullvent', 'bnd.room.ops_hullvent', 'bnd.room.fab_hullvent', 'bnd.room.galley_hullvent', 'bnd.room.datahall_a_hullvent', 'bnd.room.datahall_d_hullvent', 'bnd.room.pipeway_a_hullvent', 'bnd.room.pipeway_c_hullvent', 'bnd.room.pipeway_d_hullvent'],
@@ -141,7 +141,19 @@ window.__halcyonFile = "95-ops-controls.js";
   const replicate = (s) => B(s + '.replicate_button', 'REPLICATE ' + UP(s.split('.')[1]).replace('OPS SERVERS', 'OPS SRV').replace('OBSERVATORY PLATES', 'PLATES') + '|→ ' + (s === 'store.havend' ? 'HAVEN A' : 'HAVEN D'), 'Records ' + s + ' · replicate to ' + (s === 'store.havend' ? 'Haven A' : 'Haven D'), 'ctl.computers', 'computers', 'white');
   const LIFT_SPOKES = eqOf('LIFT_CTL').filter((l) => /^transport\.spoke_[a-f]$/.test(l)).map((l) => l.slice(16));
   const TANKS = ['RESERVE', 'RESERVOIR', 'POTABLE', 'GREY', 'CONDENSATE'].filter((t) => eqOf('WTR_TANK').includes('water.' + t.toLowerCase()));
-  const sciLamp = (s) => devLamp(s, 'state', (v) => v && v !== 'idle' && v !== 'parked');
+  // Note: G16: one EMERGENCY RELEASE station per face of every gate, generated from the gate table (no gate special-cased); A = low-s face, B = high-s face; fixed pose against the wall beside the main pedestrian leaf (pure geometry, shared with the route check).
+  const GATE_REL_Y = 4.9, GATE_REL_OFF = 0.65;
+  const gatePose = (gi, face) => { const sg = face === 'a' ? -1 : 1; return { s: H.C.GATE_THETA[gi] * H.C.R_FLOOR + sg * GATE_REL_OFF, y: GATE_REL_Y, n: [sg, 0], base: H.C.R_FLOOR }; };
+  const relOfGate = (gi) => safe(() => OPS.world.gate(gi).release, null);
+  const GATE_STATIONS = (H.C.GATE_TAGS || []).flatMap((tag, gi) => ['a', 'b'].map((f) => {
+    const nm = H.C.GATE_NAMES[gi], id = 'bnd.gate_' + tag + '.release_' + f + '_button';
+    // Note: the unit has its own battery: the control and its plate are supplied without the gate circuit (powered: always); lamp steady while a cycle runs, flashing when the battery is depleted, else the G4 feedback lamp.
+    const lamp = () => { const r = relOfGate(gi); return !r ? 0 : r.state === 'released' ? 1 : r.state === 'depleted' ? 2 : statusOf(ALL.get(id)).lamp; };
+    return { id: 'station.gate_' + tag + '_' + f, label: 'Gate ' + nm + ' · emergency release · side ' + f.toUpperCase(), area: 'Ring Deck · gate ' + nm, fixed: gatePose(gi, f), style: 'release', gate: gi, rows: 1, powered: () => true, controls: [
+      B(id, 'EMERGENCY|RELEASE', 'Gate ' + nm + ' · emergency release (side ' + f.toUpperCase() + ')', null, 'boundaries', 'red', { guard: true, powered: () => true, lampCol: 'yellow', lamp }),
+    ] };
+  }));
+  const sciLamp = (s) =>devLamp(s, 'state', (v) => v && v !== 'idle' && v !== 'parked');
   // Note: station = {id, label, anchor (terminal, panel or HAZ station id to stand beside) | anchorZone (walkway fire stations of that compartment), rows, controls (null = empty cell)}; ids agreed in notes/ops-requests.md.
   const STATIONS = [
     { id: 'station.ops', label: 'Operations routine panel', anchor: 'term.ops.main', rows: 2, controls: [
@@ -242,9 +254,10 @@ window.__halcyonFile = "95-ops-controls.js";
       CWACK('cw.ack.haven_a'),
     ] },
     ...CALLPOINTS,
+    ...GATE_STATIONS,
   ];
-  const DOC_OF = { thermal: 'doc.thermal', power: 'doc.power', lighting: 'doc.power', lifesupport: 'doc.lifesupport', radiation: 'doc.lifesupport', water: 'doc.water', garden: 'doc.garden', robotics: 'doc.robotics', fabrication: 'doc.robotics', science: 'doc.science', docking: 'doc.docking', comms: 'doc.ops', computers: 'doc.ops', transport: 'doc.ops', flight: 'doc.ops' };
-  const PROG_OF = { thermal: 'term.thermal.prog', power: 'term.power.prog', lighting: 'term.power.prog', lifesupport: 'term.lifesupport.prog', radiation: 'term.lifesupport.prog', water: 'term.water.prog', garden: 'term.garden.prog', robotics: 'term.robotics.prog', fabrication: 'term.robotics.prog', science: 'term.science.prog', docking: 'term.docking.prog', comms: 'term.comms.prog', computers: 'term.computers.prog', transport: 'term.transport.prog', flight: 'term.flight.prog' };
+  const DOC_OF = { thermal: 'doc.thermal', power: 'doc.power', lighting: 'doc.power', lifesupport: 'doc.lifesupport', radiation: 'doc.lifesupport', water: 'doc.water', garden: 'doc.garden', robotics: 'doc.robotics', fabrication: 'doc.robotics', science: 'doc.science', docking: 'doc.docking', comms: 'doc.ops', computers: 'doc.ops', transport: 'doc.ops', flight: 'doc.ops', boundaries: 'doc.lifesupport' };
+  const PROG_OF = { thermal: 'term.thermal.prog', power: 'term.power.prog', lighting: 'term.power.prog', lifesupport: 'term.lifesupport.prog', radiation: 'term.lifesupport.prog', water: 'term.water.prog', garden: 'term.garden.prog', robotics: 'term.robotics.prog', fabrication: 'term.robotics.prog', science: 'term.science.prog', docking: 'term.docking.prog', comms: 'term.comms.prog', computers: 'term.computers.prog', transport: 'term.transport.prog', flight: 'term.flight.prog', boundaries: 'term.lifesupport.prog' };
   // Note: F4 groups: a group fills whole plate columns, so REPAIR · LINK controls stand apart from INSPECT / STOP on the same panel (control ids and legends unchanged).
   const GROUPS = { 'station.receiver_service': [(c) => /^REPAIR/.test(c.legend || '')] };
   for (const st of STATIONS) {
@@ -452,6 +465,8 @@ window.__halcyonFile = "95-ops-controls.js";
     // Note: other owners may mark a station physically damaged (fire, debris); its contacts then deliver nothing and its lamps go dark.
     damage(stationId, dmg = true) { const s = STN.get(stationId); if (s) s.damaged = !!dmg; },
     register,
+    // Note: G16: pose {s, y, n, base} of the release station of gate gi on face 'a' or 'b' (pure geometry, available headless).
+    gatePose,
   };
   H.addModule({
     name: 'ops-controls-reg',
@@ -656,6 +671,19 @@ window.__halcyonFile = "95-ops-controls.js";
     return false;
   }
 
+  // Note: G16: a fixed-pose station (gate release) gets the same footprint and operator-zone tests as a searched one; a blocked spot is reported, never silently moved.
+  function placeFixed(st) {
+    useZone('ring');
+    const f = st.fixed, cols = Math.ceil(st.cells.length / st.rows), hw = Math.max(0.2, (cols * CELL_W + 0.1) / 2 + 0.03);
+    const c = { s: f.s, y: f.y, n: f.n.slice() }, why = footWhy(c, f.base, hw);
+    st.dbg = why ? [why] : [];
+    if (why) { H.warn('ops-controls: ' + st.id + ' fixed spot blocked (' + why + ')'); return false; }
+    const box = { s: c.s, y: c.y, n: c.n, w: [-c.n[1], c.n[0]], hw, hd: HD, base: f.base };
+    placedBoxes.push(box);
+    Object.assign(st, { s: c.s, y: c.y, n: c.n, base: f.base, hw, cols, box, pz: PZ });
+    return true;
+  }
+
   // ------------------------------------------------------------ geometry: cabinets, heads, knobs, guards; plate legends on a lit panel
   const COL = { red: 0xc8312a, green: 0x2f8f4e, yellow: 0xe0b21e, blue: 0x2b62b8, white: 0xe8eaec, black: 0x24282c };
   const LAMP = { red: 0xff3a24, green: 0x3dff7a, yellow: 0xffc62a, blue: 0x5aa8ff, white: 0xfff4de, black: 0xfff4de };
@@ -715,7 +743,7 @@ window.__halcyonFile = "95-ops-controls.js";
       // Note: slim floor cabinet in the consoles' white/grey palette with the orange accent line; control plate on its face.
       col(0x8d949b, 0.55); mb.box([0, 0.04, 0], [HD - 0.01, 0.04, st.hw - 0.01]);
       // Note: fire alarm call points are signal red (ISO 7240-11 practice); other stations use the console white.
-      col(st.style === 'callpoint' ? 0xb8322a : 0xdfe3e6, 0.45); RBX([0, (top + 0.08) / 2, 0], [HD * 2, top - 0.08, W], 0.012);
+      col(st.style === 'callpoint' || st.style === 'release' ? 0xb8322a : 0xdfe3e6, 0.45); RBX([0, (top + 0.08) / 2, 0], [HD * 2, top - 0.08, W], 0.012);
       col(0xc9d0d6, 0.4); RBX([0, top + 0.012, 0], [HD * 2 + 0.02, 0.024, W + 0.02], 0.006);
       col(0xff7a1a, 0.4, 0, 0.3); mb.box([HD + 0.001, top - 0.03, 0], [0.002, 0.005, st.hw * 0.8]);
       // Note: legend plate frame (the lit legend sheet is the H.panel quad in front of it).
@@ -948,7 +976,7 @@ window.__halcyonFile = "95-ops-controls.js";
       }
       // Note: call points first: each is tied to its zone's fire station spot, the switchboards then fill the switchgear hall around it.
       const order = STATIONS.filter((st) => st.style === 'callpoint').concat(STATIONS.filter((st) => st.style !== 'callpoint'));
-      try { for (const st of order) if (placeStation(st)) n++; buildMeshes(); } catch (e) { H.error('ops-controls placement', e); }
+      try { for (const st of order) if (st.fixed ? placeFixed(st) : placeStation(st)) n++; buildMeshes(); } catch (e) { H.error('ops-controls placement', e); }
       H.status && (H.status.opsControls = { stations: n, of: STATIONS.length });
       sampleLamps(true);
       if (H.interact) H.interact.add({ id: 'ops-controls', test: interactTest, activate });

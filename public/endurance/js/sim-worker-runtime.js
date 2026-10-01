@@ -35,7 +35,7 @@
     const views = [];
     for (const table of [watches, volatileWatches]) {
       for (const [key, w] of table) {
-        // Note: watches with an interval (diagnostics log) are re-read at most that often (seconds of world time).
+        // Note: watches are re-read at most that often (seconds of world time).
         if (w.every && w.at !== undefined && c.t - w.at < w.every) continue;
         try {
           if (w.every) w.at = c.t;
@@ -124,7 +124,7 @@
         const value = JSON.parse(JSON.stringify(read(m.path, m.args)));
         const table = m.volatile ? volatileWatches : watches, cap = m.volatile ? 256 : 2048;
         if (table.size >= cap && !table.has(m.key)) table.delete(table.keys().next().value);
-        table.set(m.key, { path: m.path, args: m.args, last: JSON.stringify(value), every: Number(m.every) > 0 ? Number(m.every) : 0, at: c0() });
+        table.set(m.key, { path: m.path, args: m.args, last: JSON.stringify(value), every: Number.isFinite(Number(m.every)) && Number(m.every) >= 0 ? Number(m.every) : 0.5, at: c0() });
         send('response', { key: m.key, value }, m.requestId);
       } else if (m.type === 'read') send('response', { value: read(m.path, m.args), sampledAt: O.clock.t }, m.requestId);
       else if (m.type === 'command') send('response', { value: command(m.path, m.args) }, m.requestId);

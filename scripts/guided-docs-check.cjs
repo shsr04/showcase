@@ -116,6 +116,7 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
     ok('every catalogue entry is "[code] · [title]" with Meaning/Possible causes/Checks/References', badHeading.length === 0, badHeading.slice(0, 6));
     ok('no entry carries a generic ERROR CODES heading', generic.length === 0, generic);
     note('catalogue entries rendered', entries);
+    ok('catalogue entry count is not below the 252 baseline (no entry deleted to shorten the list)', entries >= 252, entries);
     const unreg = dv.renderDiagDef('E-ZZZ-9999', 'h3');
     ok('unregistered code renders code + Definition unavailable', /E-ZZZ-9999 · Definition unavailable/.test(textOf(unreg)) && !/Possible causes/.test(textOf(unreg).replace(/Definition unavailable/g, '')) || /Definition unavailable/.test(textOf(unreg)));
 
@@ -234,6 +235,77 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       const t = (rs.sections || []).map((s) => JSON.stringify(D.blocks(s))).join('\n');
       ok('ROBOT-SERVICE names the physical controls and the binding to edit', /REPAIR · LINK B/.test(t) && /bind\.receiver_b_repair_button/.test(t) && /Save/.test(t));
       ok('ROBOT-SERVICE keeps the 45 min figure out of any duration promise', !/45 min[^"]*(takes|duration|expected)/i.test(t));
+    }
+
+    // ---- Thread 013 / F-DOC-1, F-DOC-4: structure mutants, folded facts, no IF- page for new equipment
+    {
+      const clone = (d) => JSON.parse(JSON.stringify(d));
+      const th2 = O.docs.get('THERM-SERVICE'), pw2 = O.docs.get('POWER-SERVICE'), rb2 = O.docs.get('ROBOT-SERVICE');
+      for (const d of [th2, pw2, rb2]) {
+        ok(d.id + ': audit reports no duplicate or hand-written Technical reference', D.audit(d).filter((x) => /Technical reference/.test(x)).length === 0, D.audit(d));
+        const refs = (d.sections || []).filter((s) => /technical reference/i.test(s.h));
+        ok(d.id + ': exactly one Technical reference section, generated blocks only', refs.length === 1 && D.blocks(refs[0]).every((b) => b.t === 'reference' || b.t === 'errors'), refs.map((s) => D.blocks(s).map((b) => b.t)));
+        let heads2 = 0;
+        walk(dv.renderManual(d, null), (n) => { if (/^h[1-4]$/.test(n.tag || '') && /Technical reference/.test(textOf(n))) heads2++; });
+        ok(d.id + ': rendered page has one Technical reference heading', heads2 === 1, heads2);
+      }
+      // Mutant 1: a second Technical reference section must be flagged by the audit and by the render count.
+      const m1 = clone(th2); m1.sections.push({ n: 'reference.dup', h: 'Technical reference', blocks: [], reference: ['THM_CTL'] });
+      ok('mutant: duplicate Technical reference heading is flagged by audit', D.audit(m1).some((x) => /duplicate Technical reference/.test(x)), D.audit(m1));
+      let dupHeads = 0;
+      walk(dv.renderManual(m1, null), (n) => { if (/^h[1-4]$/.test(n.tag || '') && /Technical reference/.test(textOf(n))) dupHeads++; });
+      ok('mutant: duplicate heading is visible in the rendered tree (count > 1)', dupHeads > 1, dupHeads);
+      // Mutant 2: hand-written prose inside Technical reference of a canonical page is flagged.
+      const m2 = clone(pw2); const r2 = m2.sections.find((s) => /technical reference/i.test(s.h)); r2.blocks = (r2.blocks || []).concat([{ t: 'p', text: 'Hand-written prose.' }]);
+      ok('mutant: hand-written block in Technical reference is flagged', D.audit(m2).some((x) => /hand-written prose in Technical reference/.test(x)), D.audit(m2));
+      // Folded facts: the moved prose and the catalogue-derived figures are on the page, and the old figures are gone.
+      const txtOf = (d) => (d.sections || []).map((s) => (s.h || '') + '\n' + D.blocks(s).map((b) => JSON.stringify(b)).join('\n')).join('\n');
+      const tt = txtOf(th2), pt = txtOf(pw2);
+      const decl = O.catalog.get('THM_CTL');
+      const ps = decl.members.pump_speed.range, ht = decl.members.high_temp_trip.range, hd = decl.members.high_temp_trip.default;
+      const dv0 = (v) => (v && typeof v === 'object' && 'v' in v ? v.v : v);
+      ok('THERM-SERVICE pump_speed range equals the catalogue recommended range', new RegExp('pump_speed is ' + ps.recommended[0] + ' to ' + ps.recommended[1] + ' %').test(tt), ps);
+      ok('THERM-SERVICE high_temp_trip prose matches the catalogue (baseline value, recommended range, limits)', /high_temp_trip 48 degC/.test(tt) && new RegExp('recommended ' + ht.recommended[0] + ' to ' + ht.recommended[1] + ' degC').test(tt) && new RegExp('representable ' + ht.limits[0] + ' to ' + ht.limits[1] + ' degC').test(tt), [ht, hd]);
+      ok('THERM-SERVICE no longer carries the old 30 to 95 % / 40 to 55 baseline figures', !/30 to 95/.test(tt) && !/high_temp_trip 40 to 55/.test(tt));
+      const baseTrip = ev(`(H.ops.records.get && H.ops.records.get('records.thermal_loop_b.baseline')) ? JSON.stringify(H.ops.records.get('records.thermal_loop_b.baseline').data && H.ops.records.get('records.thermal_loop_b.baseline').data.high_temp_trip) : 'null'`);
+      note('loop B baseline record trip (for the prose figure 48)', baseTrip);
+      for (const [name, needle] of [['controller configuration', 'Controller configuration'], ['loop readings', 'Loop readings and coolant makeup'], ['pumps', 'Pumps'], ['error codes reading note', 'what was measured or done']]) ok('THERM-SERVICE keeps folded fact: ' + name, tt.includes(needle));
+      for (const needle of ['restore_configuration copies', 'fill(mass) runs the fill pump', 'stop() latches the drive', 'INSPECT thermal.controller_b']) ok('THERM-SERVICE keeps folded fact: ' + needle, tt.includes(needle));
+      for (const needle of ['reclose_hull_s4', 'Check READ power.cable.s4.hull.fault', 'hold 6 000 kWh each', 'motor-operated DC breaker', 'transfer switch']) ok('POWER-SERVICE keeps folded fact: ' + needle, pt.includes(needle));
+      ok('ROBOT-SERVICE keeps the route drawing / compatible modules pointer outside Technical reference', txtOf(rb2).includes('Route drawing: DWG-ROBOT-ROUTE-S4') && !(rb2.sections || []).filter((s) => /technical reference/i.test(s.h)).some((s) => JSON.stringify(D.blocks(s)).includes('Route drawing')));
+      // rangeText keeps {recommended, limits} (F-DOC-1): the member table shows both.
+      const pnode = dv.renderIface(decl);
+      const ptxt = textOf(pnode);
+      ok('interface reference prints recommended and limits for pump_speed', new RegExp('recommended ' + ps.recommended[0] + ' … ' + ps.recommended[1]).test(ptxt) && new RegExp('limits ' + ps.limits[0] + ' … ' + ps.limits[1]).test(ptxt), ptxt.slice(0, 200));
+      // F-DOC-4: no IF- page for a new code, with or without a manual field; the legacy generated set stays exactly as frozen.
+      const legacy = ev('H.ops.content.legacyIfCodes.slice()');
+      ok('legacy generated IF- code list is frozen at 22', legacy.length === 22 && ev('Object.isFrozen(H.ops.content.legacyIfCodes)'), legacy.length);
+      const genIf = docs.filter((d) => d.generated && /^IF-/.test(d.id));
+      ok('every generated IF- page belongs to the frozen legacy list', genIf.length === 22 && genIf.every((d) => legacy.includes(d.code)), genIf.map((d) => d.id));
+      const before = ev('H.ops.docs.list().length'), idsBefore = ev('H.ops.docs.list().map((d) => d.id)');
+      ev(`H.ops.catalog.define({ code: 'ZZ_FIXTURE', version: 1, title: 'Fixture equipment', doc: 'Fixture for the IF- generator test.', members: { level: { kind: 'obs', type: 'NUM', doc: 'A level.' } } });
+          H.ops.catalog.define({ code: 'ZZ_FIXTURE_M', version: 1, title: 'Fixture with manual field', manual: 'IF-ZZ-FIXTURE-M-001', doc: 'Fixture with a stale manual field.', members: { level: { kind: 'obs', type: 'NUM', doc: 'A level.' } } });
+          H.ops.content.registerAutoManuals();`);
+      const idsAfter = ev('H.ops.docs.list().map((d) => d.id)');
+      ok('fixture codes (no home, with and without manual field) create no IF- page', idsAfter.length === before && !idsAfter.some((i) => /ZZ-FIXTURE/.test(i)) && !ev("H.ops.docs.get('IF-ZZ-FIXTURE-001') || H.ops.docs.get('IF-ZZ-FIXTURE-M-001') ? true : false"), idsAfter.filter((i) => !idsBefore.includes(i)));
+      ok('literal fixture IF- id resolves to Reference unavailable', R('IF-ZZ-FIXTURE-001') === null && D.search('doc.ops', 'IF-ZZ-FIXTURE-001').every((x) => x.kind === 'unavailable'));
+    }
+
+    // ---- G16 / C-032: the gate emergency release is documented under Controls of the canonical boundary page, generated from the gate table; GATE_REL has no IF- page
+    {
+      const bs = O.docs.get('BOUNDARY-SERVICE'), tags = ev('H.C.GATE_TAGS.slice()');
+      const ctlSec = bs && (bs.sections || []).find((s) => s.n === 'controls');
+      const bt = bs ? textOf(dv.renderManual(bs, null)) : '';
+      const ids = tags.flatMap((t) => ['a', 'b'].map((f) => 'bnd.gate_' + t + '.release_' + f + '_button'));
+      ok('G16: BOUNDARY-SERVICE has a Controls section', !!ctlSec, bs && bs.sections.map((s) => s.n));
+      ok('G16: all ' + ids.length + ' gate release controls are listed on the page', ids.length === 24 && ids.every((i) => bt.includes(i)), ids.filter((i) => !bt.includes(i)));
+      ok('G16: every release control is registered, guarded, and associated with doc.lifesupport / term.lifesupport.prog', ids.every((i) => { const c = O.controls.get(i); return c && c.guard && c.docTerminal === 'doc.lifesupport' && c.progTerminal === 'term.lifesupport.prog' && !c.host; }), ids.filter((i) => !O.controls.get(i)));
+      ok('G16: each gate has a GATE_REL release unit', tags.every((t) => !!O.equip.get('bnd.gate_' + t + '.release')));
+      const home = D.interfaceHome('GATE_REL'), gd = O.catalog.get('GATE_REL');
+      ok('G16: GATE_REL is documented under Technical reference of BOUNDARY-SERVICE', !!home && home.manual === 'BOUNDARY-SERVICE' && /reference/.test(String(home.section)), home);
+      ok('G16: GATE_REL has no IF- manual page or manual field', !!gd && !gd.manual && !docs.some((d) => /^IF-GATE-REL/.test(d.id) || d.code === 'GATE_REL'), gd && gd.manual);
+      ok('G16: BOUNDARY-SERVICE audit is clean (one Technical reference)', D.audit(bs).filter((x) => /Technical reference/.test(x)).length === 0, D.audit(bs));
+      ok('G16: the four refusal codes are defined and listed on the page', ['E-BND-0410', 'E-BND-0411', 'E-BND-0412', 'E-BND-0413'].every((c) => !!O.diag.get(c) && bt.includes(c)));
     }
 
     // ---- G6 source rules in the CSS template

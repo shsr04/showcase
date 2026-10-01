@@ -842,12 +842,8 @@ window.__halcyonFile = "87-ops-ui.js";
         const readSnapshot = (path, args) => worker.readSnapshot ? worker.readSnapshot(path, args).catch(() => ({ value: null, sampledAt: null })) : read(path, args).then((value) => ({ value, sampledAt: null }));
         Promise.all([
           read('cw.active', []), read('cw.history', [30]), read('runs.list', [{ limit: 60 }]),
-          read('equip.observe', ['thermal.loop_b', 'flow', { terminal: id }]),
-          read('equip.observe', ['thermal.loop_b', 'outlet_temperature', { terminal: id }]),
-          read('equip.observe', ['thermal.controller_b', 'link_status', { terminal: id }]),
           read('op.list', []), read('robots.jobs', []), readSnapshot('robots.list', []), read('events.history', [{ limit: 200 }]),
-          id === 'term.robotics.prog' ? read('prog.get', ['replace_service_link']) : Promise.resolve(null),
-        ]).then(async ([active, history, runs, flow, outlet, controllerPath, operations, robotJobs, robotSnapshot, events, serviceProcedure]) => {
+        ]).then(async ([active, history, runs, operations, robotJobs, robotSnapshot, events]) => {
           const robots = robotSnapshot && robotSnapshot.value;
           const runList = Array.isArray(runs) ? runs : [];
           const opList = Array.isArray(operations) ? operations : [];
@@ -856,13 +852,10 @@ window.__halcyonFile = "87-ops-ui.js";
           const scopedOps = opList.filter((op) => op && op.origin && runIds.has(op.origin.run)).sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 30);
           const eventIds = new Set([...runList.filter((r) => r.status === 'running' || r.status === 'waiting').map((r) => r.origin && r.origin.event), ...scopedOps.map((op) => op.origin && op.origin.event)].filter(Boolean));
           const relatedEvents = eventList.filter((e) => eventIds.has(e.id));
-          const workControls = id === 'term.robotics.prog' ? ['comms.receiver_b.repair_button', 'comms.receiver_b.repair_backup_button'] : [];
-          const controlIds = [...new Set([...workControls, ...relatedEvents.map((e) => e.origin && e.origin.control).filter(Boolean)])].slice(0, 20);
+          // Note: control records follow the events of the listed runs; no fixed control ids (generality).
+          const controlIds = [...new Set(relatedEvents.map((e) => e.origin && e.origin.control).filter(Boolean))].slice(0, 20);
           const controlRows = await Promise.all(controlIds.map((controlId) => read('controls.record', [controlId])));
           const controlRecords = Object.fromEntries(controlIds.map((controlId, i) => [controlId, controlRows[i]]).filter(([, row]) => !!row));
-          const bindingIds = id === 'term.robotics.prog' ? ['bind.receiver_b_repair_button', 'bind.receiver_b2_repair_button'] : [];
-          const bindingRows = await Promise.all(bindingIds.map((bindingId) => read('prog.get', [bindingId])));
-          const bindingPrograms = Object.fromEntries(bindingIds.map((bindingId, i) => [bindingId, bindingRows[i]]).filter(([, program]) => !!program));
           overviewCache.set(id, {
             active: Array.isArray(active) ? active : null,
             history: Array.isArray(history) ? history : null,
@@ -872,14 +865,8 @@ window.__halcyonFile = "87-ops-ui.js";
             robots: Array.isArray(robots) ? robots : null,
             events: eventList,
             controlRecords,
-            bindingPrograms,
-            serviceProcedure,
             sampledAt: robotSnapshot && robotSnapshot.sampledAt,
             sampleSource: 'robots.list · simulation worker',
-            loop: { flow: flow && flow.reachable ? flow.sample : null, outlet_temperature: outlet && outlet.reachable ? outlet.sample : null },
-            loopReachable: !!(flow && flow.reachable && outlet && outlet.reachable),
-            controllerPath: controllerPath && controllerPath.reachable ? controllerPath.sample : null,
-            controllerPathReachable: !!(controllerPath && controllerPath.reachable),
             at: performance.now(),
           });
         }).finally(() => {
@@ -889,7 +876,6 @@ window.__halcyonFile = "87-ops-ui.js";
       }
       return cached;
     }
-    const loopDev = OPS.equip.get('thermal.loop_b');
     const events = OPS.events && OPS.events.history ? safe(() => OPS.events.history({ limit: 200 }), []) || [] : [];
     const runs = OPS.runs && OPS.runs.list ? safe(() => OPS.runs.list({ limit: 60 }), []) || [] : [];
     const operations = OPS.op && OPS.op.list ? safe(() => OPS.op.list(), []) || [] : [];
@@ -900,22 +886,13 @@ window.__halcyonFile = "87-ops-ui.js";
       const event = eventMap.get(eventId), controlId = event && event.origin && event.origin.control;
       if (controlId && OPS.controls && OPS.controls.record) controlRecords[controlId] = safe(() => OPS.controls.record(controlId), null);
     }
-    const bindingIds = id === 'term.robotics.prog' ? ['bind.receiver_b_repair_button', 'bind.receiver_b2_repair_button'] : [];
-    const bindingPrograms = Object.fromEntries(bindingIds.map((bindingId) => [bindingId, OPS.prog && OPS.prog.get ? safe(() => OPS.prog.get(bindingId), null) : null]).filter(([, program]) => !!program));
     return {
       active: OPS.cw && OPS.cw.active ? safe(() => OPS.cw.active(), []) || [] : [],
       history: OPS.cw && OPS.cw.history ? safe(() => OPS.cw.history(30), []) || [] : [],
       runs, operations,
       robotJobs: OPS.robots && OPS.robots.jobs ? safe(() => OPS.robots.jobs(), []) || [] : [],
       robots: OPS.robots && OPS.robots.list ? safe(() => OPS.robots.list(), []) || [] : [],
-      events, controlRecords, bindingPrograms, serviceProcedure: id === 'term.robotics.prog' && OPS.prog && OPS.prog.get ? safe(() => OPS.prog.get('replace_service_link'), null) : null, sampledAt: OPS.clock.t, sampleSource: 'robots.list · main simulation',
-      loop: loopDev ? {
-        flow: readField(id, loopDev, 'flow').s,
-        outlet_temperature: readField(id, loopDev, 'outlet_temperature').s,
-      } : {},
-      loopReachable: !!loopDev && reachable(t.node, loopDev.id),
-      controllerPath: OPS.equip.get('thermal.controller_b') ? readField(id, OPS.equip.get('thermal.controller_b'), 'link_status').s : null,
-      controllerPathReachable: !!OPS.equip.get('thermal.controller_b') && reachable(t.node, 'thermal.controller_b'),
+      events, controlRecords, sampledAt: OPS.clock.t, sampleSource: 'robots.list · main simulation',
       at: performance.now(),
     };
   }

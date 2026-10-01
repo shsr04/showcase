@@ -74,6 +74,16 @@ H.C = (() => {
   C.HOME_CORE.theta = [C.HOME_CORE.chunks[0] * C.CHUNK_DTHETA - C.CHUNK_DTHETA / 2, C.HOME_CORE.chunks[1] * C.CHUNK_DTHETA + C.CHUNK_DTHETA / 2];
   C.HOME_CORE.ceilingRho = C.HOME_CORE.floorRho - C.HOME_CORE.height;
   C.HOME_CORE.portal.theta = C.HOME_CORE.portal.chunk * C.CHUNK_DTHETA;
+  // Note: below-deck level lifts (C-033): one lift machine per row (transport.level_<id>); ringKey names the 30-ring portal; levelArea overrides the level landing's area (default ring.s<sector+1>).
+  C.LEVEL_LIFTS = [
+    { id: 'core', ringKey: 'core', name: 'Home Core lift', room: 'Home Core · Haven A', sector: 0, levelArea: 'core' },
+    { id: 'medical', ringKey: 'medical', name: 'Medical Centre lift', room: 'Home Core · Medical Centre', sector: 0 },
+    { id: 'containment', ringKey: 'containment', name: 'Containment Suite lift', room: 'Containment Suite · Deck -2', sector: 1 },
+    { id: 'haven_d', ringKey: 'havenD', name: 'Haven D lift', room: 'Haven D · Alt Ops', sector: 3 },
+    { id: 'spares', ringKey: 'spares', name: 'Spares Vault lift', room: 'Spares Vault · Deck -2', sector: 5 },
+  ];
+  // Note: every level ride is the depth from the ring deck to the level floor.
+  C.LEVEL_RIDE_D = C.HOME_CORE.floorRho - C.R_FLOOR;
   // Note: central lift chord p(s) = CLIFT_MID + s * CLIFT_DIR in the plane y = 0, s in [-CLIFT_HALF, CLIFT_HALF].
   C.CLIFT_HALF = Math.sqrt(C.GARDEN_RHO0 * C.GARDEN_RHO0 - C.CLIFT_OFFSET * C.CLIFT_OFFSET);
   C.CLIFT_MID = [C.CLIFT_OFFSET * Math.cos(C.CLIFT_MID_AZ), 0, C.CLIFT_OFFSET * Math.sin(C.CLIFT_MID_AZ)];

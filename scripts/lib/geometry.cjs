@@ -71,6 +71,10 @@ function load(options = {}) {
   for (const n of workerFiles) L(n);
   // Note: kit modules are real so the ring places the same props and colliders as in the app.
   for (const n of ['35-props.js', '36-screens.js', '20-structure.js', '30-ring.js']) L(n);
+  // Note: options.extra lists more render-side files run after the ring (e.g. '61-level-lifts.js' for the level lift checks); their modules init in boot like the rest.
+  for (const n of options.extra || []) L(n);
+  // Note: the level lift cabs, doors and colliders (main thread only) are real too, so the Home Core lift can be ridden headlessly; absent on trees without 61-level-lifts.js.
+  if (!(options.extra || []).includes('61-level-lifts.js') && options.levelLifts !== false && fs.existsSync(path.join(DIR, '61-level-lifts.js'))) L('61-level-lifts.js');
   return { sandbox, H: sandbox.H, run, loaded, messages, DIR, evalIn: (src) => vm.runInContext(src, sandbox), makeStub };
 }
 

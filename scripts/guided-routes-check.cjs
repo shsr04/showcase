@@ -1,7 +1,10 @@
 // Note: H2 route proof, no browser: real geometry + ops plant in one Node VM (lib/geometry.cjs), grid plan from the real colliders (lib/walkgrid.cjs), then the real 08-physics capsule walks every leg at 2.4 m/s in the settled post-impact world (t=2).
 // Note: evidence class: Simulation verified + geometric. It is NOT a browser route walk and NOT a fresh-player result; the worker-to-main snapshot latency of the app is not modelled.
-// Usage: node scripts/guided-routes-check.cjs [leg-name ...] ; writes scripts/guided-routes-check.log
+// Usage: node scripts/guided-routes-check.cjs [leg-name ... | extra | persist | register | homecore | power | negative | speed | speed22]
+// Note: logs go to $ROUTES_LOG_DIR (default os.tmpdir()) as guided-routes-check[.<mode>].log, never into scripts/.
+// Note: `speed` = 14 m/s assertions only (about one boot per fps/lag pair, under 120 s); `speed22` = informational 22 m/s baseline, opt-in, not asserted.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { boot } = require('./lib/walkgrid.cjs');
 
@@ -199,12 +202,19 @@ async function runPower(gi) {
 // Note: sprint-speed gate crossing (spec F3/H1 + A-series speed rule): healthy auto gate A1, sprinting capsule on both halves of the main leaf, every plant tick phase, 30 and 60 fps, emulated worker bridge lag. 14 m/s (the real sprint) must pass everywhere; 22 m/s is an informational baseline (patched constant in the vm, expected to fail in some phases; H12 owns that).
 async function runSpeed(speed, strict) {
   const fails = [], rows = [];
-  for (const dt of [1 / 60, 1 / 30]) for (const lag of [0, 0.1]) for (const y of [-1.5, 1.5]) for (const phase of [0, 0.0625, 0.125, 0.1875]) {
-    const W = await boot(speed === 14 ? {} : { sprintSpeed: speed });
+  // Note: one boot per fps/lag pair; between crossings the plant runs until every leaf of the gate is shut again, so each case starts from the settled closed gate.
+  for (const dt of [1 / 60, 1 / 30]) for (const lag of [0, 0.1]) {
+   const W = await boot(speed === 14 ? {} : { sprintSpeed: speed });
+   // Note: the capsule rests 3 m behind the leaf after a crossing; move it away, then run real frames until the plant leaf AND the collider are shut (a plant-only advance leaves the collider open).
+   const leaf = W.H.phys.doors.find((d) => d.id === 'structure-gate-0-1');
+   const settle = () => { W.place({ s: W.H.C.GATE_THETA[0] * W.R - 90, y: 0, rho: W.R }, 0); for (let k = 0; k < 3600 && (k < 600 || !W.O.world.gate(0).doors.every((d) => d.position < 0.01) || leaf.isOpen()); k++) W.frame(1 / 60, false); }; // Note: at least 10 s of rest so hold-open timers and tick phase match a fresh boot.
+   for (const y of [-1.5, 1.5]) for (const phase of [0, 0.0625, 0.125, 0.1875]) {
+    settle();
     const r = W.sprintCross({ gi: 0, y, speed, dt, phase, lag, approach: speed > 14 ? 120 : 90 });
     const row = { speed, fps: Math.round(1 / dt), lagMs: lag * 1000, lane: y, tickPhase: phase, passed: r.passed, minSpeed: +r.minSpeed.toFixed(1), speedAtGate: r.speedAtGate === undefined ? null : +r.speedAtGate.toFixed(1), openMarginM: r.openMargin === undefined ? null : +r.openMargin.toFixed(1), end: r.end };
     rows.push(row); log('  ' + JSON.stringify(row));
     if (!r.passed || r.minSpeed < 0.75 * speed) fails.push(row);
+   }
   }
   const n = rows.length, worst = rows.reduce((a, r) => (r.openMarginM !== null && r.openMarginM < a ? r.openMarginM : a), Infinity);
   log('speed ' + speed + ' m/s: ' + (n - fails.length) + '/' + n + ' crossings passed without slowing below 75 percent of speed; smallest open margin ' + worst + ' m');
@@ -212,68 +222,59 @@ async function runSpeed(speed, strict) {
   else log('INFO (not asserted) A1 sprint ' + speed + ' m/s: ' + fails.length + ' of ' + n + ' cases blocked or slowed' + (fails.length ? ': ' + JSON.stringify(fails.slice(0, 6)) : ''));
 }
 
-// Note: Home Core exits (spec F1, H1): from the cabin C-09 doorway both supported exits to the Ring Deck are walked with the real capsule: the stairs (planned over the 60 steps) and the lift (a registered interaction: walk into its reach, activate through H.interact, then walk on from the arrival point). Times at 2.4 m/s; lift wait is the interaction itself (instant teleport pair, no cab model).
+// Note: Home Core exits (spec F1, H1, A57): from the cabin C-09 doorway both exits to the Ring Deck are walked with the real capsule. Stairs: planned over the 60 steps. Lift: the REAL level lift (scripts/lib/lift-route.cjs): walk to the Home Core call button, press it through the ops model, wait for car and doors, board, press the car button, ride, exit at the Ring Deck stop; then a second scenario trips the supplying breaker mid-ride.
+// Usage: homecore [stairs] [lift] [trip] [mutant:instant-car | mutant:landing-door] (no scenario word = all three). Times at 2.4 m/s.
+// Note: stairs baseline from thread-012/implement-routes.md and the run before the lift conversion (94 m, 38.5 s, deck at 30.7 s, onward 798 m, 331.9 s); the stairs must stay within the tolerances.
+const HOME_BASE = { m: 94, sec: 38.5, deckSec: 30.7, onwardM: 798, onwardSec: 331.9, tol: { m: 3, sec: 3, onwardM: 6, onwardSec: 12 } };
 async function runHomeCore() {
-  for (const exit of ['stairs', 'lift']) {
-    const W = await boot(), H = W.H, O = W.O, R = W.R, FR = H.C.HOME_CORE.floorRho;
-    const cabin = resolveStop(W, 'place:home-cabin').p, lane = resolveStop(W, 'lane:portal-exit').p, ops = resolveStop(W, 'walk:lane:term.ops.main').p, opsT = resolveStop(W, 'term.ops.main').p;
-    log('\n=== HOME CORE EXIT: ' + exit + ' ===');
-    const mark = R + 0.3;
-    let pts = [], doors = [], len = 0, tMark, tLift;
-    const addPlan = (a, b, coarse) => { const r = W.plan(a, b, { cell: coarse ? 1 : 0.2, yBand: coarse ? [-12, 12] : undefined, goalRho: b.rho, tol: coarse ? 1 : 0.6, maxExpand: 1.5e6 }); return r; };
+  const args = process.argv.slice(2), only = ['stairs', 'lift', 'trip'].filter((k) => args.includes(k)), want1 = (k) => !only.length || only.includes(k);
+  const mutant = (args.find((a) => a.startsWith('mutant:')) || '').slice(7) || null;
+  const near = (a, b, t) => Math.abs(a - b) <= t;
+  // Note: both exits then continue on the same walkway to the A1 gate and the Ops terminal (the opening route cabin -> Ring Deck -> Operations).
+  const onward = (W, name) => {
+    const ops = resolveStop(W, 'walk:lane:term.ops.main').p, opsT = resolveStop(W, 'term.ops.main').p;
+    const rr = W.plan(W.cur(), ops, { cell: 1, yBand: [-12, 12], goalRho: ops.rho, tol: 1, maxExpand: 1.5e6 }), r3 = rr.ok ? W.plan(ops, opsT, { cell: 0.2, goalRho: opsT.rho, tol: 0.6, maxExpand: 1.5e6 }) : rr;
+    check('Home Core ' + name + ': onward grid path to Operations over A1', rr.ok && r3.ok, rr.ok ? (r3.ok ? { m: +(rr.length + r3.length).toFixed(0) } : r3.reason) : rr.reason);
+    if (!(rr.ok && r3.ok)) return null;
+    const w3 = W.walk(rr.points.concat(r3.points), { maxSec: 1200 }), m = rr.length + r3.length;
+    log('  walkway -> Ops terminal: ' + w3.gameSec + ' s, ' + m.toFixed(0) + ' m, slowest door wait ' + Math.max(0, ...[...w3.doors.values()].map((d) => (d.closedNearFrames || 0) / 60)).toFixed(2) + ' s');
+    check('Home Core ' + name + ': onward walk to Operations ok', w3.ok, { stalls: w3.stalls.length, falls: w3.falls });
+    return { m, sec: w3.gameSec };
+  };
+  if (want1('stairs')) {
+    const W = await boot(), H = W.H, R = W.R;
+    const cabin = resolveStop(W, 'place:home-cabin').p, lane = resolveStop(W, 'lane:portal-exit').p;
+    log('\n=== HOME CORE EXIT: stairs ===');
     W.place(cabin, 0);
-    let legs = [];
-    if (exit === 'stairs') {
-      const r = addPlan(cabin, lane, false);
-      check('Home Core ' + exit + ': grid path cabin -> Ring Deck exit lane', r.ok, r.ok ? { m: +r.length.toFixed(0), doors: r.doors } : r.reason);
-      if (!r.ok) continue;
-      const w = W.walk(r.points, { maxSec: 600, markRho: mark });
+    const r = W.plan(cabin, lane, { cell: 0.2, goalRho: lane.rho, tol: 0.6, maxExpand: 1.5e6 });
+    check('Home Core stairs: grid path cabin -> Ring Deck exit lane', r.ok, r.ok ? { m: +r.length.toFixed(0), doors: r.doors } : r.reason);
+    if (r.ok) {
+      const w = W.walk(r.points, { maxSec: 600, markRho: R + 0.3 });
       log('  cabin -> Ring Deck lane: ' + w.gameSec + ' s, reached the deck (rho<=R+0.3) at ' + (w.tMark === undefined ? '-' : (w.tMark / 60).toFixed(1)) + ' s, path ' + r.length.toFixed(0) + ' m, doors ' + r.doors.join(','));
       for (const [id, d] of w.doors) log('  door ' + id + ': near ' + (d.tNear === undefined ? '-' : (d.tNear / 60).toFixed(1)) + 's pass ' + (d.tPass === undefined ? '-' : (d.tPass / 60).toFixed(1)) + 's closedWithin1.2m=' + ((d.closedNearFrames || 0) / 60).toFixed(2) + 's openAtPass=' + d.openAtPass);
       check('Home Core stairs: walked to the Ring Deck with the real capsule, no stall, no fall, deck reached', w.ok && w.tMark !== undefined, { sec: w.gameSec, stalls: w.stalls.length, falls: w.falls });
-      legs.push(w);
-    } else {
-      const it = H.interact.list.find((d) => d.id === 'ring-portal-lift-core'), ia = H.interact.list.find((d) => d.id === 'ring-portal-lift-deck');
-      check('Home Core lift: both lift interactions are registered (core and deck side)', !!it && !!ia, { core: !!it, deck: !!ia });
-      if (!it || !ia) continue;
-      // Note: candidate stand points = every 0.25 m cell on the Home Core floor where the lift interaction's own test answers (eye 1.6 m above the floor), nearest to the cabin first.
-      const eye = (p) => H.geo.cyl(p.s / R, p.y, p.rho - 1.6), cands = [];
-      const sP = H.C.HOME_CORE.portal.theta * R;
-      for (let ds = 0; ds <= 30; ds += 0.25) for (let y = -15; y <= 15; y += 0.25) { const p = { s: sP + ds, y, rho: FR }; /* Note: interior points only (all 8 neighbours 0.8 m away also answer), so the planner tolerance cannot end outside the reach. */ if (it.test(eye(p)) && [[0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8], [0.57, 0.57], [-0.57, 0.57], [0.57, -0.57], [-0.57, -0.57]].every(([a, b]) => it.test(eye({ s: p.s + a, y: p.y + b, rho: FR })))) cands.push(p); }
-      check('Home Core lift: the lift interaction answers on the Home Core floor', cands.length > 0, cands.length);
-      let chosen = null, r = null;
-      cands.sort((a, b) => Math.hypot(a.s - cabin.s, a.y - cabin.y) - Math.hypot(b.s - cabin.s, b.y - cabin.y));
-      for (const c of cands.slice(0, 40)) { if (!W.free(c.s, c.y, FR)) continue; r = addPlan(cabin, c, false); if (r.ok) { chosen = c; break; } }
-      check('Home Core lift: grid path cabin -> a standing point inside the lift reach', !!chosen, chosen ? { m: +r.length.toFixed(0), at: { s: +(chosen.s - sP).toFixed(1), y: chosen.y }, doors: r.doors } : 'no reachable candidate');
-      if (!chosen) continue;
-      const w1 = W.walk(r.points, { maxSec: 600 });
-      const near = it.test(eye(W.cur()));
-      log('  cabin -> lift reach: ' + w1.gameSec + ' s, ' + r.length.toFixed(0) + ' m, doors ' + r.doors.join(',') + ', interaction offered=' + !!near + (near ? ' "' + near.prompt + '"' : ''));
-      check('Home Core lift: walked to the lift with the real capsule and the interaction is offered', w1.ok && !!near, { sec: w1.gameSec, stalls: w1.stalls.length, near: !!near });
-      const before = W.cur(); it.activate();
-      for (let i = 0; i < 30; i++) W.frame(1 / 60, false);
-      const after = W.cur();
-      log('  lift activated: Home Core (rho ' + before.rho.toFixed(2) + ') -> (rho ' + after.rho.toFixed(2) + ', s+' + (after.s - sP).toFixed(1) + ', y ' + after.y.toFixed(1) + '), wait 0.0 s (instant interaction, no cab model)');
-      check('Home Core lift: arrives on the Ring Deck (rho within 0.3 of R_FLOOR), grounded', Math.abs(after.rho - R) < 0.3 && H.player.grounded, { rho: after.rho });
-      const back = ia.test(eye({ s: after.s, y: after.y, rho: R }));
-      log('  deck-side lift interaction at arrival: ' + (back ? '"' + back.prompt + '"' : 'not in reach (fine, the return lift is a few metres away)'));
-      const r2 = W.plan(after, lane, { cell: 1, yBand: [-26, 12], goalRho: lane.rho, tol: 1, maxExpand: 1.5e6 }); // Note: the lift arrival lies at |y| 20, outside the usual walkway band.
-      check('Home Core lift: Ring Deck path from the lift arrival to the Ops walkway lane', r2.ok, r2.ok ? { m: +r2.length.toFixed(0), doors: r2.doors } : r2.reason);
-      if (!r2.ok) continue;
-      const w2 = W.walk(r2.points, { maxSec: 600 });
-      log('  lift arrival -> walkway lane: ' + w2.gameSec + ' s, ' + r2.length.toFixed(0) + ' m; total cabin -> lane ' + (w1.gameSec + w2.gameSec).toFixed(1) + ' s');
-      check('Home Core lift: walked from the arrival to the lane, no stall, no fall', w2.ok, { stalls: w2.stalls.length, falls: w2.falls });
-      legs.push(w1, w2);
+      check('Home Core stairs: unchanged against the thread-012 baseline (path ' + HOME_BASE.m + ' m +-' + HOME_BASE.tol.m + ', walk ' + HOME_BASE.sec + ' s +-' + HOME_BASE.tol.sec + ', deck at ' + HOME_BASE.deckSec + ' s +-' + HOME_BASE.tol.sec + ')', near(r.length, HOME_BASE.m, HOME_BASE.tol.m) && near(w.gameSec, HOME_BASE.sec, HOME_BASE.tol.sec) && w.tMark !== undefined && near(w.tMark / 60, HOME_BASE.deckSec, HOME_BASE.tol.sec), { m: +r.length.toFixed(1), sec: w.gameSec, deckSec: w.tMark === undefined ? null : +(w.tMark / 60).toFixed(1) });
+      const on = onward(W, 'stairs');
+      if (on) check('Home Core stairs: onward leg unchanged against the baseline (' + HOME_BASE.onwardM + ' m +-' + HOME_BASE.tol.onwardM + ', ' + HOME_BASE.onwardSec + ' s +-' + HOME_BASE.tol.onwardSec + ')', near(on.m, HOME_BASE.onwardM, HOME_BASE.tol.onwardM) && near(on.sec, HOME_BASE.onwardSec, HOME_BASE.tol.onwardSec), { m: +on.m.toFixed(1), sec: on.sec });
     }
-    // Note: both exits then continue on the same walkway to the A1 gate and the Ops terminal.
-    const rr = addPlan(W.cur(), ops, true), r3 = rr.ok ? addPlan(ops, opsT, false) : rr;
-    check('Home Core ' + exit + ': onward grid path to Operations over A1', rr.ok && r3.ok, rr.ok ? (r3.ok ? { m: +(rr.length + r3.length).toFixed(0) } : r3.reason) : rr.reason);
-    if (rr.ok && r3.ok) {
-      const w3 = W.walk(rr.points.concat(r3.points), { maxSec: 1200 });
-      log('  walkway -> Ops terminal: ' + w3.gameSec + ' s, ' + (rr.length + r3.length).toFixed(0) + ' m, slowest door wait ' + Math.max(0, ...[...w3.doors.values()].map((d) => (d.closedNearFrames || 0) / 60)).toFixed(2) + ' s');
-      check('Home Core ' + exit + ': ' + 'onward walk to Operations ok', w3.ok, { stalls: w3.stalls.length, falls: w3.falls });
-    }
-    check('Home Core ' + exit + ': no engine errors', H.errors.length === W.errorsBefore, H.errors.slice(0, 3));
+    check('Home Core stairs: no engine errors', H.errors.length === W.errorsBefore, H.errors.slice(0, 3));
+  }
+  const LR = require('./lib/lift-route.cjs');
+  const ctx = {
+    boot, check, log,
+    cabinP: (W) => resolveStop(W, 'place:home-cabin').p, laneP: (W) => resolveStop(W, 'lane:portal-exit').p,
+    plan: (W, a, b, tol) => W.plan(a, b, { cell: 0.2, goalRho: b.rho, tol: tol || 0.6, maxExpand: 1.5e6 }),
+  };
+  if (want1('lift')) {
+    log('\n=== HOME CORE EXIT: lift (real level lift' + (mutant ? ', MUTANT ' + mutant : '') + ') ===');
+    const res = await LR.homeLift(ctx, { trip: null, mutant });
+    if (res.W && res.exitDeck) { const on = res.W && onward(res.W, 'lift'); if (on) log('  lift route total cabin -> Ops terminal: ' + (res.total + on.sec).toFixed(1) + ' s'); }
+    if (res.W) check('Home Core lift: no engine errors', res.W.H.errors.length === res.W.errorsBefore, res.W.H.errors.slice(0, 3));
+  }
+  if (want1('trip')) {
+    log('\n=== HOME CORE LIFT: supplying breaker trips mid-ride' + (mutant ? ' (MUTANT ' + mutant + ')' : '') + ' ===');
+    const res = await LR.homeLift(ctx, { trip: 4, mutant });
+    if (res.W) check('Home Core lift breaker trip: no engine errors', res.W.H.errors.length === res.W.errorsBefore, res.W.H.errors.slice(0, 3));
   }
 }
 
@@ -341,10 +342,12 @@ async function runPersist() {
 
 (async () => {
   const want = process.argv.slice(2);
-  if (want.includes('persist')) await runPersist(); else if (want.includes('register')) await runRegister(); else if (want.includes('homecore')) { await runHomeCore(); } else if (want.includes('speed')) { log('\n=== SPEED A1 ==='); await runSpeed(14, true); await runSpeed(22, false); } else if (want.includes('power')) { await runPower(0); } else if (want.includes('negative')) { for (const gi of [0, 11]) await runNegative(gi); } else
+  if (want.includes('release')) await require('./lib/release-check.cjs')({ boot, log, check })(want); else if (want.includes('persist')) await runPersist(); else if (want.includes('register')) await runRegister(); else if (want.includes('homecore')) { await runHomeCore(); } else if (want.includes('speed') || want.includes('speed22')) { log('\n=== SPEED A1 ==='); if (want.includes('speed')) await runSpeed(14, true); if (want.includes('speed22')) await runSpeed(22, false); } else if (want.includes('power')) { await runPower(0); } else if (want.includes('negative')) { for (const gi of [0, 11]) await runNegative(gi); } else
   for (const def of LEGS) if (want.length ? (want.includes('extra') ? def.extra : want.some((q) => def.name.toLowerCase().includes(q.toLowerCase()))) : !def.extra) await runLeg(def);
   log('\nfailures: ' + failures);
   // Note: a filtered run never overwrites the full log.
-  fs.writeFileSync(path.join(__dirname, want.includes('extra') ? 'guided-routes-check.extra.log' : want.includes('negative') ? 'guided-routes-check.negative.log' : want.includes('power') ? 'guided-routes-check.power.log' : want.includes('speed') ? 'guided-routes-check.speed.log' : want.includes('homecore') ? 'guided-routes-check.homecore.log' : want.length ? 'guided-routes-check.partial.log' : 'guided-routes-check.log'), out.join('\n') + '\n');
+  const logDir = process.env.ROUTES_LOG_DIR || os.tmpdir();
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, want.includes('extra') ? 'guided-routes-check.extra.log' : want.includes('negative') ? 'guided-routes-check.negative.log' : want.includes('power') ? 'guided-routes-check.power.log' : want.includes('release') ? 'guided-routes-check.release.log' : want.includes('speed22') ? 'guided-routes-check.speed22.log' : want.includes('speed') ? 'guided-routes-check.speed.log' : want.includes('homecore') ? 'guided-routes-check.homecore.log' : want.length ? 'guided-routes-check.partial.log' : 'guided-routes-check.log'), out.join('\n') + '\n');
   process.exitCode = failures ? 1 : 0;
 })().catch((e) => { console.error(e.stack); process.exitCode = 2; });

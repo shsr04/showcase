@@ -37,7 +37,26 @@ async function main() {
     ok('re-send rate <= 2 Hz (+1 for the first sample)', sent <= Math.ceil(seconds * 2) + 1 && sent >= 1, { sent, seconds, n });
     // Main-thread mirror wiring (source level): view registered and interval table present.
     const host = fs.readFileSync(path.join(__dirname, '../public/endurance/js/96-ops-sim-host.js'), 'utf8');
-    ok('host mirrors diag.log with a 0.5 s interval', /diag:\s*\['log'\]/.test(host) && /'diag\.log':\s*0\.5/.test(host), null);
+    ok('host mirrors diag.log and pushes every mirrored view at most every 0.5 s (only world.gate is realtime)', /diag:\s*\['log'\]/.test(host) && /VIEW_INTERVAL = 0\.5/.test(host) && /REALTIME_VIEW = new Set\(\['world\.gate'\]\)/.test(host) && /every: intervalOf\(path\)/.test(host) && !/INTERVAL_VIEW\[/.test(host), null);
+    // E-020: five busy watches, 5 s of world time; unthrottled (every 0) versus the host's 0.5 s rule.
+    const terms = ev(`H.ops.term.list().map((t) => t.id)`);
+    const thermTerm = terms.find((t) => /thermal/.test(t)) || terms[0], workTerm = terms.find((t) => /robotics/.test(t)) || terms[0];
+    const five = [['work.list', [{ terminal: workTerm }]], ['thermview.summary', [thermTerm]], ['services.state', []], ['robots.list', []], ['runs.list', [{ limit: 60 }]]];
+    const measure = async (every) => {
+      for (const [p, a] of five) await w.send('watch', { key: p + ':' + JSON.stringify(a) + ':' + every, path: p, args: a, every });
+      const from = w.messages.length;
+      for (let i = 0; i < Math.round(5 / dt); i++) await w.send('advance', { dt, maxTicks: 1, requestId: undefined });
+      let bytes = 0, pushes = 0;
+      for (const m of w.messages.slice(from)) if (m.type === 'snapshot') for (const v of m.data.views) if (v.key.endsWith(':' + every)) { bytes += JSON.stringify(v.value).length; pushes++; }
+      return { bytes, pushes };
+    };
+    const before = await measure(0), after = await measure(0.5);
+    console.log('bytes per 5 s, five watches: before (unthrottled) ' + before.bytes + ' in ' + before.pushes + ' pushes; after (0.5 s) ' + after.bytes + ' in ' + after.pushes + ' pushes');
+    ok('five watches: throttled pushes <= 2 Hz per watch (<= 5 x 11 in 5 s)', after.pushes <= 5 * 11, after);
+    ok('five watches: throttling cuts bytes per 5 s to at most 60 % of unthrottled', before.pushes > 0 && after.bytes <= before.bytes * 0.6, { before, after });
+    // Worker default: a watch with no interval is throttled as well.
+    const dflt = await w.send('watch', { key: 'services.state:[]:default', path: 'services.state', args: [] });
+    ok('worker applies the 0.5 s default when the watch names no interval', dflt && dflt.value !== undefined && /Number\.isFinite\(Number\(m\.every\)\)[^;]*: 0\.5/.test(fs.readFileSync(path.join(__dirname, '../public/endurance/js/sim-worker-runtime.js'), 'utf8')), null);
   } finally { w.close(); }
   if (failed) { console.error(failed + ' check(s) failed'); process.exitCode = 1; } else console.log('worker views checks passed');
 }

@@ -16,6 +16,11 @@ window.__halcyonFile = "30-ring.js";
   // ------------------------------------------------------------------ facility layout (drives geometry, interior lighting, labels and places)
   // Note: deck buildings stand on service lanes set back from the walkway: facade at |y| = YF facing the walkway, depth D away from it.
   const YF = 15.5;
+  // Note: A58 right-hand traffic in the 6 m middle lane: the y<0 half carries +s, the y>0 half carries -s; shader chevrons and painted stencils both derive from this table.
+  const LANE_HALVES = [{ y: -1.5, dir: 1, plate: 'floor+' }, { y: 1.5, dir: -1, plate: 'floor-' }];
+  // Note: a chevron's apex lies ahead in the travel direction; a is the 30 m periodic arc coordinate, so the apex sits at larger a for dir +1.
+  const CHEV_GLSL = LANE_HALVES.map((h) => `ring_bnd(${(-h.dir).toFixed(1)} * a - abs(y - (${h.y.toFixed(1)})) * 0.8, 0.0, 0.45, w) * step(abs(y - (${h.y.toFixed(1)})), 1.1)`).join('\n             + ');
+  const LANE_STENCILS = [];
   const DECKB = {
     ops: { s: 122, side: 1, ls: 36, D: 18, h: 8.4, label: 'Operations Centre' },
     commons: { s: segMid(0) - 135, side: -1, ls: 60, D: 19, h: 4.8, label: 'Crew Commons' },
@@ -102,8 +107,7 @@ float ring_hatch(vec2 q, float w) { float d = abs(fract((q.x + q.y) / 0.9) - 0.5
   wcol *= 0.9 + 0.1 * smoothstep(0.4, 1.6, abs(abs(y) - 1.5) + vnoise2(vec2(sa * 0.2, y * 2.0)) * 0.6);
   col = mix(col, wcol, ww); rough = mix(rough, 0.75, ww);
   float a = mod(sa, 30.0) - 15.0;
-  float chev = ring_bnd(a - abs(y + 1.5) * 0.8, 0.0, 0.45, w) * step(abs(y + 1.5), 1.1)
-             + ring_bnd(-a - abs(y - 1.5) * 0.8, 0.0, 0.45, w) * step(abs(y - 1.5), 1.1);
+  float chev = ${CHEV_GLSL};
   chev *= step(8.0, dg) * (0.75 + 0.25 * vnoise2(vec2(sa, y) * 3.0));
   col = mix(col, vec3(0.62, 0.62, 0.58), saturate(chev) * ww);
   col = mix(col, vec3(0.80, 0.52, 0.02), ring_bnd(ay, 3.0, 3.2, w));
@@ -470,20 +474,71 @@ bool ring_inBuilding(float s, float y, float hgt) {
     const lab = String(t.label || '');
     const sub = (t.role === 'stores' || t.role === 'info' ? (lab.split(' · ')[1] || lab) : lab).replace(/\s*(programming|documentation)\s+terminal.*$/i, '').replace(/\s*(console|terminal)(\s·.*)?$/i, '').toUpperCase();
     const col = ROUTE_COL[SUB_FN[t.subsystem] || 'ops'], face = faceOfN(c.n), s = c.s - c.n[0] * 0.27, y = c.y - c.n[1] * 0.27, w = [-c.n[1], c.n[0]];
-    sign(mb, s, y, 2.42, face, title, 0.032, 0xf4f6f7, 0x1b2127, base, col, { depth: 0.04, site: 'console-role', mount: 'post' });
-    if (sub) sign(mb, s, y, 2.12, face, sub, Math.min(0.022, 1.7 / (sub.length * 6)), 0xf4f6f7, 0x1b2127, base, col, { depth: 0.04, site: 'console-role', mount: 'post' });
+    // Note: RC-S2: the plates shrink (title to 0.02, machinery name to 0.013) when a neighbouring panel header already stands in the way.
+    const pxT = fitPx(face, s, y, 2.42, base, title, 0.032, 0.02), pxS = sub ? fitPx(face, s, y, 2.12, base, sub, Math.min(0.022, 1.7 / (sub.length * 6)), 0.013) : 0;
+    sign(mb, s, y, 2.42, face, title, pxT, 0xf4f6f7, 0x1b2127, base, col, { depth: 0.04, site: 'console-role', mount: 'post' });
+    if (sub) sign(mb, s, y, 2.12, face, sub, pxS, 0xf4f6f7, 0x1b2127, base, col, { depth: 0.04, site: 'console-role', mount: 'post' });
     mt(mb, 0x3d4247, 0.45, 0.6, 0, 2);
     for (const e of [-0.5, 0.5]) bx(mb, s + w[0] * e, y + w[1] * e, 0.02, 0.02, 1.96, 2.04, base);
   }
+  // Note: do two plates facing the same way within 1 m depth overlap (SAT in the plane of A, gap = clearance)? A, B = {c, r, u, n, hw, hh}.
+  function plateClash(A, B, gap) {
+    if (v3.dot(A.n, B.n) < 0.7) return false;
+    const d = v3.sub([0, 0, 0], B.c, A.c);
+    if (Math.abs(v3.dot(d, A.n)) > 1.0 || Math.hypot(d[0], d[1], d[2]) > A.hw + A.hh + B.hw + B.hh + gap) return false;
+    const pr = (v) => [v3.dot(v, A.r), v3.dot(v, A.u)], bR = pr(B.r), bU = pr(B.u), bc = pr(d);
+    const nrm = (v) => { const l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l]; };
+    for (const ax of [[1, 0], [0, 1], nrm(bR), nrm(bU)]) {
+      const ext = (r, u, hw, hh) => hw * Math.abs(ax[0] * r[0] + ax[1] * r[1]) + hh * Math.abs(ax[0] * u[0] + ax[1] * u[1]);
+      if (ext([1, 0], [0, 1], A.hw, A.hh) + ext(bR, bU, B.hw, B.hh) + gap - Math.abs(bc[0] * ax[0] + bc[1] * ax[1]) <= 0) return false;
+    }
+    return true;
+  }
+  const plateRect = (M, w, hh) => ({ c: [M[12], M[13], M[14]], r: [M[0], M[1], M[2]], u: [M[4], M[5], M[6]], n: [M[8], M[9], M[10]], hw: w / 2, hh: hh / 2 });
+  // Note: would a plate (text str, size px, at s, y, h) overdraw one of the first `upto` registered signs?
+  function plateHits(face, s, y, h, base, str, px, upto) {
+    const R = plateRect(plateM(s, y, h, face, base), textW(str, px) + px * 6, px * 11);
+    for (let k = 0; k < upto; k++) { const g = signList[k]; if (plateClash(R, { c: g.pos, r: v3.cross([0, 0, 0], g.up, g.n), u: g.up, n: g.n, hw: g.w / 2, hh: g.h / 2 }, 0.02)) return true; }
+    return false;
+  }
+  // Note: shrink px (factor 0.94 per step, not below minPx) until the plate clears the registered signs.
+  function fitPx(face, s, y, h, base, str, px, minPx) {
+    const upto = signList.length;
+    while (px > minPx && plateHits(face, s, y, h, base, str.toUpperCase(), px, upto)) px = Math.max(minPx, px * 0.94);
+    return px;
+  }
   // Note: header on top of a service panel cabinet: station name in up to two lines; the cabinet is st.hw wide and about 1.6 m high.
+  // Note: RC-S2: a line that would overdraw a plate already registered (neighbouring terminal or panel) shrinks to fit, else the whole header lifts by one plate step; no per-room data.
   function stationPlate(mb, st, top) {
     const parts = String(st.label || '').toUpperCase().split(' · ');
     const lines = parts.length > 1 ? [parts[0], parts.slice(1).join(' · ')] : [parts[0]];
     const col = ROUTE_COL[SUB_FN[(st.controls[0] && st.controls[0].sub) || ''] || 'ops'], face = faceOfN(st.n), W = st.hw * 2 + 0.6;
-    lines.forEach((ln, i) => {
-      const px = Math.min(0.02, W / (ln.length * 6 + 6));
-      sign(mb, st.s, st.y, top + 0.2 + (lines.length - 1 - i) * 0.2, face, ln, px, 0xf4f6f7, 0x1b2127, st.base, col, { depth: 0.03, site: 'station-role', mount: 'post' });
-    });
+    const others = signList.length, MIN_PX = 0.013;
+    const hit = (ln, px, h) => plateHits(face, st.s, st.y, h, st.base, ln, px, others);
+    // Note: more than two lines use a tighter pitch and a smaller type so the header stays under the terminal plates beside it.
+    const place = (ls, lift) => {
+      const out = [], n = ls.length, pitch = lift === 'c' ? 0.147 : n > 2 ? 0.17 : 0.2, base0 = lift === 'c' ? 0.092 : n > 2 ? 0.12 : 0.2;
+      for (let i = 0; i < n; i++) {
+        const h = top + base0 + (n - 1 - i) * pitch + (lift === 'c' ? 0 : lift);
+        let px = lift === 'c' ? MIN_PX : Math.min(n > 2 ? 0.0155 : 0.02, W / (ls[i].length * 6 + 6));
+        while (hit(ls[i], px, h) && px > MIN_PX) px = Math.max(MIN_PX, px * 0.94);
+        if (hit(ls[i], px, h)) return null;
+        out.push({ px, h });
+      }
+      return out;
+    };
+    // Note: layouts tried in order: as named, compact (smallest type, tight pitch), lifted one step, then the widest line wrapped at the space nearest its middle (up to four lines).
+    let ls = lines, fit = null;
+    for (;;) {
+      for (const lift of [0, 'c', 0.24, 0.48]) if (!fit) fit = place(ls, lift);
+      if (fit || ls.length >= 4) break;
+      let wi = 0; ls.forEach((q, k) => { if (q.length > ls[wi].length) wi = k; });
+      const w = ls[wi], sp = [...w].map((c, k) => (c === ' ' ? k : -1)).filter((k) => k >= 0).sort((a, b) => Math.abs(a - w.length / 2) - Math.abs(b - w.length / 2))[0];
+      if (sp === undefined) break;
+      ls = ls.slice(0, wi).concat([w.slice(0, sp), w.slice(sp + 1)], ls.slice(wi + 1));
+    }
+    if (!fit) { ls = lines; fit = ls.map((q, i) => ({ px: Math.min(0.02, W / (q.length * 6 + 6)), h: top + 0.2 + (ls.length - 1 - i) * 0.2 })); }
+    ls.forEach((ln, i) => sign(mb, st.s, st.y, fit[i].h, face, ln, fit[i].px, 0xf4f6f7, 0x1b2127, st.base, col, { depth: 0.03, site: 'station-role', mount: 'post' }));
   }
   // Note: in-world panel with a bezel and a backing board. o = {pos, normal (toward the viewer), up?, width, height?, mount, wallGap, depth, floor, ceil, zone, site, label}:
   // Note: mount 'wall' (backing reaches wallGap behind the screen), 'posts' / 'totem' (down to the floor, o.floor below the centre), 'hang' (rods up o.ceil above the top), 'none'.
@@ -605,10 +660,13 @@ bool ring_inBuilding(float s, float y, float hgt) {
         mt(mb, 0xe8e6de, 0.7);
         // Note: the Spoke A lane of Sector 1 also names Operations, which lies that way; the arrow sits after the longer label.
         const fwd = 'SPOKE ' + C.SPOKE_LABELS[(k + 1) % 6], back = (k % 6 === 0 ? 'OPERATIONS · ' : '') + 'SPOKE ' + C.SPOKE_LABELS[k % 6];
-        text(mb, fwd, plateM(s, -1.5, 0.004, 'floor+'), 0.055, 0, 2.6);
-        text(mb, '↑', plateM(s + textW(fwd, 0.055) / 2 + 2.07, -1.5, 0.004, 'floor+'), 0.2, 0, 2);
-        text(mb, back, plateM(s, 1.5, 0.004, 'floor-'), 0.055, 0, 2.6);
-        text(mb, '↑', plateM(s - textW(back, 0.055) / 2 - 2.07, 1.5, 0.004, 'floor-'), 0.2, 0, 2);
+        // Note: LANE_HALVES order: [0] y<0 carries the forward label, [1] y>0 the back label; the arrow follows the label in the travel direction.
+        for (const [h, label] of [[LANE_HALVES[0], fwd], [LANE_HALVES[1], back]]) {
+          const aS = s + h.dir * (textW(label, 0.055) / 2 + 2.07);
+          text(mb, label, plateM(s, h.y, 0.004, h.plate), 0.055, 0, 2.6);
+          text(mb, '↑', plateM(aS, h.y, 0.004, h.plate), 0.2, 0, 2);
+          LANE_STENCILS.push({ y: h.y, label, labelS: s, arrowS: aS });
+        }
         mt(mb, 0x2a2e33, 0.7);
         const code = `S${k % 6 + 1}-${String(i % 16).padStart(2, '0')}`;
         text(mb, code, plateM(s, -8, 0.004, 'floor+'), 0.09, 0, 1.4);
@@ -1113,12 +1171,14 @@ bool ring_inBuilding(float s, float y, float hgt) {
       W.hallH = hallH;
       if (hole) { ceil(S(hallU[0]), S(hole[0]), hA, hB, hc, 3); ceil(S(hole[1]), S(hallU[1]), hA, hB, hc, 3); }
       else ceil(S(hallU[0]), S(hallU[1]), hA, hB, hallH, 3);
-      // Note: structural ribs on both hall walls under the ceiling beams (every 6 m, 0.12 m proud, no collider), skipped at doors.
-      if (hallH > 3.6 && PAL) {
+      // Note: structural ribs on both hall walls under the ceiling beams (every 6 m, 0.12 m proud, no collider), skipped at doors; two-storey halls keep the slab ceiling and get the same ribs, skipped along the stair.
+      if ((hallH > 3.6 || o.upper) && PAL) {
         const dsU = [e, ...rooms.filter((r) => r.band !== 'x' && r.door !== null && r.door !== undefined).map((r) => r.door)];
+        const stair = hole ? [Math.min(S(hole[0] - 0.5), S(hole[1] + 2)), Math.max(S(hole[0] - 0.5), S(hole[1] + 2))] : null;
         mt(mb, PAL.trim, 0.45, 0.5, 0, 2);
         for (let s = S(hallU[0]) + 3; s < S(hallU[1]) - 1; s += 6) {
           if (dsU.some((u) => Math.abs(S(u) - s) < 2.0)) continue;
+          if (stair && s > stair[0] && s < stair[1]) continue;
           bx(mb, s, Y(hA) + dir * (WT / 2 + 0.06), 0.15, 0.06, 0, hallH); bx(mb, s, Y(hB) - dir * (WT / 2 + 0.06), 0.15, 0.06, 0, hallH);
         }
       }
@@ -1144,6 +1204,8 @@ bool ring_inBuilding(float s, float y, float hgt) {
       let px = 0.028;
       if (r.glass === 'glass') { const n = r.label.length, span = hasDoor ? (r.dw || (r.slide ? 1.8 : 1.2)) + 1.9 : 1.2; px = Math.min(px, span / (n * 6 + 5)); }
       sign(mb, S(du), yw, 2.62, r.band === 'f' ? faceHallF : faceOut, r.label, px, 0xf4f6f7, 0x1b2127, undefined, fnCol, { site: r.glass === 'glass' ? 'room-glass' : 'room' });
+      // Note: RC-S3: the same name plate on the room side of the doorway (generic: every room with a door and a ceiling over 2.9 m), so the way out is named from inside.
+      if (hasDoor && (r.h || hc) >= 2.9) sign(mb, S(du), r.band === 'f' ? Y(hA) - dir * 0.13 : Y(hB) + dir * 0.13, 2.62, r.band === 'f' ? faceOut : faceHallF, r.label, px, 0xf4f6f7, 0x1b2127, undefined, fnCol, { site: 'room-inside' });
     }
     for (const r of rooms) if (r.fill) { THEME = roomTheme(r.label, WING_THEME[o.key]); ROOM = r.label || ''; WROOM = o.key + '/' + ROOM; r.fill(mb, r, W); }
     THEME = WING_THEME[o.key] || 'lobby'; ROOM = ''; WROOM = '';
@@ -1229,7 +1291,9 @@ bool ring_inBuilding(float s, float y, float hgt) {
   }
 
   // ------------------------------------------------------------------ below-deck levels: slabs, descent portals (stairs + lift), interactions
-  const lvlRects = [], stairsList = [], lifts = [];
+  const lvlRects = [], stairsList = [], shafts = {};
+  // Note: level-lift shaft in portal coordinates (u along +s from the portal, d across from the stair axis): cab 2.0 x 2.0 m at u 14.65..16.65, shaft clear 2.1 m (u 14.6..16.7), front wall 14.4..14.6 holds both landing doors.
+  const SHAFT = { uFront0: 14.4, uFront1: 14.6, uBack: 17.0, uLand: 14.6, uDoor: 14.5, uCarDoor: 14.67, uCab: 15.65, uMid: 15.7, uBackC: 16.85, cabHalf: 1.0, clear: 1.05, outer: 1.3, doorW: 1.1, doorH: 2.1, houseH: 3.2, wallD: 3.35 };
   function slab(mb, s0, s1, y0, y1, col = 0xbdb8ae, floorPat = 44, ceiling = true) {
     const nu = Math.max(1, Math.round((s1 - s0) / 8)), nv = Math.max(1, Math.round((y1 - y0) / 8));
     mt(mb, col, 0.6, 0, 0, floorPat);
@@ -1239,12 +1303,15 @@ bool ring_inBuilding(float s, float y, float hgt) {
   // Note: portal at sP on side (+1 / -1): 60 steps of 0.175 m along +s at |y| 17-23, landing, 2 m passage to the level wall at |y| 15, deck frame, canopy and lift.
   function portal(mb, key, sP, side, label, o = {}) {
     const U = (u) => sP + u, sy = (y) => side * y, yc = sy(20), lo = Math.min(sy(17), sy(23)), hi = Math.max(sy(17), sy(23));
-    const liftU = o.liftU || 12.18, liftY = o.liftY || 13;
+    const SH = SHAFT;
     pits.push({ s0: U(-9), s1: U(12.5), y0: lo, y1: hi });
     stairsList.push({ s0: U(-9), s1: U(9), y0: lo, y1: hi, sP });
-    lvlRects.push({ s0: U(9), s1: U(12.7), y0: lo, y1: hi, ceil: false });
+    lvlRects.push({ s0: U(9), s1: U(12.55), y0: lo, y1: hi, ceil: false });
+    lvlRects.push({ s0: U(12.45), s1: U(SH.uLand + 0.1), y0: lo, y1: hi, ceil: true });
     lvlRects.push({ s0: U(8.5), s1: U(12.5), y0: Math.min(sy(15), sy(17)), y1: Math.max(sy(15), sy(17)), ceil: true });
-    slab(mb, U(9), U(12.5), lo, hi, 0x9aa3ab, 42, false);
+    slab(mb, U(9), U(SH.uLand), lo, hi, 0x9aa3ab, 42, false);
+    mt(mb, 0xeef0f1, 0.6, 0, 0, 3);
+    mb.surface(1, 1, (a, b, o2) => geo.cyl(wrapS(U(12.5 + a * (SH.uLand - 12.5))) / R, lo + b * (hi - lo), CR, o2), { flip: true });
     slab(mb, U(8.5), U(12.5), Math.min(sy(15), sy(17)), Math.max(sy(15), sy(17)));
     for (let k = 0; k < 60; k++) {
       const u0 = -9 + k * 0.3, tp = (k + 1) * 0.175;
@@ -1253,20 +1320,39 @@ bool ring_inBuilding(float s, float y, float hgt) {
     }
     // Note: shaft walls lined with water-tank panels (the 7 m shield reveal), passage side walls, lift door.
     mt(mb, BLUE, 0.55, 0, 0, 52);
-    bx(mb, U(1.65), sy(23.3), 11, 0.15, 0, 10.5, FR);
+    bx(mb, U(2.625), sy(23.3), 11.975, 0.15, 0, 10.5, FR);
     bx(mb, U(-0.4), sy(16.7), 8.9, 0.15, 0, 10.5, FR);
     bx(mb, U(10.5), sy(16.7), 2.0, 0.15, 3, 10.5, FR);
-    bx(mb, U(12.75), yc, 0.15, 3.35, 0, 10.5, FR);
+    bx(mb, U(13.55), sy(16.7), 1.05, 0.15, 0, 10.5, FR);
+    // Note: shaft block below deck: front wall with the level landing door opening (the deck door sits in the same column), side and back walls, pit floor.
+    for (const q of [-1, 1]) {
+      bx(mb, U(SH.uDoor), yc + q * (SH.doorW / 2 + SH.wallD) / 2, 0.1, (SH.wallD - SH.doorW / 2) / 2, 0, 10.5, FR);
+      bx(mb, U(SH.uMid), yc + q * (SH.clear + SH.outer) / 2, 1.3, (SH.outer - SH.clear) / 2, 0, 10.5, FR);
+    }
+    bx(mb, U(SH.uDoor), yc, 0.1, SH.doorW / 2, SH.doorH, 10.5, FR);
+    bx(mb, U(SH.uBackC), yc, 0.15, SH.outer, 0, 10.5, FR);
+    mt(mb, 0x2a3036, 0.7); bx(mb, U(SH.uMid), yc, 1.05, 1.05, 0, 0.04, FR);
     mt(mb, 0xe9ecee, 0.55, 0, 0, 44);
     for (const u of [8.4, 12.6]) bx(mb, U(u), sy(15.85), 0.1, 0.85, 0, 3, FR);
     mt(mb, 0xc9ced3, 0.35, 0.8);
     for (const y of [sy(22.8), sy(17.2)]) mb.tube([geo.cyl(wrapS(U(-9)) / R, y, R - 0.95), geo.cyl(wrapS(U(9)) / R, y, FR - 0.95)], 0.035, 6);
-    mt(mb, 0xbfc5ca, 0.4, 0.3, 0, 3); bx(mb, U(liftU + 0.27), sy(liftY), 0.04, 0.8, 0.02, 2.2, FR);
-    mt(mb, 0x1b2127, 0.6); text(mb, 'LIFT ↑ RING DECK', plateM(U(liftU + 0.12), sy(liftY), 2.5, 't-', FR), 0.035);
+    // Note: level landing door frame on the shaft front wall and its plate; door leaves and the call station come from 61-level-lifts.
+    mt(mb, 0xbfc5ca, 0.4, 0.3, 0, 3);
+    for (const q of [-1, 1]) bx(mb, U(SH.uFront0 - 0.01), yc + q * (SH.doorW / 2 + 0.04), 0.02, 0.04, 0, SH.doorH + 0.08, FR);
+    bx(mb, U(SH.uFront0 - 0.01), yc, 0.02, SH.doorW / 2 + 0.08, SH.doorH, SH.doorH + 0.08, FR);
+    mt(mb, 0x1b2127, 0.6); text(mb, 'LIFT ↑ RING DECK', plateM(U(SH.uFront0 - 0.02), yc, 2.45, 't-', FR), 0.035);
     ob(U(1.65), sy(23.3), 11.2, 0.2, 11.5, FR, 'portal');
     ob(U(-0.5), sy(16.7), 9.0, 0.2, 11.5, FR, 'portal');
     ob(U(10.6), sy(16.7), 2.2, 0.2, 1.2, R, 'portal');
-    ob(U(12.8), yc, 0.2, 3.5, 11.5, FR, 'portal');
+    // Note: level-only pieces (hMax 10.3 keeps them off the Ring Deck): landing walls and the shaft front; sides and back run full height; the pit-end seal blocks the deck only.
+    ob(U(13.725), sy(23.3), 0.875, 0.2, 10.3, FR, 'portal');
+    ob(U(13.55), sy(16.7), 1.05, 0.2, 10.3, FR, 'portal');
+    for (const q of [-1, 1]) {
+      ob(U(SH.uDoor), yc + q * 1.95, 0.15, 1.4, 10.3, FR, 'portal');
+      ob(U(SH.uMid), yc + q * 1.175, 1.3, 0.125, 11.5, FR, 'portal');
+    }
+    ob(U(SH.uBackC), yc, 0.15, 1.3, 11.5, FR, 'portal');
+    ob(U(12.65), yc, 0.12, 3.5, 3.5, R, 'portal');
     for (const u of [8.4, 12.6]) ob(U(u), sy(15.85), 0.15, 0.9, 3.2, FR, 'portal');
     // Note: deck level: hazard curb, rails, canopy over the stair head, orange frame and sign, lift house.
     const B0 = BASE;
@@ -1300,15 +1386,26 @@ bool ring_inBuilding(float s, float y, float hgt) {
       // Note: two gusset brackets behind the plates tie them to the beam top.
       mt(d, 0x3d4247, 0.45, 0.6, 0, 2);
       for (const q of [-1, 1]) bx(d, U(-9.72), yc + q * (bw / 2 - 0.35), 0.1, 0.03, 3.95, 4.22);
-      mt(d, 0xeef1f3, 0.5, 0, 0, 44); bx(d, U(15), yc, 1.3, 1.3, 0, 3.2);
-      mt(d, 0x2a3440, 0.15, 0.3, 0.2, 0, NE); bx(d, U(13.68), yc, 0.02, 0.6, 0.05, 2.2);
-      mt(d, 0x1b2127, 0.6); text(d, 'LIFT ↓', plateM(U(13.67), yc, 2.6, 't-'), 0.05);
-      cwPanel(d, U(13.67), yc + side * 0.95, 1.45, 't-');
+      // Note: deck lift house: hollow, front wall with the landing door opening, roof with a lamp; the shaft interior shows when the car is at the deck.
+      mt(d, 0xeef1f3, 0.5, 0, 0, 44);
+      for (const q of [-1, 1]) {
+        bx(d, U(SH.uDoor), yc + q * (SH.doorW / 2 + SH.outer) / 2, 0.1, (SH.outer - SH.doorW / 2) / 2, 0, SH.houseH);
+        bx(d, U(SH.uMid), yc + q * (SH.clear + SH.outer) / 2, 1.3, (SH.outer - SH.clear) / 2, 0, SH.houseH);
+      }
+      bx(d, U(SH.uDoor), yc, 0.1, SH.doorW / 2, SH.doorH, SH.houseH);
+      bx(d, U(SH.uBackC), yc, 0.15, SH.outer, 0, SH.houseH);
+      bx(d, U(SH.uMid), yc, 1.3, SH.outer, SH.houseH - 0.25, SH.houseH);
+      mt(d, 0xfff4e0, 0.3, 0, 0.7, 0, NE); bx(d, U(SH.uMid), yc, 0.7, 0.5, SH.houseH - 0.27, SH.houseH - 0.25);
+      mt(d, 0xbfc5ca, 0.4, 0.3, 0, 3);
+      for (const q of [-1, 1]) bx(d, U(SH.uFront0 - 0.01), yc + q * (SH.doorW / 2 + 0.04), 0.02, 0.04, 0, SH.doorH + 0.08);
+      bx(d, U(SH.uFront0 - 0.01), yc, 0.02, SH.doorW / 2 + 0.08, SH.doorH, SH.doorH + 0.08);
+      mt(d, 0x1b2127, 0.6); text(d, 'LIFT ↓', plateM(U(SH.uFront0 - 0.02), yc, 2.6, 't-'), 0.05);
+      cwPanel(d, U(SH.uFront0 - 0.02), yc + side * 0.95, 1.45, 't-');
     });
-    lod(6, sP, (d) => { mt(d, 0xff7a1a, 0.5); bx(d, U(-9.6), yc, 0.2, 3.8, 0, 3.9); mt(d, 0xeef1f3, 0.5); bx(d, U(15), yc, 1.3, 1.3, 0, 3.2); mt(d, 0xf4f6f7, 0.45); bx(d, U(-6.3), yc, 3.6, 3.9, 3.4, 3.55); });
-    ob(U(15), yc, 1.4, 1.4, 3.3);
+    lod(6, sP, (d) => { mt(d, 0xff7a1a, 0.5); bx(d, U(-9.6), yc, 0.2, 3.8, 0, 3.9); mt(d, 0xeef1f3, 0.5); bx(d, U(SH.uMid), yc, 1.3, 1.3, 0, SH.houseH); mt(d, 0xf4f6f7, 0.45); bx(d, U(-6.3), yc, 3.6, 3.9, 3.4, 3.55); });
+    for (const q of [-1, 1]) ob(U(SH.uDoor), yc + q * 0.925, 0.15, 0.375, 3.3, R, 'portal');
     for (const y of [sy(23.6), sy(16.4)]) { obc(U(-9.6), y, 0.25, 3.6); obc(U(-3.2), y, 0.15, 3.4); }
-    reserve(U(-11), U(17), Math.min(sy(15), sy(25)), Math.max(sy(15), sy(25)));
+    reserve(U(-11), U(18), Math.min(sy(15), sy(25)), Math.max(sy(15), sy(25)));
     far(U(-9.6), yc, 3.8, [3.5, 1.8, 0.6], 0.6); far(U(-6.3), yc, 3.3, [3.2, 3.0, 2.6], 0.8);
     // Note: Ring Deck exit plates ride on the canopy end beam, facing the climber (F1/F5: integrated, no standalone post); Operations is the named destination and the arrow is computed from the plate face and the route anchor.
     if (key === 'core' || key === 'medical') {
@@ -1323,8 +1420,9 @@ bool ring_inBuilding(float s, float y, float hgt) {
       });
     }
     BASE = B0;
-    lifts.push({ key, sP, side, deck: geo.cyl(wrapS(U(13.2)) / R, yc, R - 1.6), level: geo.cyl(wrapS(U(liftU - 0.02)) / R, sy(liftY), FR - 1.6),
-      toLevel: geo.cyl(wrapS(U(10.5)) / R, sy(liftY - 2), FR), toDeck: geo.cyl(wrapS(U(17.5)) / R, yc, R) });
+    // Note: shaft record for 61-level-lifts and the routes: arcs are unwrapped (sP + u), the door faces -s; stand points are where a walker waits for the doors.
+    shafts[key] = { key, sP, side, yc, rhoDeck: R, rhoLevel: FR, ride: FR - R, uDoor: SH.uDoor, uCarDoor: SH.uCarDoor, uCab: SH.uCab, cabHalf: SH.cabHalf, doorW: SH.doorW, doorH: SH.doorH, houseH: SH.houseH, sDoor: sP + SH.uDoor, sCab: sP + SH.uCab, door: { dir: -1 },
+      stand: { deck: { s: sP + 13.58, y: yc, rho: R }, level: { s: sP + 13.3, y: yc, rho: FR } }, cab: { s: sP + SH.uCab, y: yc }, button: { u: SH.uFront0 - 0.02, d: -side * 0.85, h: 1.15 } };
   }
   // Note: a whole lower level: slab, portal, wing plan (water-panel outer walls), one static mesh drawn only nearby.
   const levelMeshes = [];
@@ -3576,7 +3674,7 @@ void main() {
       const rho = Math.hypot(p[0], p[2]), th = geo.theta(p), s = th * R, y = p[1];
       if (rho > R + 1) {
         for (const q of lvlRects) if (q.label && s > q.s0 && s < q.s1 && y >= q.y0 && y <= q.y1) return q.label;
-        for (const q of lifts) if (Math.abs(s - q.sP) < 14 && Math.abs(y - q.side * 20) < 5) return LEVELS[q.key].label + ' · Stairs';
+        for (const k in shafts) { const q = shafts[k]; if (s - q.sP > -14 && s - q.sP < 18 && Math.abs(y - q.yc) < 5) return LEVELS[q.key].label + (s - q.sP > 14.5 ? ' · Lift' : ' · Stairs'); }
         return null;
       }
       const i = geo.chunkOf(th);
@@ -3586,15 +3684,7 @@ void main() {
       const u = s - segMid(seg);
       return 'Sector ' + (seg + 1) + ' · ' + (Math.abs(u) < 230 || (seg === 0 && i <= 2) ? C.SEGMENT_PROGRAMS[seg] : 'Corridor');
     });
-    const near = (e, q, r) => (e[0] - q[0]) ** 2 + (e[1] - q[1]) ** 2 + (e[2] - q[2]) ** 2 < r * r;
-    for (const L of lifts) {
-      const core = L.key === 'core', name = LEVELS[L.key].label.split(' · ').pop();
-      const o1 = { prompt: 'Lift to ' + (core ? 'Home Core' : name), priority: 2 }, o2 = { prompt: 'Lift to Ring Deck', priority: 2 };
-      H.interact.add({ id: core ? 'ring-portal-lift-deck' : 'ring-portal-lift-deck-' + L.key, test: (e) => (near(e, L.deck, 3) ? o1 : null),
-        activate: () => H.player.teleport(L.toLevel, lookDir(L.sP, 0, -L.side, 0)) });
-      H.interact.add({ id: core ? 'ring-portal-lift-core' : 'ring-portal-lift-' + L.key, test: (e) => (near(e, L.level, 2.8) ? o2 : null),
-        activate: () => H.player.teleport(L.toDeck, lookDir(L.sP, 1, 0, 0)) });
-    }
+    // Note: the level lifts are real machines (61-level-lifts.js, call and car buttons through the controls); there is no teleport here.
     H.interact.add({ id: 'ring-seat', test: seatTest, activate: () => { if (seat.cur) stand(); else if (seatBest) sit(seatBest); } });
     H.events.on('door-near', (e) => { const d = doorById[e.id]; if (d) { if (d.plain) d.near = true; else d.open = true; } });
     H.events.on('door-far', (e) => { const d = doorById[e.id]; if (d) { d.near = false; d.open = false; } });
@@ -3667,7 +3757,7 @@ void main() {
       buildDoorLeaves();
       // Note: toolkit for js/37-routes.js (floor lines, labels); palettes and route colours stay the single source in this file.
       H.ringKit = { text, textW, plateM, signArrow, withArrow, wrapS, mix3, ROUTE_COL, WING_FUNC, SECTOR_PAL, palOfS, SP, SPORT, ROUTE_OPS, REGISTER, sign, consolePlate, stationPlate };
-      H.ring = { stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, signs: signList, ops2, seats: seatList, robots, jog, get dimLevel() { return dimLevel; } };
+      H.ring = { stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, shafts, signs: signList, ops2, seats: seatList, lane: { halves: LANE_HALVES, chevGlsl: CHEV_GLSL, stencils: LANE_STENCILS }, robots, jog, get dimLevel() { return dimLevel; } };
       // Note: X28 seat API for other modules: add({pos (floor point under the seat), Y (facing), h (seat height), w?, both?, front?, label?}) → seat (static seats only; moving cabs need their own attach-based seating).
       H.seats = {
         list: seatList,
