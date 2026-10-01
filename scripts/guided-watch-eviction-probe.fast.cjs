@@ -1,4 +1,4 @@
-// Note: fast port of guided-watch-eviction-probe.cjs: position-keyed view watches must not evict the gate views, or the main thread keeps a stale closed gate while the worker has it open.
+// Note: fast probe (the slow original was removed, see git 7f1257b): position-keyed view watches must not evict the gate views, or the main thread keeps a stale closed gate while the worker has it open.
 const { probe } = require('./lib/harness.cjs');
 
 probe({ file: __filename, log: 'guided-watch-eviction-run' }, async (h) => {

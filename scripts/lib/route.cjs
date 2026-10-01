@@ -2,7 +2,7 @@
 // Note: plan steps are {seg}, {shot}, {fixture} markers and {fn} custom steps; a leg run restores a fixture and continues after its marker.
 const walk = require('./walk.cjs');
 
-// Note: waypoint tables in (s, y), copied from guided-h1-route-probe.cjs; SPORT is the Home Core portal arc position.
+// Note: waypoint tables in (s, y), copied from the removed guided-h1-route-probe.cjs (see git 7f1257b); SPORT is the Home Core portal arc position.
 exports.tables = (SPORT, A1) => ({
   cabinDoor: [{ s: SPORT - 28, y: 3.0, tol: 0.35, label: 'C-09 doorway' }],
   hallWest: [{ s: SPORT - 24, y: 0.0, tol: 1.0, label: 'Home Core hall west' }],
@@ -119,7 +119,7 @@ exports.run = async (ctx, plan, i0, i1) => {
 
 exports.indexOf = (plan, id) => plan.findIndex((s) => s.fixture === id);
 
-// Note: custom plan steps, ported one to one from guided-h1-route-probe.cjs; ctx.presentWait replaces the old fixed console waits with condition waits of the same maximum length.
+// Note: custom plan steps, ported one to one from the removed guided-h1-route-probe.cjs (see git 7f1257b); ctx.presentWait replaces the old fixed console waits with condition waits of the same maximum length.
 exports.fns = {
   async onDeck(ctx) {
     const onDeck = await ctx.page.evaluate(() => { const q = window.__walk.cur(); return { at: q, onDeck: Math.abs(q.rho - H.C.R_FLOOR) < 0.8 }; });

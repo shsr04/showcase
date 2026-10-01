@@ -1,4 +1,4 @@
-// Note: fast port of guided-sign-arrow-check.cjs: each route arrow glyph must agree with the camera's right vector when a player stands at the viewer point and faces the plate.
+// Note: fast probe (the slow original was removed, see git 7f1257b): each route arrow glyph must agree with the camera's right vector when a player stands at the viewer point and faces the plate.
 const { probe } = require('./lib/harness.cjs');
 
 probe({ file: __filename, log: 'guided-h1-sign-arrow-check' }, async (h) => {

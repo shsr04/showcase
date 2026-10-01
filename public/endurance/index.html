@@ -43625,7 +43625,7 @@ window.__halcyonFile = "87-ops-ui.js";
     document.body.classList.add('ops-console');
     renderShell();
     // Note: keyboard-only use: opening focuses the view's first sensible control.
-    focusDefault();
+    focusDefault(true);
     H.events.emit('ops-console', { open: true, id });
     return true;
   }
@@ -43837,13 +43837,16 @@ window.__halcyonFile = "87-ops-ui.js";
     const its = listItems(list).filter(visible);
     return its.find((x) => x.getAttribute('tabindex') === '0') || its.find((x) => x.classList.contains('on')) || its[0] || null;
   }
-  function focusDefault() {
+  function focusDefault(opening) {
     if (!ui.open || !ui.root || (H.app && H.app.paused)) return;
     const m = ui.main;
     // Note: a console always opens (and switches views) in CMD mode: never on a text field.
     const af = m && [...m.querySelectorAll('[data-autofocus]')].find((e) => !isEditable(e));
     const pick = (m && [af, listEntry(m), tabbables(m).find((e) => !isEditable(e))].find((e) => e && visible(e))) || m || (ui.nav && ui.nav.querySelector('button.on'));
-    if (!pick || !focusEl(pick)) safe(() => ui.root.focus({ preventScroll: true }));
+    // Note: an opening view starts at its top (the first list entry used to scroll the Active faults heading away); only an explicit autofocus control is revealed.
+    const reveal = !opening || pick === af;
+    if (!pick || !focusEl(pick, reveal)) safe(() => ui.root.focus({ preventScroll: true }));
+    if (opening && m && !reveal) m.scrollTop = 0;
   }
   function focusDetail() {
     const d = ui.main && ui.main.querySelector('[data-detail]');
@@ -43857,7 +43860,7 @@ window.__halcyonFile = "87-ops-ui.js";
     ui.view = k;
     S(ui.open).view = k;
     renderShell();
-    if (!(opts && opts.detail && focusDetail())) focusDefault();
+    if (!(opts && opts.detail && focusDetail())) focusDefault(true);
     return true;
   }
   // Note: focus areas cycled with Tab / Shift+Tab in CMD mode: the nav, then each marked region of the view in document order.

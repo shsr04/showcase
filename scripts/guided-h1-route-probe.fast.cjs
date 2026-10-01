@@ -1,4 +1,4 @@
-// Note: fast port of guided-h1-route-probe.cjs on scripts/lib: same plan, waypoints, shots and assertions; unpaced by default, fixture legs with --from/--to.
+// Note: fast route probe on scripts/lib (the slow original was removed, see git 7f1257b): same plan, waypoints, shots and assertions; unpaced by default, fixture legs with --from/--to.
 // Note: usage: node scripts/guided-h1-route-probe.fast.cjs [normal|ack|medical|resume] [--hide-records] [--from <fixture>] [--to <fixture>] [--no-shots] [--realtime] [--cold] [--accept]
 const fs = require('fs');
 const path = require('path');

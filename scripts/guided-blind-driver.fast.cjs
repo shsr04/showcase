@@ -13,7 +13,7 @@
  *
  * Each act prints the path of one new 960x540 screenshot.
  */
-// Note: same contract as guided-blind-driver.cjs (one PNG path per act, no text; hidden trace to the evidence directory) on scripts/lib; game time is stepped unpaced unless --realtime.
+// Note: one PNG path per act and no text, hidden trace to the evidence directory, on scripts/lib; game time is stepped unpaced unless --realtime.
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -95,8 +95,6 @@ async function daemon([run, pace, kind]) {
     ({ page } = await browserLib.openPage(browser, { query: 'nosound=1&quality=low', manualAtReady: false }));
     await page.waitForTimeout(1000);
     await page.click('#board');
-    // Attention: the intro hands over to walking only in the free-running loop (99-main.js), never in __halcyon.step; the old driver stepped at once and stayed in 'intro', so walk and wait did nothing.
-    await page.waitForFunction(() => H.camera.mode === 'walk', null, { timeout: 30000, polling: 50 }).catch(() => {});
     await page.evaluate(() => { const X = window.__halcyon; X.step(2); });
     await browserLib.setPace(page, mode.pace);
     await step(75);
@@ -121,7 +119,7 @@ async function daemon([run, pace, kind]) {
     for (const p of H.places.list()) { const d = Math.hypot(p.pos[0] - H.player.pos[0], p.pos[1] - H.player.pos[1], p.pos[2] - H.player.pos[2]); if (d < best) { best = d; near = p.label; } }
     const text = document.getElementById('ops-ws') ? document.getElementById('ops-ws').innerText : '';
     const open = H.app.console || null;
-    return { s: Math.round((((c.theta * R) % L + L) % L) * 100) / 100, y: Math.round(c.y * 100) / 100, u: Math.round(((c.theta * R) % L + L) % L * 100 - SPORT * 100) / 100, rho: Math.round(c.rho * 10) / 10, yawDeg: Math.round(((H.player.yaw * 180) / Math.PI) * 10) / 10, gameT: Math.round(H.ops.clock.t * 100) / 100, clock: H.ops.clock.fmt(), nearestPlace: near, nearestPlaceDist: Math.round(best), terminal: open, success: open === 'term.ops.main' && /Active faults/i.test(text), grounded: !!H.player.grounded };
+    return { s: Math.round((((c.theta * R) % L + L) % L) * 100) / 100, y: Math.round(c.y * 100) / 100, u: Math.round(((c.theta * R) % L + L) % L * 100 - SPORT * 100) / 100, rho: Math.round(c.rho * 10) / 10, yawDeg: Math.round(((H.player.yaw * 180) / Math.PI) * 10) / 10, gameT: Math.round(H.ops.clock.t * 100) / 100, clock: H.ops.clock.fmt(), nearestPlace: near, nearestPlaceDist: Math.round(best), cameraMode: H.camera.mode, terminal: open, success: open === 'term.ops.main' && /Active faults/i.test(text), grounded: !!H.player.grounded };
   }); }
   async function snapshot(label, action) {
     state.step++;
@@ -135,7 +133,22 @@ async function daemon([run, pace, kind]) {
     return { file, hidden: h };
   }
 
+  // Attention: the intro lasts 20 s of game time during which the world clock is stopped, so the first action ends it with the Space key through the real input handler (a player's skip); otherwise walk and wait only play the intro.
+  async function leaveIntro() {
+    if (!(await page.evaluate(() => H.camera.mode === 'intro'))) return false;
+    await page.keyboard.press('Space');
+    await step(6);
+    return true;
+  }
+
   async function act(args) {
+    const skipped = await leaveIntro();
+    const r = await act1(args);
+    if (skipped) r.introSkipped = true;
+    return r;
+  }
+
+  async function act1(args) {
     const [verb, a1, a2] = args;
     const num = (v, lo, hi, dflt) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt; };
     if (verb === 'look') {

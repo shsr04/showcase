@@ -1,4 +1,4 @@
-// Note: fast port of guided-h1-geometry-walk.cjs: hung blades must not block, board posts must still collide, nothing may drop or respawn the player.
+// Note: fast probe (the slow original was removed, see git 7f1257b): hung blades must not block, board posts must still collide, nothing may drop or respawn the player.
 const { probe } = require('./lib/harness.cjs');
 
 probe({ file: __filename, log: 'guided-h1-geometry-walk' }, async (h) => {

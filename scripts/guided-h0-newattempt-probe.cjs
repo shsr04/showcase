@@ -109,9 +109,10 @@ const INSTRUMENT = (delayMs) => {
       if (first) await shot('first controllable frame');
     } else if (scenario === 'reload-fresh') {
       await savedRunAtTitle();
-      await page.click('#title-new'); await page.click('#title-confirm-yes');
-      await page.waitForFunction(() => !H.app.newAttemptBusy && H.ops.clock.t >= 301, null, { timeout: 300000 });
-      await page.waitForTimeout(1500);
+      // Note: the reload fallback of Start new attempt clears the saved run and reloads; reload:false does the clearing only, so the reload lands on a really fresh run (the in-place restart had saved a run at 301 s, which a reload resumes).
+      await page.click('#title-new');
+      await page.evaluate(() => window.__halcyon.ops.newAttempt({ reload: false }));
+      await page.waitForFunction(() => !localStorage.getItem('endurance.run.v1'), null, { timeout: 30000 });
       await page.reload({ waitUntil: 'load' }); await ready();
       await shot('title after reload onto a fresh run');
       await arm(); await page.click('#board');

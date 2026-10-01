@@ -1,4 +1,4 @@
-// Note: fast port of guided-h0-start-probe.cjs: the same five cold-start scenarios and assertions, run as parallel pages of one browser instead of five browsers in a row.
+// Note: fast probe (the slow original was removed, see git 7f1257b): the same five cold-start scenarios and assertions, run as parallel pages of one browser instead of five browsers in a row.
 // Note: these scenarios test the title, Begin and reload flows, so pages keep the free-running render loop (no manual mode) and the old wall-clock waits.
 const { probe } = require('./lib/harness.cjs');
 
