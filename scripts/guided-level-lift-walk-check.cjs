@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Note: no-browser walk proof for the physical below-deck level lifts (61-level-lifts.js). Usage: node scripts/guided-level-lift-walk-check.cjs [--json] [--mutate=hole|opendoor|norestore|nocall|nolabels|oldground|polishleaf|flatliner|buffer [--full]]. Exit 0 = all PASS, 1 = any FAIL (a mutant: killed in its target groups), 3 = time budget exceeded or mutant not killed in its target groups, 2 = bad usage/crash.
+// Note: no-browser walk proof for the physical below-deck level lifts (61-level-lifts.js). Usage: node scripts/guided-level-lift-walk-check.cjs [--json] [--mutate=hole|opendoor|norestore|nocall|nolabels|oldground|polishleaf|flatliner|buffer|bufferhigh [--full]]. Exit 0 = all PASS, 1 = any FAIL (a mutant: killed in its target groups), 3 = time budget exceeded or mutant not killed in its target groups, 2 = bad usage/crash.
 // Note: the real geometry, ops plant and 08-physics capsule run headless (scripts/lib/walkgrid.cjs); cars are posed from the real lift machine, which this check sets directly (hold()) for deterministic stops.
 // Warning: evidence class is simulation + geometric; no render, no browser. The ride (A5) uses the real controller via the cab button.
 // Attention: --mutate=hole removes the 'level-lift-cars' ground and must FAIL; --mutate=opendoor forces the level door collider open and must FAIL A3; --mutate=norestore drops the car re-pose on load and must FAIL A7; --mutate=nocall drops the docked-landing call memory and must FAIL A8; --mutate=nolabels drops the cab stencil text and must FAIL A9; --mutate=oldground restores the old teleport (no attach id, the ring deck wins near the shaft) and must FAIL A7 within the first and last 0.6 m; --mutate=polishleaf|flatliner|buffer feed the A9 render-data assertions the old values (polished door leaf, one flat bright liner colour, pit buffer through the cab floor) and must FAIL A9.
@@ -11,12 +11,12 @@ const JSON_OUT = process.argv.includes('--json');
 const MUTATE = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
 // Note: an unknown mutant name must not run unmutated and pass (F-routes-9).
 // Note: rm16-M2/F1 mutant contract of lib/mutate.cjs: killed = exit 1 + MUTANT-KILLED line, survived or wrong group = exit 3, unknown name or crash = exit 2.
-const KNOWN = ['hole', 'opendoor', 'norestore', 'nocall', 'nolabels', 'oldground', 'polishleaf', 'flatliner', 'buffer'];
+const KNOWN = ['hole', 'opendoor', 'norestore', 'nocall', 'nolabels', 'oldground', 'polishleaf', 'flatliner', 'buffer', 'bufferhigh'];
 if (process.argv.some((a) => a === '--mutate' || (a.startsWith('--mutate') && !a.startsWith('--mutate=')))) mut.broken('(none)', 'use --mutate=<name>');
 if (process.argv.some((a) => a === '--mutate=') ) mut.unknown('', KNOWN);
 if (MUTATE && !KNOWN.includes(MUTATE)) mut.unknown(MUTATE, KNOWN);
 // Note: a mutant runs only the assertion groups it must kill (target groups), and must fail in one of them: hole (no ground) A2 grid + A4 level landing + A5 ride; the others as named in the Attention line. --full runs every group under the mutant (about as long as the plain run).
-const TARGET = { hole: ['A2', 'A4', 'A5'], opendoor: ['A3'], norestore: ['A7'], nocall: ['A8'], nolabels: ['A9'], oldground: ['A7'], polishleaf: ['A9'], flatliner: ['A9'], buffer: ['A9'] };
+const TARGET = { hole: ['A2', 'A4', 'A5'], opendoor: ['A3'], norestore: ['A7'], nocall: ['A8'], nolabels: ['A9'], oldground: ['A7'], polishleaf: ['A9'], flatliner: ['A9'], buffer: ['A9'], bufferhigh: ['A9'] };
 const FULL = process.argv.includes('--full');
 const on = (g) => !MUTATE || FULL || TARGET[MUTATE].includes(g);
 // Note: wall-time budget = min(WALK_BUDGET_S or 170 s plain / 90 s mutant, GUIDED_DEADLINE_S set by the runner to its kill time minus 10 s); an overrun exits 3 with a message, never a silent runner kill.
@@ -355,7 +355,11 @@ async function main() {
       const pit = seen.boxes.filter((m) => m && m.c === 0xe0b000);
       if (MUTATE === 'buffer') for (const m of pit) m.ctr = [m.ctr[0], 0.12, m.ctr[2]];
       if (!pit.length) bad.push('no pit buffer boxes in the shaft fittings');
-      for (const m of pit) if (m.ctr[1] + m.half[1] > 0.02) bad.push('pit buffer top at ' + (m.ctr[1] + m.half[1]).toFixed(2) + ' m above the level floor line (must stay below the cab floor, 0.02)');
+      // Note: RC17-world-3: the box centres are in the buffer frame, which stands pitBuffer.lift above the level floor; the bound is tested in world height (<= 0.001 m above the floor), and the message prints that height.
+      if (MUTATE === 'bufferhigh') for (const m of pit) m.ctr = [m.ctr[0], 0.01 - m.half[1], m.ctr[2]];
+      const lift = H.levelLifts.pitBuffer && H.levelLifts.pitBuffer.lift;
+      if (!(lift >= 0)) bad.push('H.levelLifts.pitBuffer.lift missing: the buffer frame height above the floor is not part of the model');
+      else for (const m of pit) if (lift + m.ctr[1] + m.half[1] > 0.001) bad.push('pit buffer top at ' + (lift + m.ctr[1] + m.half[1]).toFixed(3) + ' m above the level floor (frame ' + lift + ' m + local ' + (m.ctr[1] + m.half[1]).toFixed(3) + '); must stay at or below the cab floor line 0.000');
     }
     const lamp = cabBoxes.filter((m) => m && m.emis >= 0.9 && m.pat === 0);
     if (!lamp.length) bad.push('no always-on lamp material (emissive >= 0.9, flat) in the cab mesh');

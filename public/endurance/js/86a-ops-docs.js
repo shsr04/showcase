@@ -326,11 +326,14 @@ window.__halcyonFile = "86a-ops-docs.js";
       if (/[─-╿]/.test(txt) || /[─-◿✕]/.test(JSON.stringify(blocks))) issues.push('box drawing in ' + s.n);
     }
     // Note: live-state claims in static prose (G5, RC16-g4b-2) are part of the audit of every canonical, service and drawing page.
-    if (d.canonical || d.kind === 'service' || d.kind === 'drawing') for (const x of D.liveClaims(d)) issues.push('live claim ' + x);
+    if (D.livelinted(d)) for (const x of D.liveClaims(d)) issues.push('live claim ' + x);
     return issues;
   };
   // Note: a static page may state design facts and dated records ("on D177"), never present state; each pattern is one way to say "now".
   D.LIVE_CLAIM_PATTERNS = [/\bsince D\d+/i, /\bout of service since\b/i, /\bis filling\b/i, /\bstill in the queue\b/i, /\bcurrently\b/i, /\bat the moment\b/i, /\bright now\b/i, /\bat present\b/i, /\bnever started\b/i, /\bspare on order\b/i];
+  // Note: every authored page is linted (manual, service, drawing, interface, language, equipment); only notices (dated records by nature) and generated pages are exempt.
+  D.LIVE_CLAIM_EXEMPT_KINDS = ['notice'];
+  D.livelinted = (d) => !d.generated && !D.LIVE_CLAIM_EXEMPT_KINDS.includes(d.kind);
   D.liveClaims = (d) => {
     const hits = [];
     for (const s of d.sections || []) {

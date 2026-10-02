@@ -4,28 +4,30 @@
 // Note: evidence class Simulation verified (Node, candidate worker files) plus source inspection of the shared view files; not a route walk and not a fresh-player result.
 // Usage: node scripts/guided-origins-check.cjs [--no-fixture] [--mutate=NAME]
 //   --no-fixture   skip the data-only fixtures (baseline enumeration of the shipped registries)
-//   --mutate=NAME  inject one defect, the run must FAIL: assoc | slot-controller | whitelist | honesty | robot-shape | control-assoc | work-drop | literal | fixture-incomplete | new-view-file
+//   --mutate=NAME  inject one defect, the run must FAIL: assoc | slot-controller | whitelist | honesty | robot-shape | control-assoc | work-drop | literal | fixture-incomplete | new-view-file | belt-obs-drop | belt-path-hole | belt-trip-silent
 // Note: origins come from registries (equipment interfaces, SLOTS, robots, work categories, controls); no shipped ID appears in this file, only the fixture names it registers itself.
 // Note: path states are driven through the network registry (temporary edge = healthy, cut edges = unreachable, healthy then cut = stale); expectations come from raw equip.observe and the check's own history, never from the views.
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRenderer } = require('./lib/render-smoke.cjs');
+const { mutantDir, killed, survived, broken, unknown } = require('./lib/mutate.cjs');
 
 const argv = process.argv.slice(2);
 const MUTATE = (argv.find((x) => x.startsWith('--mutate=')) || '').slice(9) || null;
 const FIXTURE = !argv.includes('--no-fixture');
 const JS_DIR = path.join(__dirname, '../public/endurance/js');
-const MUTANTS = ['assoc', 'slot-controller', 'whitelist', 'honesty', 'robot-shape', 'control-assoc', 'work-drop', 'literal', 'fixture-incomplete', 'new-view-file'];
-if (MUTATE && !MUTANTS.includes(MUTATE)) { console.error('unknown mutant ' + MUTATE + '; known: ' + MUTANTS.join(', ')); process.exit(2); }
+const MUTANTS = ['assoc', 'slot-controller', 'whitelist', 'honesty', 'robot-shape', 'control-assoc', 'work-drop', 'literal', 'fixture-incomplete', 'new-view-file', 'belt-obs-drop', 'belt-path-hole', 'belt-trip-silent'];
+if (MUTATE && !MUTANTS.includes(MUTATE)) unknown(MUTATE, MUTANTS);
 // Note: shared view and adapter files whose code must hold no registry ID of any enumerated origin.
 // Note: ratchet for the one file that carries panel-terminal table data; the baseline is the count at thread 015 start and may only fall.
-// Note: RC16-g6-8: per-file ratchets; 87h holds three dependency-rule literals (net.core root, ctl.docking host x2) that belong in the registries, see report open item.
-const DATA_TABLE_BASELINE = { '87-ops-ui.js': 10, '87h-ops-deps.js': 3 };
+// Note: RC16-g6-8: per-file ratchets; RC17-origins-3 took 87h to 0 (net root by group, docking host by subsystem).
+const DATA_TABLE_BASELINE = { '87-ops-ui.js': 10, '87h-ops-deps.js': 0 };
 const UI_SHELL = Object.keys(DATA_TABLE_BASELINE);
 // Note: RC16-g6-8: the view files are derived by rule (every 87*.js of a directory), so the next 87x view file is scanned without an edit here.
 const viewFilesOf = (dir) => fs.readdirSync(dir).filter((f) => /^87[\w-]*\.js$/.test(f)).sort();
-const VIEW_DIR = MUTATE === 'new-view-file' ? fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'origins-view-')) : JS_DIR;
-if (MUTATE === 'new-view-file') for (const f of viewFilesOf(JS_DIR)) fs.copyFileSync(path.join(JS_DIR, f), path.join(VIEW_DIR, f));
+// Note: the new-view-file mutant works in a guaranteed-cleanup copy of the product tree (lib/mutate.cjs).
+const VIEW_COPY = MUTATE === 'new-view-file' ? mutantDir({ prefix: 'origins-view' }) : null;
+const VIEW_DIR = VIEW_COPY ? VIEW_COPY.dir : JS_DIR;
 const VIEW_FILES = viewFilesOf(VIEW_DIR);
 
 // ---------------------------------------------------------------- reporting
@@ -117,6 +119,10 @@ async function main() {
     const boundaries = () => O.equip.list((e) => hasIface(e, 'BND_CTL'));
     const workOrigins = () => O.work.categories().flatMap((c) => c.entries.flatMap((en) => O.equip.list((e) => !e.control && hasIface(e, en.iface)).map((e) => ({ id: c.id + '/' + en.iface + '.' + en.member + '@' + e.id, cat: c, iface: en.iface, member: en.member, device: e.id }))));
     const controlIds = () => O.controls.list().map((c) => c.id);
+    // Note: RC17-origins-1: belt units are the registered equipment with a BELT_CTL interface; drives are its BELT_DRV sub-devices; observed fields come from the catalogue.
+    const obsFields = (e, code) => { const i = (e.interfaces || []).find((x) => x.code === code); const d = i && O.catalog.get(i.code, i.version); return d ? Object.values(d.members).filter((m) => m.kind === 'obs').map((m) => m.name) : []; };
+    const beltUnits = () => O.equip.list((e) => !e.control && hasIface(e, 'BELT_CTL'));
+    const beltDrives = (b) => O.equip.list((e) => !e.control && hasIface(e, 'BELT_DRV') && e.id.startsWith(b.id + '.'));
 
     // ------------------------------------------------------------ fixtures by data only (public registries; no view, renderer or table edit)
     const F = { ctl: 'fixture.thermal.controller_x', loop: 'fixture.thermal.loop_x', slot: 'fixture.service_connection_x', mod: 'fixture.mod.link_x', control: 'fixture.service_connection_x.repair_button', bind: 'bind.fixture_service_connection_x_repair_button', unit: 'fixture.work_unit_x', cat: 'fixture-work' };
@@ -153,6 +159,10 @@ async function main() {
     if (MUTATE === 'robot-shape') { const orig = O.robots.list; O.robots.list = (...a) => { const l = orig.apply(O.robots, a); if (l.length) delete l[l.length - 1].battery; return l; }; }
     if (MUTATE === 'control-assoc') { const orig = O.controls.record; let target = null; O.controls.record = (id) => { const r = orig(id); if (!r) return r; if (!target && r.bindings.length) target = id; return id === target ? Object.assign({}, r, { bindings: [] }) : r; }; }
     if (MUTATE === 'fixture-incomplete') delete O.services.SLOTS[F.slot].repairControl; // Note: the data-only fixture lacks its repair control; the same checks must reject it.
+    // Note: belt mutants: the first unit loses its first observation, answers a cut path as healthy, or never reports its trip.
+    if (MUTATE === 'belt-obs-drop') { const u = beltUnits()[0], orig = u.impl.read, f0 = obsFields(u, 'BELT_CTL')[0]; u.impl.read = (f, c) => (f === f0 ? null : orig(f, c)); }
+    if (MUTATE === 'belt-path-hole') { const hole = beltUnits()[0].id, orig = O.equip.observe; O.equip.observe = (id, f, c) => (id === hole ? { reachable: true, sample: O.sample(true, id + '.' + f) } : orig.call(O.equip, id, f, c)); }
+    if (MUTATE === 'belt-trip-silent') { const u = beltUnits()[0], orig = u.impl.read; u.impl.read = (f, c) => (f === 'tripped' ? O.sample(false, u.id + '.' + f) : orig(f, c)); }
     if (MUTATE === 'work-drop') { const orig = O.work.list; const last = O.work.categories()[0].id; O.work.list = (o) => orig(o).filter((r) => r.category !== last); }
 
     // ------------------------------------------------------------ enumeration summary
@@ -164,6 +174,8 @@ async function main() {
     enumerated('robot', R.map((r) => r.id));
     enumerated('work', WO.map((x) => x.id));
     enumerated('control', K);
+    const BU = beltUnits().map((b) => ({ unit: b, term: termFor(b), fields: obsFields(b, 'BELT_CTL'), drives: beltDrives(b).map((d) => ({ unit: d, fields: obsFields(d, 'BELT_DRV') })) }));
+    enumerated('belt-unit', BU.map((x) => x.unit.id));
     console.log('origins: ' + [...origins].map(([c, n]) => c + ' ' + n).join(', ') + (FIXTURE ? ' | fixtures by data: ' + [F.loop, F.ctl, F.slot, F.control, F.unit, F.cat].join(', ') : ' | no fixtures') + (MUTATE ? ' | MUTANT ' + MUTATE : ''));
     if (FIXTURE) {
       check('fixture', 'fixtures', 'every data-only fixture is enumerated', L.some((l) => l.id === F.loop) && C.includes(F.ctl) && S.includes(F.slot) && K.includes(F.control) && WO.some((x) => x.device === F.unit && x.cat.id === F.cat) && O.work.categories().some((c) => c.id === F.cat), 'a fixture is missing from the enumeration');
@@ -430,6 +442,45 @@ async function main() {
     }
     void stamp;
 
+    // ------------------------------------------------------------ belt units (RC17-origins-1): every BELT_CTL unit and its BELT_DRV drives, read through the terminal path in all three honest states
+    // Note: oracle is the raw network (reachable or not) and the catalogue member list; the observation under test is equip.observe and its worker read.
+    const beltNodes = BU.flatMap((x) => [{ id: x.unit.id, term: x.term, fields: x.fields, owner: x.unit.id }].concat(x.drives.map((d) => ({ id: d.unit.id, term: x.term, fields: d.fields, owner: x.unit.id }))));
+    const beltPhase = async (phase) => {
+      const want = phase === 'healthy';
+      for (const n of beltNodes) {
+        const reach = !!O.net.reachable(O.term.get(n.term).node, n.id);
+        check('belt-unit', n.owner, phase + ': path driven to ' + phase + ' for ' + n.id, reach === want, { reach });
+        check('belt-unit', n.owner, phase + ': ' + n.id + ' declares observations in the catalogue', n.fields.length > 0, n.fields);
+        for (const f of n.fields) {
+          const r = O.equip.observe(n.id, f, { terminal: n.term });
+          const s = r.sample;
+          if (want) check('belt-unit', n.owner, phase + ': ' + n.id + '.' + f + ' reachable with a good sample', r.reachable === true && !!s && s.quality === 'good' && s.v !== null && s.v !== undefined, { reachable: r.reachable, quality: s && s.quality });
+          else check('belt-unit', n.owner, phase + ': ' + n.id + '.' + f + ' unreachable and no current sample claimed', r.reachable === false && !s, { reachable: r.reachable, sample: !!s });
+          if (want) hist.add(n.term + '|' + n.id + '|' + f);
+          covered('belt-unit', phase, n.owner);
+          const wr = await w.read('equip.observe', [n.id, f, { terminal: n.term }]);
+          const key = (x) => JSON.stringify([x && x.reachable, x && x.sample ? x.sample.quality : null, x && x.sample ? x.sample.v : null]);
+          if (!MUTATE || !/^belt-/.test(MUTATE)) check('belt-unit', n.owner, phase + ': worker read of ' + n.id + '.' + f + ' equals the registry read', key(r) === key(wr), { direct: key(r), worker: key(wr) });
+        }
+      }
+    };
+    const beltIds = BU.flatMap((x) => [x.unit.id].concat(x.drives.map((d) => d.unit.id)));
+    for (const x of BU) {
+      check('belt-unit', x.unit.id, 'is registered equipment with a BELT_CTL interface and a registered host', !!O.equip.get(x.unit.host), x.unit.host);
+      check('belt-unit', x.unit.id, 'has at least one BELT_DRV drive and the drive shares the unit host', x.drives.length >= 1 && x.drives.every((d) => d.unit.host === x.unit.host), x.drives.map((d) => d.unit.id));
+      check('belt-unit', x.unit.id, 'a terminal exists to read it', !!x.term, x.unit.subsystem);
+    }
+    for (const id of beltIds) cut(id);
+    await beltPhase('unreachable');
+    uncut();
+    for (const id of beltIds) if (!O.net.reachable(O.term.get(BU[0].term).node, id)) link(BU.find((x) => x.unit.id === id || x.drives.some((d) => d.unit.id === id)).term, id);
+    await beltPhase('healthy');
+    unlink();
+    for (const id of beltIds) cut(id);
+    await beltPhase('stale');
+    uncut();
+    for (const st of ['healthy', 'unreachable', 'stale']) { const c = pathCover.get('belt-unit') || {}; check('belt-unit', '(paths)', 'path state ' + st + ' exercised by every belt unit', !!c[st] && c[st].size === BU.length, { got: c[st] ? c[st].size : 0, want: BU.length }); }
+
     // ------------------------------------------------------------ controls: record, binding association, association diagram, path honesty
         const byControl = new Map();
     const addBind = (src, prog) => { if (!byControl.has(src)) byControl.set(src, []); if (!byControl.get(src).includes(prog)) byControl.get(src).push(prog); };
@@ -474,8 +525,19 @@ async function main() {
       check('control', K[0], 'worker read equals the shared record', MUTATE === 'control-assoc' || a === b, 'differs');
     }
 
+    // ------------------------------------------------------------ belt trips: a jam must read tripped through the terminal path and annunciate through the shared catalogue-driven trip list
+    // Note: last belt step because the jam stays until the unit is reset; the generic annunciator finds units by the `tripped` member, not by id.
+    for (const x of BU) if (x.unit.impl && x.unit.impl.damage) x.unit.impl.damage(1);
+    await w.jump(3);
+    const tripAlarms = O.cw.active();
+    for (const x of BU) {
+      const r = O.equip.observe(x.unit.id, 'tripped', { terminal: x.term });
+      check('belt-unit', x.unit.id, 'a jammed unit reads tripped true with a good sample through the terminal path', r.reachable && !!r.sample && r.sample.quality === 'good' && r.sample.v === true, { reachable: r.reachable, sample: r.sample && [r.sample.quality, r.sample.v] });
+      check('belt-unit', x.unit.id, 'a jammed unit is annunciated as a TRIP alarm naming it', tripAlarms.some((a) => a.src === x.unit.id || String(a.key || a.id || '') === 'TRIP:' + x.unit.id), tripAlarms.map((a) => a.key || a.id).slice(0, 5));
+    }
+
     // ------------------------------------------------------------ source scan: no registry ID inside the shared view files
-    const ids = [].concat(L.map((l) => l.id), C, S, B.map((b) => b.id), rList().map((r) => r.id), WO.map((x) => x.device), K, S.flatMap((s) => modsOfSlot(s)));
+    const ids = [].concat(L.map((l) => l.id), C, S, B.map((b) => b.id), rList().map((r) => r.id), WO.map((x) => x.device), K, beltIds, S.flatMap((s) => modsOfSlot(s)));
     const sources = {};
     check('source', '(view files)', 'view files are derived by rule and include the dependency, grid and tablet views (' + VIEW_FILES.length + ' files)', ['87h-ops-deps.js', '87e-ops-tablet-ui.js', '87c-ops-grid.js', '87-ops-ui.js'].every((f) => VIEW_FILES.includes(f)), VIEW_FILES);
     // Note: new-view-file mutant: a not-yet-listed 87z view file with a shipped ID literal is only caught if the list comes from the rule.
@@ -494,7 +556,7 @@ async function main() {
       check('source', f, 'ID literals in ' + f + ' do not grow beyond the known table baseline (' + mine.length + ' now, ' + DATA_TABLE_BASELINE[f] + ' allowed)', mine.length <= DATA_TABLE_BASELINE[f], mine.slice(0, 30));
       if (mine.length) console.log('INFO ' + f + ': ' + mine.length + ' ID literal(s) in table data: ' + mine.map((h) => h.replace(/^[^:]*: /, '')).join(' '));
     }
-  } finally { w.close(); if (MUTATE === 'new-view-file') fs.rmSync(VIEW_DIR, { recursive: true, force: true }); }
+  } finally { w.close(); if (VIEW_COPY) VIEW_COPY.cleanup(); }
 }
 
 main().then(() => {
@@ -509,6 +571,12 @@ main().then(() => {
   for (const v of violations) { const k = v.category + ' [' + v.surface + ']'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(v); }
   for (const [k, list] of [...groups].slice(0, 40)) console.log('  VIOLATION ' + k + ' x' + list.length + ': ' + list.slice(0, 3).map((v) => v.origin).join(', ') + ' :: ' + String(list[0].msg).slice(0, process.env.ORIGINS_WIDE ? 4000 : 260));
   if (groups.size > 40) console.log('  ... ' + (groups.size - 40) + ' more groups');
-  console.log(violations.length ? violations.length + ' violation(s)' : 'origins check passed' + (MUTATE ? ' (UNEXPECTED for a mutant)' : ''));
+  console.log(violations.length ? violations.length + ' violation(s)' : 'origins check passed');
+  // Note: a mutant is killed by the first violation of the (clean-baseline) enumeration; none means it survived.
+  if (MUTATE) { const v = violations[0]; if (v) killed('origins ' + MUTATE, v.category + ' [' + v.surface + '] ' + v.origin + ': ' + String(v.msg).slice(0, 160)); survived('origins ' + MUTATE, 'no violation'); }
   process.exit(violations.length ? 1 : 0);
-}).catch((e) => { console.error(e.stack); process.exit(1); });
+}).catch((e) => {
+  // Warning: a crash is never a kill; under a mutant it is a broken mutant (exit 2).
+  if (MUTATE) broken('origins ' + MUTATE, e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : e);
+  console.error(e.stack); process.exit(1);
+});

@@ -151,12 +151,16 @@ window.__halcyonFile = "95-ops-controls.js";
   const gateRelY = () => gateKit().gaugeY + gateKit().gaugeR + GATE_REL_PLATE_HALF + GATE_REL_MARGIN;
   const gatePose = (gi, face) => { const sg = face === 'a' ? -1 : 1; return { s: H.C.GATE_THETA[gi] * H.C.R_FLOOR + sg * GATE_REL_OFF, y: gateRelY(), n: [sg, 0], base: H.C.R_FLOOR }; };
   // Note: F-OPS-10: the release state is its own throttled view, not part of the collision view world.gate.
-  const relOfGate = (gi) => safe(() => OPS.world.gateRelease(gi), null);
+  // Note: relProbe is a test seam (OPS.panelControls.drawPlateDebug): a stand-in release view for one plate drawing.
+  let relProbe = null;
+  const relOfGate = (gi) => (relProbe ? relProbe(gi) : safe(() => OPS.world.gateRelease(gi), null));
+  // Note: RC17-shots2-2: the release cabinet runs on its own battery (always lit), so a dead gate circuit shows as a footer cue with the battery cycles left; null while the gate circuit supplies the unit.
+  const relCue = (gi) => { const r = relOfGate(gi); return r && r.supplied === false ? { text: 'NO GATE SUPPLY · BATTERY ' + r.cycles + '/' + r.capacity, ink: '#b3261e' } : null; };
   const GATE_STATIONS = (H.C.GATE_TAGS || []).flatMap((tag, gi) => ['a', 'b'].map((f) => {
     const nm = H.C.GATE_NAMES[gi], id = 'bnd.gate_' + tag + '.release_' + f + '_button';
     // Note: the unit has its own battery: the control and its plate are supplied without the gate circuit (powered: always); lamp steady while a cycle runs, flashing when the battery is depleted, else the G4 feedback lamp.
     const lamp = () => { const r = relOfGate(gi); return !r ? 0 : r.state === 'released' ? 1 : r.state === 'depleted' ? 2 : statusOf(ALL.get(id)).lamp; };
-    return { id: 'station.gate_' + tag + '_' + f, label: 'Gate ' + nm + ' · emergency release · side ' + f.toUpperCase(), area: 'Ring Deck · gate ' + nm, fixed: gatePose(gi, f), style: 'release', gate: gi, rows: 1, powered: () => true, controls: [
+    return { id: 'station.gate_' + tag + '_' + f, label: 'Gate ' + nm + ' · emergency release · side ' + f.toUpperCase(), area: 'Ring Deck · gate ' + nm, fixed: gatePose(gi, f), style: 'release', gate: gi, rows: 1, powered: () => true, foot: 'Gate ' + nm + ' · side ' + f.toUpperCase(), cue: () => relCue(gi), controls: [
       B(id, 'EMERGENCY|RELEASE', 'Gate ' + nm + ' · emergency release (side ' + f.toUpperCase() + ')', null, 'boundaries', 'red', { guard: true, powered: () => true, lampCol: 'yellow', lamp }),
     ] };
   }));
@@ -492,6 +496,8 @@ window.__halcyonFile = "95-ops-controls.js";
     stations: () => STATIONS.map((s) => ({ dbg: s.dbg || null, id: s.id, label: s.label, anchor: s.anchor, bus: s.bus, placed: !!s.pos, fixed: !!s.fixed, wallClear: s.wallClear === undefined ? null : s.wallClear, pos: s.pos || null, normal: s.normal || null, stand: s.standPos || null, s: s.s, y: s.y, base: s.base, hw: s.hw || null, rows: s.rows, pz: s.pz || 'ring', controls: s.controls.map((c) => c.id) })),
     list: () => [...ALL.values()].filter((c) => !c.missing).map((c) => ({ id: c.id, kind: c.kind, station: c.station.id, label: c.label, values: c.values || null, guard: !!c.guard, pos: c.pos || null, foreign: !!c.foreign, adopted: !!c.adopt })),
     operate,
+    // Note: test seam: returns draw(ctx, o) that paints the plate of station `id` into a 2D context with relProbe = o.rel (a release view) and reports {w, h, sx, sy} in canvas px and px per m.
+    drawPlateDebug: (id) => { const st = STATIONS.find((q) => q.id === id); if (!st) return null; return (ctx, o = {}) => { const W = st.hw * 2 - 0.024, ph = st.rows * CELL_H + 0.08, w = Math.round(512 * (W + 0.024) / 0.9), h = Math.round((w * ph) / W), saved = relProbe; relProbe = o.rel ? () => o.rel : saved; try { drawPlate(ctx, w, h, null, { st }); } finally { relProbe = saved; } return { w, h, sx: w / W, sy: h / ph }; }; },
     lamp: (id) => { const c = ALL.get(id); return c ? lampOf(c) : null; },
     // Note: G4: { state: ready|accepted|busy|blocked|failed|completed, text, lamp 0|1|2, since, detail, event } for any registered control, or null.
     status: (id) => { const c = ALL.get(id); return c && !c.foreign && !c.missing ? Object.assign({}, statusOf(c)) : null; },
@@ -922,14 +928,19 @@ window.__halcyonFile = "95-ops-controls.js";
         });
       }
     });
-    ctx.fillStyle = S.dim; ctx.font = `500 ${Math.round(0.011 * sy)}px ${S.mono}`; ctx.textAlign = 'left';
-    ctx.fillText(st.label.toUpperCase(), 0.012 * sx, h - 0.012 * sy);
+    // Note: RC17-shots2-2: a station with a short `foot` text or a supply cue sets its footer as large as the plate width allows (FOOT_MIN..FOOT_CAP m); the cue replaces the label while it applies.
+    const FOOT_MIN = 0.011, FOOT_CAP = 0.02, cue = (q) => (q.cue ? safe(q.cue, null) : null), cueNow = cue(st);
+    const footTxt = (cueNow ? cueNow.text : st.foot || st.label).toUpperCase(), big = !!(cueNow || st.foot);
+    const fsz = big ? Math.max(FOOT_MIN, Math.min(FOOT_CAP, (0.94 * (w / sx)) / (footTxt.length * 0.6))) : FOOT_MIN;
+    ctx.fillStyle = cueNow ? cueNow.ink : S.dim; ctx.font = `${cueNow ? 700 : 500} ${Math.round(fsz * sy)}px ${S.mono}`; ctx.textAlign = cueNow ? 'center' : 'left';
+    ctx.fillText(footTxt, cueNow ? w / 2 : 0.012 * sx, h - 0.012 * sy);
     // Note: G4 strip: the worst non-ready control with its full status text, right-aligned; dropped when it would overlap the station label.
     let worst = null;
-    if (on) for (const c of st.controls) { const q = view.stat.get(c.id); if (q && q.state !== 'ready' && q.state !== 'accepted' && (!worst || RANK[q.state] > RANK[worst.q.state])) worst = { c, q }; }
+    if (on && !cueNow) for (const c of st.controls) { const q = view.stat.get(c.id); if (q && q.state !== 'ready' && q.state !== 'accepted' && (!worst || RANK[q.state] > RANK[worst.q.state])) worst = { c, q }; }
     if (worst) {
       const txt = (worst.c.legend.split('|')[1] || worst.c.legend.split('|')[0]) + ': ' + worst.q.text;
-      const lw = ctx.measureText(st.label.toUpperCase()).width;
+      const lw = ctx.measureText(footTxt).width;
+      ctx.font = `500 ${Math.round(FOOT_MIN * sy)}px ${S.mono}`;
       ctx.textAlign = 'right'; ctx.fillStyle = STATUS_INK[worst.q.state];
       if (lw + ctx.measureText(txt.toUpperCase()).width + 0.04 * sx < w) ctx.fillText(txt.toUpperCase(), w - 0.012 * sx, h - 0.012 * sy);
       ctx.textAlign = 'left';
@@ -957,6 +968,9 @@ window.__halcyonFile = "95-ops-controls.js";
         const q = statusOf(c), o = view.stat.get(c.id);
         if (!o || o.text !== q.text || o.state !== q.state) { view.stat.set(c.id, q); changed = true; }
       }
+      // Note: a changed footer cue (supply lost or back) redraws the plate too.
+      const cu = st.cue ? safe(st.cue, null) : null, ck = cu ? cu.text : '';
+      if (st.cueKey !== ck) { st.cueKey = ck; changed = true; }
       if (changed && st.panel) st.panel.lastDraw = -1e9;
     }
   }

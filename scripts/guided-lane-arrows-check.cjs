@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadRing, DIR } = require('./lib/ring-headless.cjs');
+const mutate = require('./lib/mutate.cjs');
 const RING_SRC = fs.readFileSync(path.join(DIR, '30-ring.js'), 'utf8');
 
 let failed = 0;
@@ -189,12 +190,12 @@ const wrongHalves = (expr, halves) => halves.filter((h) => chevronDirs(expr, h.y
     ['LAMP_Y = [C.LANE.edge[1], C.LANE.bundle.inner - 0.03]', 'LAMP_Y = [3.35, 3.5]'],
     ['mids: hs.slice(1).map((h, i) => (hs[i].y + h.y) / 2)', 'mids: [1.0]'],
   ];
-  const mutated = await loadRing({ patch: (f, src) => (f === '30-ring.js' ? MUT.reduce((t, [a, b]) => { if (!t.includes(a)) throw new Error('mutant anchor missing: ' + a); return t.replace(a, b); }, src) : src) });
+  const mutated = await loadRing({ patch: (f, src) => (f === '30-ring.js' ? MUT.reduce((t, [a, b]) => mutate.replaceOnce(t, a, b, f), src) : src) });
   const ML = mutated.H.ring.lane, mg = glslIdx(ML.idxGlsl), nh = ML.units.nh;
   ML.force = (r) => (r.n === 0 ? { v: 8, on: true } : r.n === 1 ? { v: 8, on: false } : null); ML.step(1); const amOnMut = ML.amount[1];
   mutOk('phase sign reversed (belt would slide against its chevrons)', Math.abs(ML.phase[0] - mod(rows[0].dir * 8, 30)) > 1e-3, ML.phase[0]);
   // Note: separate build: only the accumulator type changes, so the sign mutant above cannot fake this catch.
-  const f32 = await loadRing({ patch: (f, src) => { const x = 'beltAcc = new Float64Array(4 * BELT_U.nq)'; if (f !== '30-ring.js') return src; if (!src.includes(x)) throw new Error('mutant anchor missing: ' + x); return src.replace(x, 'beltAcc = new Float32Array(4 * BELT_U.nq)'); } });
+  const f32 = await loadRing({ patch: (f, src) => { if (f !== '30-ring.js') return src; return mutate.replaceOnce(src, 'beltAcc = new Float64Array(4 * BELT_U.nq)', 'beltAcc = new Float32Array(4 * BELT_U.nq)', f); } });
   const dF32 = longDrift(f32.H.ring.lane);
   mutOk('phase accumulated in float32 (1 h of play drifts the slat rows)', dF32 > 0.005 && dF32 < 1, dF32);
   mutOk('unpowered unit keeps its skin (on flag ignored)', amOnMut > 0, amOnMut);

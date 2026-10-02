@@ -17,9 +17,9 @@ H.render = (() => {
     clearColor: [0, 0, 0, 1],
     shadowsEnabled: true,
   };
-  // Note: Frame block tail: belt skin phase (m, mod 30) and amount per C.BELTS unit, packed 4 per vec4 (03-glsl uBeltPh/uBeltAmt).
-  const BELT_Q = Math.max(1, Math.ceil(C.BELTS.length / 4)), UBO_FLOATS = 188 + 8 * BELT_Q;
-  const OFF = { viewProj: 0, view: 16, proj: 32, invViewProj: 48, shadow0: 64, shadow1: 80, starRot: 96, camPos: 112, sunDir: 116, sunColor: 120, planetDir: 124, lightDir: 128, lightColor: 132, ambSky: 136, ambGround: 140, fog: 144, params: 148, resolution: 152, shadowParams: 156, moonDir: 160, lamp: 164, day: 168, areaLight: 172, beltPhase: 188, beltAmt: 188 + 4 * BELT_Q };
+  // Note: Frame block tail: belt skin phase (m, mod 30), amount and slat fade per C.BELTS unit, packed 4 per vec4 (03-glsl uBeltPh/uBeltAmt/uBeltFd).
+  const BELT_Q = Math.max(1, Math.ceil(C.BELTS.length / 4)), UBO_FLOATS = 188 + 12 * BELT_Q;
+  const OFF = { viewProj: 0, view: 16, proj: 32, invViewProj: 48, shadow0: 64, shadow1: 80, starRot: 96, camPos: 112, sunDir: 116, sunColor: 120, planetDir: 124, lightDir: 128, lightColor: 132, ambSky: 136, ambGround: 140, fog: 144, params: 148, resolution: 152, shadowParams: 156, moonDir: 160, lamp: 164, day: 168, areaLight: 172, beltPhase: 188, beltAmt: 188 + 4 * BELT_Q, beltFd: 188 + 8 * BELT_Q };
   const DEBUG_GL = H.url.flag('debug');
   R.UBO_OFFSETS = OFF;
 
@@ -407,6 +407,8 @@ H.render = (() => {
     // Note: belt skin uniforms come from the ring module (30-ring.js updateBeltSkin); zero (plain floor) until it supplies env.beltPhase / env.beltAmt.
     if (env.beltPhase && env.beltPhase.length === 4 * BELT_Q) d.set(env.beltPhase, OFF.beltPhase); else d.fill(0, OFF.beltPhase, OFF.beltPhase + 4 * BELT_Q);
     if (env.beltAmt && env.beltAmt.length === 4 * BELT_Q) d.set(env.beltAmt, OFF.beltAmt); else d.fill(0, OFF.beltAmt, OFF.beltAmt + 4 * BELT_Q);
+    // Note: slat fade 1 = full slats (also the default before the ring supplies env.beltFd); amount stays 0 then, so the floor is plain.
+    if (env.beltFd && env.beltFd.length === 4 * BELT_Q) d.set(env.beltFd, OFF.beltFd); else d.fill(1, OFF.beltFd, OFF.beltFd + 4 * BELT_Q);
   }
 
   // ------------------------------------------------------------ update / draw

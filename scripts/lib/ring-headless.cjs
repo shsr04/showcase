@@ -7,6 +7,8 @@ const vm = require('node:vm');
 
 const DIR = path.join(__dirname, '../../public/endurance/js');
 // Note: same order as the script list in public/endurance/index.html (render side only, up to the ring modules).
+// Note: log line prefixes that mean the product did not load cleanly.
+const FATAL_LOG = /^(LOAD FAIL|boot error|console\.error)/;
 const FILES = ['app-bootstrap.js', '00-namespace.js', '01-math.js', '02-gl.js', '03-glsl.js', '04-material.js', '05-time.js', '06-camera.js', '07-input.js', '08-physics.js', '09-render.js', '10-sky.js', '15-post.js', '20-structure.js', '30-ring.js', '35-props.js', '36-screens.js', '37-routes.js'];
 const INIT_MODULES = ['structure', 'ring', 'routes'];
 
@@ -29,7 +31,8 @@ function stub(name) {
 // Note: opts.patch(file, source) -> source lets a check load a deliberately mutated tree (mutant proofs); omitted in normal runs.
 async function loadRing(opts = {}) {
   // Warning: without a caller log a script that fails to load is an error, never silent (rm16-L2).
-  const log = opts.log || ((m) => { if (/^LOAD FAIL/.test(m)) throw new Error(m); });
+  // Attention: a caller log may print, never swallow: fatal lines (LOAD FAIL, boot error, console.error from the product wrapper) always throw (rm17-L2/Y5).
+  const log = (m) => { if (opts.log) opts.log(m); if (!opts.tolerateLoadErrors && FATAL_LOG.test(m)) throw new Error(m); };
   const sandbox = {
     console: { log() {}, warn() {}, info() {}, error: (...a) => log('console.error ' + a.map(String).join(' ').slice(0, 200)) },
     setTimeout, clearTimeout, performance, URLSearchParams, TextEncoder, TextDecoder,

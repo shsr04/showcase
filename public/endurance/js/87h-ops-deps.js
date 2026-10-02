@@ -9,7 +9,8 @@ window.__halcyonFile = "87h-ops-deps.js";
 
   // ------------------------------------------------------------ data: roots, naming conventions and subsystem declarations (Q84)
   // Note: the network root and the airlock naming conventions are data; adapters resolve them against the registry.
-  const ROOTS = { net: 'net.core' };
+  // Note: the network root is the one member of the registry group 'net.root', never an id literal.
+  const ROOTS = { netGroup: 'net.root' };
   const AIRLOCK = { parts: 'bnd.airlock.{key}', volume: 'atm.lock.{key}' };
   // Note: network switches forward traffic without their management host, so their host link is not a dependency.
   const HOST_SKIP = { kinds: ['network'] };
@@ -48,11 +49,11 @@ window.__halcyonFile = "87h-ops-deps.js";
     docking: [
       { from: { sub: 'docking', kind: 'port', id: /^docking\.(.+)$/ }, to: [{ tpl: 'bnd.$1' }, { tpl: 'bnd.$1_outer' }], via: 'port lock and outer hatch seal' },
       { from: { sub: 'docking', kind: 'mechanism' }, to: { sub: 'docking', iface: 'DCK_DRV' }, via: 'collar synchronisation' },
-      { from: { sub: 'docking', iface: 'DCK_DRV' }, to: { group: 'bnd.airlocks', host: 'ctl.docking' }, via: 'runs the lock cycle' },
+      { from: { sub: 'docking', iface: 'DCK_DRV' }, to: { group: 'bnd.airlocks', hostOf: { sub: 'docking', iface: 'DCK_DRV' } }, via: 'runs the lock cycle' },
     ],
     robotics: [
       { from: { kind: 'robot', iface: 'ROB_SVC' }, to: { ref: 'services.ROBOTS', field: 'bus' }, via: 'charger supply (dock bus)' },
-      { from: { kind: 'robot', iface: 'ROB_SVC', label: /crawler/i }, to: { group: 'bnd.airlocks', host: 'ctl.docking', label: /hull/i }, via: 'exterior access airlock' },
+      { from: { kind: 'robot', iface: 'ROB_SVC', label: /crawler/i }, to: { group: 'bnd.airlocks', hostOf: { sub: 'docking', iface: 'DCK_DRV' }, label: /hull/i }, via: 'exterior access airlock' },
     ],
   };
   // Note: subsystems that need no declaration of their own: the derived adapters cover them (power, network, thermal links, hosts).
@@ -71,10 +72,21 @@ window.__halcyonFile = "87h-ops-deps.js";
     return x.length - y.length;
   }
   const codes = (e) => (e.interfaces || []).map((i) => i.code);
+  // Note: the host ids of the devices matching a selector, recomputed when the registry size changes.
+  const hostCache = new WeakMap();
+  function hostsOf(sel) {
+    const all = OPS.equip.list(), hit = hostCache.get(sel);
+    if (hit && hit.n === all.length) return hit.set;
+    const set = new Set(all.filter((x) => matchOne(x, sel)).map((x) => x.host).filter(Boolean));
+    hostCache.set(sel, { n: all.length, set });
+    return set;
+  }
   function matchOne(e, s) {
     if (s.sub !== undefined && !has(s.sub, e.subsystem)) return false;
     if (s.kind !== undefined && !has(s.kind, e.kind)) return false;
     if (s.host !== undefined && !has(s.host, e.host)) return false;
+    // Note: hostOf matches devices hosted by the controller of the devices that match the inner selector, so a renamed host keeps its edges.
+    if (s.hostOf !== undefined && !hostsOf(s.hostOf).has(e.host)) return false;
     if (s.iface !== undefined && ![].concat(s.iface).some((c) => codes(e).includes(c))) return false;
     if (s.group !== undefined && ![].concat(s.group).some((g) => (e.groups || []).includes(g))) return false;
     if (s.id && !s.id.test(e.id)) return false;
@@ -349,7 +361,8 @@ window.__halcyonFile = "87h-ops-deps.js";
         if (!nb.has(e.a)) nb.set(e.a, []); if (!nb.has(e.b)) nb.set(e.b, []);
         nb.get(e.a).push(e.b); nb.get(e.b).push(e.a);
       }
-      const dist = new Map([[ROOTS.net, 0]]), q = [ROOTS.net];
+      const roots = OPS.equip.group(ROOTS.netGroup).slice();
+      const dist = new Map(roots.map((r) => [r, 0])), q = roots;
       for (let i = 0; i < q.length; i++) for (const w of nb.get(q[i]) || []) if (!dist.has(w)) { dist.set(w, dist.get(q[i]) + 1); q.push(w); }
       return dist;
     };

@@ -1,19 +1,29 @@
 'use strict';
 // Note: C-023 G18 / RC16-shots-6: every facade name board is fully visible from a standing eye in front of the entrance, the canopy never cuts any part of it, and it does not overlap the door-code plate.
-// Note: evidence class: Source/geometry (real placement code via lib/ship-headless.cjs, analytic side-view of canopy box and board); not a walkthrough. Usage: node scripts/guided-facade-plate-check.cjs [--json] [--mutate=wall|behind|nocanopy]   (exit 1 on FAIL, about 20 s)
+// Note: evidence class: Source/geometry (real placement code via lib/ship-headless.cjs, analytic side-view of canopy box and board); not a walkthrough. Usage: node scripts/guided-facade-plate-check.cjs [--json] [--mutate=wall|behind|nocanopy|literal]   (exit 1 on FAIL, about 20 s)
 const { loadShip } = require('./lib/ship-headless.cjs');
+const mutate = require('./lib/mutate.cjs');
 const JSON_OUT = process.argv.includes('--json');
 const MUTANT = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
 const EYE_H = 1.65, EYE_OUT = [1, 2, 3, 5, 8, 12, 20, 40], LAT_TOL = 0.05;
 
-// Note: Mutants rewrite 30-ring.js in the loader: wall = board back on the wall at 4.05 m (the Thread 016 placement); behind = board pulled back onto the canopy roof (1 m from the wall); nocanopy = canopy not registered.
+// Note: Mutants rewrite 30-ring.js in the loader: wall = board back on the wall at 4.05 m (the Thread 016 placement); behind = board pulled back onto the canopy roof (1 m from the wall); nocanopy = canopy not registered; literal = the drawn canopy box back on literals (RC17-world-1).
+let SRC30 = '';
+const BOARD = 'sign(mb, S(e), dy(CANOPY.out + CANOPY.board), boardY,';
+const EDITS = {
+  wall: [BOARD, 'sign(mb, S(e), fy - dir * 0.06, 4.05,'],
+  behind: [BOARD, 'sign(mb, S(e), dy(1.0), boardY,'],
+  'noboard-one': [BOARD, "(o.key === 'fab' ? () => 0 : sign)(mb, S(e), dy(CANOPY.out + CANOPY.board), boardY,"],
+  nocanopy: ['canopyList.push(', '(() => 0)('],
+  literal: ['bx(mb, (pa + pb) / 2, dy(CANOPY.out / 2), (pb - pa) / 2 + 0.6, CANOPY.out / 2, CANOPY.z0, CANOPY.top);', 'bx(mb, (pa + pb) / 2, dy(1.1), (pb - pa) / 2 + 0.6, 1.1, 3.1, 3.35);'],
+};
+if (MUTANT && !EDITS[MUTANT]) mutate.unknown(MUTANT, Object.keys(EDITS));
+// Note: replaceOnce throws on a missing or repeated anchor, which ends as MUTANT-ERROR, never as a kill.
 function patch(f, src) {
-  if (f !== '30-ring.js' || !MUTANT) return src;
-  const need = (a) => { if (!src.includes(a)) throw new Error('mutant anchor missing: ' + a); };
-  if (MUTANT === 'wall') { const a = 'sign(mb, S(e), dy(CANOPY.out + CANOPY.board), boardY,'; need(a); return src.replace(a, 'sign(mb, S(e), fy - dir * 0.06, 4.05,'); }
-  if (MUTANT === 'behind') { const a = 'sign(mb, S(e), dy(CANOPY.out + CANOPY.board), boardY,'; need(a); return src.replace(a, 'sign(mb, S(e), dy(1.0), boardY,'); }
-  if (MUTANT === 'nocanopy') { const a = 'canopyList.push('; need(a); return src.replace(a, '(() => 0)('); }
-  throw new Error('unknown mutant ' + MUTANT);
+  if (f !== '30-ring.js') return src;
+  // Note: SRC30 is the text actually loaded (mutated or not), read by the F7 literal guard.
+  SRC30 = MUTANT ? mutate.replaceOnce(src, EDITS[MUTANT][0], EDITS[MUTANT][1], f) : src;
+  return SRC30;
 }
 
 // Note: does the segment (x0,z0)-(x1,z1) cross the axis-aligned box [bx0,bx1] x [bz0,bz1] (side view: x = out from the facade, z = height)?
@@ -33,7 +43,10 @@ async function main() {
   const boards = H.ring.signs.filter((s) => s.site === 'facade'), codes = H.ring.signs.filter((s) => s.site === 'door-code');
   const canopies = H.ring.canopies || [];
   notes.push(boards.length + ' facade boards, ' + canopies.length + ' canopies, ' + codes.length + ' door-code plates');
-  if (boards.length < 16) fails.push('F0 coverage: ' + boards.length + ' facade boards (expected 16)');
+  // Note: expected boards = one per wing that has a deck-side exterior (wing registry flag), so a new wing without a name board fails.
+  const expected = Object.values(H.ring.wings).filter((w) => w && w.deck === true).length;
+  const boardWings = new Set(boards.map((s) => s.wing));
+  if (!(expected > 0) || boards.length !== expected || boardWings.size !== expected) fails.push('F0 coverage: ' + boards.length + ' facade boards over ' + boardWings.size + ' wings (expected ' + expected + ', one per deck wing)');
   const geo = (g) => { const rad = Math.hypot(g.pos[0], g.pos[2]); return { out: null, z: g.base - rad, rad }; };
   for (const g of boards) {
     const c = canopies.find((k) => k.wing === g.wing);
@@ -52,11 +65,20 @@ async function main() {
       if (Math.abs(dz) < (k.h + g.h) / 2 - LAT_TOL && ds < (k.w + g.w) / 2 - LAT_TOL) fails.push('F6 board "' + g.label + '" overlaps door-code plate "' + k.label + '"');
     }
   }
+  // Note: F7 (RC17-world-1) the drawn canopy comes from the CANOPY table: the entrance-portal block of 30-ring.js (up to the name board) carries no canopy number as a literal (box depth/centre 2.2/1.1, z 3.1/3.35/3.07) and draws box, band and strip with CANOPY.* (Source inspected on the loaded text, so a literal edit of the drawn box cannot hide behind the registered record).
+  const i0 = SRC30.indexOf('// Note: entrance portal'), i1 = SRC30.indexOf('const big = Math.min(', i0), blk = i0 >= 0 && i1 > i0 ? SRC30.slice(i0, i1) : '';
+  if (!blk) fails.push('F7 entrance-portal block of 30-ring.js not found');
+  else {
+    const lits = (blk.match(/(?<![\w.])(2\.2|1\.1|3\.1|3\.35|3\.07)(?![\w.])/g) || []);
+    if (lits.length) fails.push('F7 canopy drawn from literals ' + [...new Set(lits)].join(', ') + ' in the entrance-portal block (use CANOPY)');
+    const n = (blk.match(/CANOPY\.(out|z0|top)/g) || []).length;
+    if (n < 8) fails.push('F7 the entrance-portal block uses CANOPY.out/z0/top ' + n + ' times (expected the box, band and strip, at least 8)');
+  }
   const ok = fails.length === 0;
   if (JSON_OUT) console.log(JSON.stringify({ ok, notes, fails }));
   else { for (const n of notes) console.log('note: ' + n); for (const f of fails) console.log('FAIL ' + f); console.log(ok ? 'PASS facade-plate' : 'FAIL facade-plate (' + fails.length + ')'); }
   // Note: runner contract: a killed mutant prints MUTANT-KILLED and exits 1; a survivor exits 3.
-  if (MUTANT) { console.log(ok ? 'MUTANT-SURVIVED ' + MUTANT : 'MUTANT-KILLED ' + MUTANT + ': ' + fails[0]); process.exit(ok ? 3 : 1); }
+  if (MUTANT) { if (!ok) mutate.killed(MUTANT, fails[0]); mutate.survived(MUTANT); }
   process.exit(ok ? 0 : 1);
 }
-main().catch((e) => { console.error(e && e.stack || e); process.exit(2); });
+main().catch((e) => { console.error(e && e.stack || e); if (MUTANT) mutate.broken(MUTANT, e); process.exit(2); });

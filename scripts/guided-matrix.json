@@ -726,7 +726,7 @@
     {
      "check": "origins",
      "class": "Simulation verified",
-     "scope": "enumerates thermal loops and controllers, links, boundaries, robots, work, controls with healthy, unreachable and stale paths; data-only fixture; source scan"
+     "scope": "enumerates thermal loops and controllers, links, boundaries, robots, work, controls, belt units with healthy, unreachable and stale paths; data-only fixture; source scan"
     },
     {
      "check": "worker-views",
@@ -738,7 +738,7 @@
     "Simulation verified"
    ],
    "remainingEvidence": [],
-   "gap": "Origins of belts and tablet join after those packages land; fabrication, reception, copying and observation origins are only enumerated as work categories (not driven through real jobs)",
+   "gap": "Belt units (BELT_CTL, with their BELT_DRV drives) are enumerated from the registry by the origins check (belt-unit category: observations in healthy, unreachable and stale path states, worker read, trip annunciation); the tablet is not an origin category of this check (its control enumeration and refusals are checked by A60 / tablet); fabrication, reception, copying and observation origins are only enumerated as work categories (not driven through real jobs)",
    "automated": true,
    "result": null
   },
@@ -768,7 +768,7 @@
    "remainingEvidence": [],
    "gap": null,
    "automated": true,
-   "result": null
+   "result": "pass (candidate-simulation, node scripts/guided-thermal-check.cjs, exit 0, 66 PASS lines, 0 FAIL, about 51 s, tree base 4a41dcb plus working edits). Evidence class: Simulation verified (A/C/D links healthy and indoor, B/B2 unchanged, no spare injection, legacy save restore, AC2 pre-G9 vs candidate equality). The work and regress checks named above were not run by this entry. NOT given: Route walked and Fresh-player verified; no player walk, no fresh-player scenario run."
   },
   {
    "id": "A34",

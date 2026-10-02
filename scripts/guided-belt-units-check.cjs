@@ -7,9 +7,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadRing, DIR } = require('./lib/ring-headless.cjs');
+const mutate = require('./lib/mutate.cjs');
+// Note: --mutate=NAME is read once here; an unknown name exits 2 before any work.
+const MUT = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
+const KNOWN = ['inject', 'inject-unit', 'inject-exit', 'weak'];
+if (MUT && !KNOWN.includes(MUT)) mutate.unknown(MUT, KNOWN);
 
-let failed = 0;
-const ok = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); if (!cond) failed++; };
+let failed = 0, firstFailure = '';
+const ok = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); if (!cond) { failed++; if (!firstFailure) firstFailure = name + ' :: ' + JSON.stringify(detail); } };
 const NS_SRC = fs.readFileSync(path.join(DIR, '00-namespace.js'), 'utf8');
 
 // Note: loads only the namespace (constants) in a small sandbox; patch(src) makes a mutant.
@@ -181,7 +186,7 @@ const fmt = (hs) => hs.slice(0, 5).map((h) => h.run + ' <- ' + h.kind + ' ' + h.
   }
 
   // ---- RC16-shaders-5: obstacle and door sweep of the belt band over all 36 units and all 24 spoke-end exit runs
-  const Hc = H.C, MUT = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
+  const Hc = H.C;
   const SW = MUT === 'weak' ? { cell: 1.0, band: 1.5 } : STRICT;
   const circ = 2 * Math.PI * Hc.R_FLOOR, ring = H.phys.hashes.ring;
   const inject = (o) => ring.add(Object.assign({ type: 'circle', r: 0.3, hMax: 1.2, tag: 'sweep-mutant' }, o));
@@ -198,8 +203,8 @@ const fmt = (hs) => hs.slice(0, 5).map((h) => h.run + ' <- ' + h.kind + ' ' + h.
   ok('no obstacle or door box blocks a ' + SW.cell + ' m cell of |y| <= ' + SW.band + ' on any of the 36 units (' + cells + ' cells)', uh.length === 0 && cells > 1e5, fmt(uh));
   const eb = sweepExits(H, Hc, cands, SW, Hc.BELT.speed), es = sweepExits(H, Hc, cands, SW, Hc.BELT.speed + SPRINT);
   ok('no obstacle or door box in the 24 spoke-end exit runs at belt speed (v^2/(2*' + Hc.BELT.exitFriction + ') = ' + (Hc.BELT.speed ** 2 / (2 * Hc.BELT.exitFriction)).toFixed(2) + ' m beyond each end, capsule 0.42 m)', eb.runs === 24 && eb.hits.length === 0, fmt(eb.hits));
-  // Note: information only: a carried sprinter (22 m/s) coasts 13.4 m, past the spoke-mouth bench fan by design; no assertion.
-  console.log('INFO exit runs at belt + sprint (' + (Hc.BELT.speed + SPRINT) + ' m/s, ' + ((Hc.BELT.speed + SPRINT) ** 2 / (2 * Hc.BELT.exitFriction)).toFixed(1) + ' m): ' + es.hits.length + ' prop(s) in ' + new Set(es.hits.map((h) => h.run)).size + ' of ' + es.runs + ' runs (not asserted)');
+  // Note: information only, worst case upper bound: the whole 22 m/s is treated as carried drift (the floor drive carries only the 8 m/s belt part with exit friction 18 m/s2; the sprint 14 m/s is the player's own control); no assertion.
+  console.log('INFO worst-case upper bound, not a belt defect: all of belt + sprint (' + (Hc.BELT.speed + SPRINT) + ' m/s) coasting under exit friction would reach ' + ((Hc.BELT.speed + SPRINT) ** 2 / (2 * Hc.BELT.exitFriction)).toFixed(1) + ' m: ' + es.hits.length + ' prop(s) in ' + new Set(es.hits.map((h) => h.run)).size + ' of ' + es.runs + ' runs; the carried belt part alone stops within ' + (Hc.BELT.speed ** 2 / (2 * Hc.BELT.exitFriction)).toFixed(1) + ' m (asserted above); not asserted here');
   // Note: self-tests use the strict parameters and the live hash; props are removed again in finally.
   try {
     const gc = candidates(H, true), gh = sweepUnits(H, Hc, gc, STRICT);
@@ -214,8 +219,8 @@ const fmt = (hs) => hs.slice(0, 5).map((h) => h.run + ' <- ' + h.kind + ' ' + h.
     ok('self-test: a prop at |y| = 2.8 is found with the full band and missed with a 1.5 m band', probe({ s: u2.s0 + 50, y: 2.8, r: 0.2 }, (c) => mine(sweepUnits(H, Hc, c, STRICT)).length > 0 && mine(sweepUnits(H, Hc, c, { cell: 0.2, band: 1.5 })).length === 0), {});
     ok('self-test: a prop on another level (rho0 above the deck) does not block', probe({ s: u2.s0 + 60, y: 0, rho0: Hc.R_FLOOR + 10.5, hMax: 3.2 }, (c) => mine(sweepUnits(H, Hc, c, STRICT)).length === 0), {});
     ok('self-test: removing the probe props restores a clean sweep', mine(sweepUnits(H, Hc, candidates(H, false), STRICT)).length === 0 && !candidates(H, false).some((c) => c.id === 'sweep-self'), {});
-  } catch (e) { ok('sweep self-tests ran', false, String(e && e.stack || e)); }
+  } catch (e) { if (MUT) mutate.broken(MUT, e); ok('sweep self-tests ran', false, String(e && e.stack || e)); }
   console.log(failed ? 'FAIL belt-units: ' + failed + ' failure(s)' : 'ALL PASS belt-units');
-  if (failed && MUT) console.log('MUTANT-KILLED ' + MUT + ': ' + failed + ' failure(s)'); // Note: runner kill marker (lib/mutate.cjs contract).
+  if (MUT) { if (failed) mutate.killed(MUT, firstFailure); mutate.survived(MUT, 'all checks passed'); }
   process.exit(failed ? 1 : 0);
-})().catch((e) => { console.error(e); process.exit(2); });
+})().catch((e) => { console.error(e); if (MUT) mutate.broken(MUT, e); process.exit(2); });

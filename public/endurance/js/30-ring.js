@@ -47,6 +47,19 @@ window.__halcyonFile = "30-ring.js";
   float bin = step(${BELT_U.lo.toFixed(4)}, ms) * step(ms, ${BELT_U.hi.toFixed(4)});
   float bph = ring_pick(${beltSel('uBeltPh')}, bu & 3);
   float bam = ring_pick(${beltSel('uBeltAmt')}, bu & 3) * bin;`;
+  // slat-fade:begin
+  // Note: slat temporal AA (RC17-belts-slats-1): the slat phase advances |relative speed| * dt / 0.5 m periods per frame; fade 1 = full slats up to 0.25 period per frame, 0 = plain mean shade from 0.5 (smoothstep between).
+  const SLAT_PERIOD = 0.5, SLAT_FADE_LO = 0.25, SLAT_FADE_HI = 0.5;
+  const slatFade = (vRel, dt) => {
+    const a = Math.abs(vRel) * dt / SLAT_PERIOD;
+    // Note: a NaN speed or dt gives the full slat (fade 1), never a NaN colour.
+    if (!(a >= 0)) return 1;
+    const k = Math.min(1, Math.max(0, (a - SLAT_FADE_LO) / (SLAT_FADE_HI - SLAT_FADE_LO)));
+    return 1 - k * k * (3 - 2 * k);
+  };
+  // Note: the shader blends the slat lines to their means 0.1 and 0.04 (2 * half-width / period) by bfd instead of strobing; per-unit fade read with the same unrolled constant-index select as bph/bam (uBeltFd, packed 4 per vec4); no runtime uniform index (ANGLE/D3D11).
+  const FADE_GLSL = `float bfd = ring_pick(${beltSel('uBeltFd')}, bu & 3);`;
+  // slat-fade:end
   // Note: a chevron's apex lies ahead in the travel direction; a is the 30 m periodic arc coordinate, so the apex sits at larger a for dir +1.
   const CHEV_TERMS = LANE_HALVES.map((h) => `ring_bnd(${(-h.dir).toFixed(1)} * a - abs(y - (${h.y.toFixed(1)})) * 0.8, 0.0, 0.45, w) * step(abs(y - (${h.y.toFixed(1)})), 1.1)`);
   const CHEV_GLSL = CHEV_TERMS.join('\n             + ');
@@ -138,7 +151,8 @@ float ring_hatch(vec2 q, float w) { float d = abs(fract((q.x + q.y) / 0.9) - 0.5
   wcol *= 1.0 - 0.35 * ring_line(sa, 1.5, 0.008, w);
   wcol *= 0.9 + 0.1 * smoothstep(0.4, 1.6, abs(abs(y) - 1.5) + vnoise2(vec2(sa * 0.2, y * 2.0)) * 0.6);
   col = mix(col, wcol, ww); rough = mix(rough, 0.75, ww);
-  float bgv = ring_line(sa - bph, 0.5, 0.025, w), bhl = ring_line(sa - bph + 0.12, 0.5, 0.01, w);
+  ${FADE_GLSL}
+  float bgv = mix(0.1, ring_line(sa - bph, 0.5, 0.025, w), bfd), bhl = mix(0.04, ring_line(sa - bph + 0.12, 0.5, 0.01, w), bfd);
   vec3 bcol = vec3(0.105, 0.11, 0.12) * (1.0 - 0.55 * bgv) + vec3(0.09) * bhl;
   float bsk = bam * ww;
   col = mix(col, bcol, bsk); rough = mix(rough, 0.45, bsk); metal = mix(metal, 0.35, bsk);
@@ -346,14 +360,19 @@ bool ring_inBuilding(float s, float y, float hgt) {
     0: 'ehjlphe', 1: '4c4444e', 2: 'eh1248v', 3: 'v2421he', 4: '26aiv22', 5: 'vgu11he', 6: '68guhhe', 7: 'v124888', 8: 'ehhehhe', 9: 'ehhf12c',
     ' ': '0000000', '-': '000v000', '.': '00000cc', '·': '000cc00', '→': '042v240', '←': '048v840', '↑': '4el4444', '↓': '4444le4',
     '/': '11248gg', ':': '0cc0cc0', 'Δ': '04aahhv', '%': 'op248j3', '&': 'cik8lid', '+': '044v440',
+    '(': '2488842', ')': '8422248', '±': '44v440v',
   };
   const GLYPH = {};
   for (const k in GL) GLYPH[k] = [...GL[k]].map((c) => parseInt(c, 32));
-  GLYPH['−'] = GLYPH['-']; GLYPH['°'] = [...'ciic000'].map((c) => parseInt(c, 32));
+  // Note: en dash and minus sign share the hyphen bar (already full cell width).
+  GLYPH['–'] = GLYPH['-']; GLYPH['−'] = GLYPH['-']; GLYPH['°'] = [...'ciic000'].map((c) => parseInt(c, 32));
   const textW = (str, px) => (str.length * 6 - 1) * px;
+  // Note: registry of characters text() could not draw (char -> { n: count, sample: first string }); guided-label-glyph-check fails on any entry.
+  const glyphMisses = {};
   // Note: writes str as merged pixel-run quads in the plane of matrix M (local X right, Y up, +Z toward the reader), centred at the origin.
   function text(mb, str, M, px, align = 0, ys = 1) {
     str = str.toUpperCase();
+    for (const ch of str) if (!GLYPH[ch]) { const m = glyphMisses[ch] || (glyphMisses[ch] = { n: 0, sample: str }); m.n++; }
     const w = textW(str, px), x0 = align === 0 ? -w / 2 : align < 0 ? 0 : -w;
     mb.pushTransform(M);
     for (let i = 0; i < str.length; i++) {
@@ -1448,9 +1467,10 @@ bool ring_inBuilding(float s, float y, float hgt) {
     const pa = S(e - dw / 2 - 0.55), pb = S(e + dw / 2 + 0.55), dy = (d) => Y(0) - dir * d;
     mt(mb, 0x3d4247, 0.45, 0.6, 0, 2);
     for (const s of [pa, pb]) bx(mb, s, dy(0.35), 0.28, 0.35, 0, 3.3);
-    mt(mb, 0xf4f6f7, 0.45, 0.2, 0, 3); bx(mb, (pa + pb) / 2, dy(1.1), (pb - pa) / 2 + 0.6, 1.1, 3.1, 3.35);
-    mt(mb, 0xff7a1a, 0.5); bx(mb, (pa + pb) / 2, dy(2.2), (pb - pa) / 2 + 0.6, 0.02, 3.1, 3.35);
-    mt(mb, 0xfff4e0, 0.3, 0, 0.8, 0, NE); bx(mb, (pa + pb) / 2, dy(1.1), (pb - pa) / 2 - 0.2, 0.15, 3.07, 3.1);
+    // Note: RC17-world-1: the canopy box, its orange front band and the light strip are drawn from the CANOPY table (the same values the name board and H.ring.canopies use).
+    mt(mb, 0xf4f6f7, 0.45, 0.2, 0, 3); bx(mb, (pa + pb) / 2, dy(CANOPY.out / 2), (pb - pa) / 2 + 0.6, CANOPY.out / 2, CANOPY.z0, CANOPY.top);
+    mt(mb, 0xff7a1a, 0.5); bx(mb, (pa + pb) / 2, dy(CANOPY.out), (pb - pa) / 2 + 0.6, 0.02, CANOPY.z0, CANOPY.top);
+    mt(mb, 0xfff4e0, 0.3, 0, 0.8, 0, NE); bx(mb, (pa + pb) / 2, dy(CANOPY.out / 2), (pb - pa) / 2 - 0.2, 0.15, CANOPY.z0 - 0.03, CANOPY.z0);
     const big = Math.min(0.085, (2 * (U1 - U0) * 0.3) / (o.label.length * 6));
     // Note: C-023/RC16-shots-6: the name board stands on the canopy front (not on the wall behind it), so the canopy never cuts its lower letters from the street; two short posts carry it, registered in H.ring.canopies for the facade-plate check.
     const bigH = big * 11, boardY = CANOPY.top + CANOPY.lift + bigH / 2, fWid = textW(o.label.toUpperCase(), big) + big * 6;
@@ -2740,8 +2760,9 @@ bool ring_inBuilding(float s, float y, float hgt) {
           const x = 30 + i * 160, val = v + Math.sin(t * 0.4 + i) * 1.5;
           ctx.strokeStyle = S.rule; ctx.lineWidth = 10; ctx.beginPath(); ctx.arc(x + 55, 130, 50, Math.PI, TAU); ctx.stroke();
           ctx.strokeStyle = S.accent; ctx.beginPath(); ctx.arc(x + 55, 130, 50, Math.PI, Math.PI + (Math.PI * -val) / 60); ctx.stroke();
-          ctx.fillStyle = S.ink; ctx.font = `20px ${S.mono}`; ctx.fillText(val.toFixed(1), x + 25, 140);
-          ctx.fillStyle = S.dim; ctx.font = `12px ${S.mono}`; ctx.fillText('STEP ' + (i + 1) + ' · PA', x + 20, 168);
+          // Note: RC16-stillsjudge-4: captions are at least 20 canvas px (8.6 cm em at 2.2 m wide), read frontally from 1.5-3 m; guided-wall-label-check P6 holds the rule.
+          ctx.textAlign = 'center'; ctx.fillStyle = S.ink; ctx.font = `600 24px ${S.mono}`; ctx.fillText(val.toFixed(1), x + 55, 136);
+          ctx.fillStyle = S.dim; ctx.font = `20px ${S.mono}`; ctx.fillText('STEP ' + (i + 1) + ' · PA', x + 55, 172); ctx.textAlign = 'left';
         });
       });
       const dpp = geo.cyl(wrapS(Wc.S(18)) / R, -1.86, FR - 1.7);
@@ -3915,7 +3936,7 @@ void main() {
   // Note: lane data for checks and stills: halves, shader chevron expression, painted stencils, shader unit lookup mirror, live skin state, optional force(row) -> {v, on}.
   const lane = { halves: LANE_HALVES, chevGlsl: CHEV_GLSL, chevTerms: CHEV_TERMS, stencils: LANE_STENCILS, units: BELT_U, unitAt: beltIndexAt, idxGlsl: BELT_IDX_GLSL, lamp: LAMP_Y, edge: LANE_EDGE, pattern: LANE_PATTERN, step: (dt) => updateBeltSkin(dt), phase: null, amount: null, force: null };
   // Note: beltAcc is the float64 phase accumulator (a Float32Array one drifts 0.04 m per hour and differs per unit); beltPh is the float32 upload copy.
-  const beltAcc = new Float64Array(4 * BELT_U.nq), beltPh = new Float32Array(4 * BELT_U.nq), beltAmt = new Float32Array(4 * BELT_U.nq), beltLive = [];
+  const beltAcc = new Float64Array(4 * BELT_U.nq), beltPh = new Float32Array(4 * BELT_U.nq), beltAmt = new Float32Array(4 * BELT_U.nq), beltFd = new Float32Array(4 * BELT_U.nq).fill(1), beltLive = [], tgv = [0, 0, 0];
   // Note: speed source: the lane.force hook (stills, checks) first, then the ops mirror H.opsBind.belt.get(id).m {v, supply, jam, estop, trips} (4 Hz snapshot, extrapolated by its owner).
   function beltView(row) {
     const f = lane.force;
@@ -3926,14 +3947,17 @@ void main() {
     return { v: Math.max(0, +m.v || 0), on: true };
   }
   function updateBeltSkin(dt) {
-    const rows = C.BELTS, full = 0.25 * C.BELT.speed;
+    const rows = C.BELTS, full = 0.25 * C.BELT.speed, pl = H.player;
+    // Note: player speed along +s (station frame, drift included); a slat moves dir * v relative to the ground, so dir * v - vp relative to the eye.
+    const vp = pl && pl.pos && pl.vel ? v3.dot(pl.vel, geo.tangent(pl.pos, tgv)) : 0;
     for (let i = 0; i < rows.length; i++) {
       const st = beltView(rows[i]), v = st && st.on ? st.v : 0;
+      beltFd[i] = slatFade(rows[i].dir * v - vp, dt);
       if (v > 0) beltPh[i] = beltAcc[i] = (((beltAcc[i] + rows[i].dir * v * dt) % 30) + 30) % 30;
       beltAmt[i] = Math.min(1, v / full);
       beltLive[i] = v;
     }
-    H.env.beltPhase = beltPh; H.env.beltAmt = beltAmt; lane.phase = beltPh; lane.amount = beltAmt; lane.live = beltLive;
+    H.env.beltPhase = beltPh; H.env.beltAmt = beltAmt; H.env.beltFd = beltFd; lane.phase = beltPh; lane.amount = beltAmt; lane.fade = beltFd; lane.live = beltLive;
   }
   H.addModule({
     name: 'ring',
@@ -4000,8 +4024,8 @@ void main() {
       buildDynamics();
       buildDoorLeaves();
       // Note: toolkit for js/37-routes.js (floor lines, labels); palettes and route colours stay the single source in this file.
-      H.ringKit = { text, textW, plateM, signArrow, withArrow, wrapS, mix3, ROUTE_COL, WING_FUNC, SECTOR_PAL, palOfS, SP, SPORT, ROUTE_OPS, REGISTER, sign, consolePlate, stationPlate, wallLabelCut };
-      H.ring = { stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, shafts, signs: signList, canopies: canopyList, ops2, seats: seatList, lane, obstacles, reserved, robots, jog, get dimLevel() { return dimLevel; } };
+      H.ringKit = { text, textW, glyphMisses, glyphKeys: () => Object.keys(GLYPH), plateM, signArrow, withArrow, wrapS, mix3, ROUTE_COL, WING_FUNC, SECTOR_PAL, palOfS, SP, SPORT, ROUTE_OPS, REGISTER, sign, consolePlate, stationPlate, wallLabelCut };
+      H.ring = { glyphMisses, stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, shafts, signs: signList, canopies: canopyList, ops2, seats: seatList, lane, obstacles, reserved, robots, jog, get dimLevel() { return dimLevel; } };
       // Note: X28 seat API for other modules: add({pos (floor point under the seat), Y (facing), h (seat height), w?, both?, front?, label?}) → seat (static seats only; moving cabs need their own attach-based seating).
       H.seats = {
         list: seatList,

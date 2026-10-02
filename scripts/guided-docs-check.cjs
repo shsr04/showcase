@@ -39,6 +39,11 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
     const walk = (n, f) => { f(n); for (const k of n.kids || []) walk(k, f); };
     const textOf = (n) => { let s = ''; walk(n, (x) => { if (x.text !== undefined) s += x.text + ' '; }); return s; };
     const heads = (n) => { const out = []; walk(n, (x) => { if (/^h[1-4]$/.test(x.tag || '')) out.push({ tag: x.tag, text: textOf(x).trim() }); }); return out; };
+    // Note: shared helpers for the WATER, FAB, OBS and later blocks (rm17-P5); declared once.
+    const clone = (d) => JSON.parse(JSON.stringify(d));
+    const flat = (v) => (v == null ? '' : typeof v === 'string' ? v : Array.isArray(v) ? v.map(flat).join(' | ') : typeof v === 'object' ? Object.values(v).map(flat).join(' | ') : String(v));
+    const plain = (d) => (d.sections || []).map((s) => (s.h || '') + '\n' + D.blocks(s).map(flat).join('\n')).join('\n');
+    const legendOf = (id) => ev(`(() => { const c = H.ops.controls.get(${JSON.stringify(id)}); return c ? c.legendLines.join(' · ') : null; })()`);
 
     // ---- A19 references
     const R = (r) => D.resolve(r);
@@ -276,8 +281,6 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
     {
       const WSET = ['WATER-SERVICE', 'GARDEN-CARE', 'CROP-LIGHT', 'RAD-REFUGE'];
       const WDWG = ['DWG-WTR-GARDEN', 'THERM-NH3'];
-      const flat = (v) => (v == null ? '' : typeof v === 'string' ? v : Array.isArray(v) ? v.map(flat).join(' | ') : typeof v === 'object' ? Object.values(v).map(flat).join(' | ') : String(v));
-      const plain = (d) => (d.sections || []).map((s) => (s.h || '') + '\n' + D.blocks(s).map(flat).join('\n')).join('\n');
       const sentences = (t) => String(t).split(/(?<=[.!?])\s+|\n| \| /).filter(Boolean);
       const wp = (id) => O.docs.get(id);
       const src0 = () => fs.readdirSync(JS).filter((f) => /\.js$/.test(f)).map((f) => [f, fs.readFileSync(path.join(JS, f), 'utf8')]);
@@ -288,7 +291,6 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       const liveBad = (t) => [/the galley draws nothing/i, /cold room is filling/i, /still show the last crew check-in/i, /last crew check-in of D\d{3}/i, /Harvests since D\d{3}/i, /\bsince D\d{3}\b/, /Compost intake from the galley has stopped/i].filter((re) => re.test(t)).map(String);
       const loopBBad = (t) => sentences(t).filter((s) => /loop B/i.test(s) && !/\b(not|no|nothing|never)\b/i.test(s));
       const arrowBad = (t) => (/[►▼▲◄]|─{2}|═{2}|-->|==>/.test(t) ? ['text arrow or box layout'] : []);
-      const legendOf = (id) => ev(`(() => { const c = H.ops.controls.get(${JSON.stringify(id)}); return c ? c.legendLines.join(' · ') : null; })()`);
       const ctlIds = (t) => [...new Set([...String(t).matchAll(/\b(?:water|lighting|garden|rad)\.[a-z0-9_.]+_(?:button|switch|selector)\b/g)].map((m) => m[0]))];
       const ctlUnknown = (t) => ctlIds(t).filter((id) => legendOf(id) === null);
       const WCTL = {
@@ -381,8 +383,7 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       const txtOf = (d) => (d.sections || []).map((s) => (s.h || '') + '\n' + D.blocks(s).map((b) => JSON.stringify(b)).join('\n')).join('\n');
       const orderNames = (d) => [...new Set((d.sections || []).filter((s) => !s.collapsed).map((s) => String(s.n).split('.')[0]))];
       const jobs = ev(`H.ops.records.list((r) => r.type === 'FAB_JOB').map((r) => ({ id: r.id, minutes: r.data.minutes, qa: r.data.qaMinutes, inputs: r.data.inputs.map((x) => x.stock), feed: r.data.feed.map((x) => x.stock), out: r.data.output.model }))`);
-      const startC = O.controls.get('fab.printer_a.start_button'), stopC = O.controls.get('fab.printer_a.stop_button');
-      const legendOf = (c) => (c && c.legendLines ? c.legendLines.join(' · ') : null);
+      const startC = 'fab.printer_a.start_button', stopC = 'fab.printer_a.stop_button';
       // Note: every issue the page must not have; the real page returns [], each mutant must return something.
       const fabIssues = (d) => {
         const bad = [];
@@ -411,7 +412,6 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       const rf = (r) => { const x = D.resolve(r); return x && x.manual === 'FAB-SERVICE' ? x : null; };
       ok('RC16-g4b-1: legacy FAB-SERVICE §1 lands on Operation and §2 on the job catalogue', !!rf('FAB-SERVICE §1') && rf('FAB-SERVICE §1').section === 'operation' && !!rf('FAB-SERVICE §2') && /^controls/.test(rf('FAB-SERVICE §2').section) && /job catalogue/i.test(rf('FAB-SERVICE §2').heading || ''), [D.resolve('FAB-SERVICE §1'), D.resolve('FAB-SERVICE §2')]);
       ok('RC16-g4b-1: every FAB-SERVICE §2 citation in the registered diagnostics still resolves', ev(`H.ops.diag.defs().filter((g) => (g.refs || []).some((r) => /^FAB-SERVICE/.test(r)))`).length >= 6 && ev(`H.ops.diag.defs().filter((g) => (g.refs || []).some((r) => /^FAB-SERVICE/.test(r))).map((g) => g.refs.filter((r) => /^FAB-SERVICE/.test(r)))`).flat().every((r) => !!rf(r)));
-      const clone = (d) => JSON.parse(JSON.stringify(d));
       if (fp) {
         const sw = clone(fp); const ci = sw.sections.findIndex((s) => s.n === 'controls'), pi = sw.sections.findIndex((s) => s.n === 'procedure'); [sw.sections[ci], sw.sections[pi]] = [sw.sections[pi], sw.sections[ci]];
         ok('RC16-g4b-1 mutant: Controls and Procedure swapped is flagged', fabIssues(sw).some((x) => /section order/.test(x)), fabIssues(sw));
@@ -434,11 +434,8 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
     {
       const OBS = ['OBS-OPS', 'OBS-PLATES'];
       const OBS_LEG = { 'OBS-OPS': { '1': 'controls', '2': 'troubleshooting', '3': 'records' }, 'OBS-PLATES': { '1': 'completion.products', '2': 'completion.quality', '3': 'completion.position', '4': 'procedure', '5': 'procedure.schedules' } };
-      const oflat = (v) => (v == null ? '' : typeof v === 'string' ? v : Array.isArray(v) ? v.map(oflat).join(' | ') : typeof v === 'object' ? Object.values(v).map(oflat).join(' | ') : String(v));
-      const oplain = (d) => (d.sections || []).map((s) => (s.h || '') + '\n' + D.blocks(s).map(oflat).join('\n')).join('\n');
-      const oclone = (id) => JSON.parse(JSON.stringify(O.docs.get(id)));
+      const oclone = (id) => clone(O.docs.get(id));
       const srcs = fs.readdirSync(JS).filter((f) => /\.js$/.test(f)).map((f) => [f, fs.readFileSync(path.join(JS, f), 'utf8')]);
-      const legendOf = (id) => ev(`(() => { const c = H.ops.controls.get(${JSON.stringify(id)}); return c ? c.legendLines.join(' · ') : null; })()`);
       const CTL = { 'OBS-OPS': ['science.telescope.expose_button', 'science.survey_imager.expose_button', 'science.telescope.stop_button', 'science.survey_imager.stop_button', 'science.telescope.bracket_compact_button', 'science.telescope.bracket_long_button'], 'OBS-PLATES': ['science.telescope.bracket_compact_button', 'science.telescope.bracket_long_button', 'science.telescope.stop_button'] };
       // Note: predicates take a page object or text so each mutant can reuse them on a changed copy.
       const ctlMissing = (id, t) => (CTL[id] || []).filter((c) => { const lg = legendOf(c); return !lg || !t.includes(lg); });
@@ -458,16 +455,16 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
         const d = O.docs.get(id);
         ok('obs: ' + id + ' is a canonical service page at the science documentation terminal', !!d && d.canonical === true && d.kind === 'service' && d.terminal === 'doc.science', d && [d.kind, d.terminal, d.canonical]);
         ok('obs: ' + id + ' has a clean audit (eight sections in order, no ASCII, no live claim, no prose in the reference)', !!d && D.audit(d).length === 0, d && D.audit(d));
-        ok('obs: ' + id + ' has no mono section and no box or arrow layout', !!d && !(d.sections || []).some((s) => s.mono) && !/[─-╿►▼▲◄]|-->|==>/.test(oplain(d)), d && (d.sections || []).filter((s) => s.mono).map((s) => s.n));
+        ok('obs: ' + id + ' has no mono section and no box or arrow layout', !!d && !(d.sections || []).some((s) => s.mono) && !/[─-╿►▼▲◄]|-->|==>/.test(plain(d)), d && (d.sections || []).filter((s) => s.mono).map((s) => s.n));
         ok('obs: ' + id + ' legacy sections resolve to the canonical anchors', !!d && legacyMissing(d).length === 0 && legacyBroken(d).length === 0 && Object.entries(OBS_LEG[id]).every(([n, a]) => { const r = R(id + ' §' + n); return r && r.manual === id && r.section === a; }), d && [legacyMissing(d), legacyBroken(d)]);
-        ok('obs: ' + id + ' names the registered legend of each control it describes', !!d && ctlMissing(id, oplain(d)).length === 0, d && ctlMissing(id, oplain(d)));
-        ok('obs: ' + id + ' states the numbers the code uses', !!d && simFacts(id, oplain(d)).length === 0, d && simFacts(id, oplain(d)));
+        ok('obs: ' + id + ' names the registered legend of each control it describes', !!d && ctlMissing(id, plain(d)).length === 0, d && ctlMissing(id, plain(d)));
+        ok('obs: ' + id + ' states the numbers the code uses', !!d && simFacts(id, plain(d)).length === 0, d && simFacts(id, plain(d)));
         ok('obs: ' + id + ' Technical reference is generated (reference list and error list, no hand-written block)', !!d && (d.sections || []).filter((s) => s.n === 'reference').length === 1 && (d.sections || []).filter((s) => s.n === 'reference').every((s) => (s.reference || []).length > 0 && (s.errors || []).length > 0), d && (d.sections || []).filter((s) => s.n === 'reference').map((s) => [s.reference, s.errors]));
       }
       ok('obs: every OBS-OPS / OBS-PLATES § citation in the product sources resolves (' + srcs.reduce((n, [, t]) => n + (t.match(/\bOBS-(?:OPS|PLATES) §\d+/g) || []).length, 0) + ' citations)', srcs.every(([, t]) => [...t.matchAll(/\b(OBS-(?:OPS|PLATES)) §(\d+)/g)].every((m) => !!R(m[1] + ' §' + m[2]))), srcs.flatMap(([f, t]) => [...t.matchAll(/\b(OBS-(?:OPS|PLATES)) §(\d+)/g)].filter((m) => !R(m[1] + ' §' + m[2])).map((m) => f + ':' + m[0])));
       ok('obs: the E-SCI codes cite OBS-OPS and the cited section lands on Troubleshooting', ['E-SCI-0301', 'E-SCI-0302', 'E-SCI-0303', 'E-SCI-0304', 'E-SCI-0305'].every((c) => { const g = O.diag.get(c); return g && (g.refs || []).some((r) => { const rr = R(r); return rr && rr.manual === 'OBS-OPS' && rr.section === 'troubleshooting'; }); }));
-      ok('obs: no document names a button label that does not exist (EXPOSE · BRACKET n PLATES)', real.filter((d) => !d.generated && oldLabels(oplain(d)).length).length === 0, real.filter((d) => oldLabels(oplain(d)).length).map((d) => d.id));
-      ok('obs: R-0931 stays a dated record and is not stated as a present queue', !/still in the queue/i.test(oplain(O.docs.get('OBS-OPS'))) && /Standing request R-0931 \(P\. Ionescu, D203\)/.test(oplain(O.docs.get('OBS-OPS'))));
+      ok('obs: no document names a button label that does not exist (EXPOSE · BRACKET n PLATES)', real.filter((d) => !d.generated && oldLabels(plain(d)).length).length === 0, real.filter((d) => oldLabels(plain(d)).length).map((d) => d.id));
+      ok('obs: R-0931 stays a dated record and is not stated as a present queue', !/still in the queue/i.test(plain(O.docs.get('OBS-OPS'))) && /Standing request R-0931 \(P\. Ionescu, D203\)/.test(plain(O.docs.get('OBS-OPS'))));
       ok('obs: every service page at the science documentation terminal is canonical', real.filter((d) => d.kind === 'service' && d.terminal === 'doc.science' && !d.generated).every((d) => d.canonical === true), real.filter((d) => d.kind === 'service' && d.terminal === 'doc.science' && !d.canonical).map((d) => d.id));
       // ---- mutants: every predicate above must flag a seeded defect
       const mo = oclone('OBS-OPS'), mp = oclone('OBS-PLATES');
@@ -477,8 +474,8 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       ok('obs mutant: an ASCII figure and a box-drawing paragraph fail the audit', (() => { const c = oclone('OBS-PLATES'); c.sections[1].blocks.push({ t: 'figure', lines: ['┌──┐', '└──┘'] }); const e = oclone('OBS-PLATES'); e.sections[1].blocks.push({ t: 'p', text: '   ┌─────────┐' }); return D.audit(c).some((x) => /ASCII diagram|box drawing/.test(x)) && D.audit(e).some((x) => /box drawing/.test(x)); })());
       ok('obs mutant: a hand-written paragraph in the Technical reference fails the audit', (() => { const c = oclone('OBS-OPS'); const r = c.sections.find((s) => s.n === 'reference'); r.blocks = [{ t: 'p', text: 'SCI_OBS parameters: target, duration.' }]; return D.audit(c).some((x) => /hand-written prose in Technical reference/.test(x)); })());
       ok('obs mutant: a deleted or wrong legacy anchor fails the legacy predicate', (() => { const a = oclone('OBS-OPS'); delete a.legacy['2']; const b = oclone('OBS-PLATES'); b.legacy['4'] = 'nowhere'; const c = oclone('OBS-PLATES'); c.legacy['5'] = 'procedure.no-such-heading'; return legacyMissing(a).length > 0 && legacyMissing(b).length > 0 && legacyBroken(c).length > 0; })());
-      ok('obs mutant: a renamed control legend and the old BRACKET label fail the controls predicates', ctlMissing('OBS-PLATES', oplain(mp).replace(/BRACKET · COMPACT/g, 'BRACKET 2 PLATES')).length > 0 && ctlMissing('OBS-OPS', oplain(mo).replace(/EXPOSURE · STOP/g, 'STOP')).length > 0 && oldLabels(oplain(mp) + ' EXPOSE · BRACKET 2 PLATES').length > 0);
-      ok('obs mutant: a changed cold limit, threshold or settle limit fails the numbers predicate', simFacts('OBS-OPS', oplain(mo).replace(/−40 degC/g, '−30 degC')).length > 0 && simFacts('OBS-PLATES', oplain(mp).replace(/0\.55/g, '0.6')).length > 0 && simFacts('OBS-PLATES', oplain(mp).replace(/20 min/g, '30 min')).length > 0);
+      ok('obs mutant: a renamed control legend and the old BRACKET label fail the controls predicates', ctlMissing('OBS-PLATES', plain(mp).replace(/BRACKET · COMPACT/g, 'BRACKET 2 PLATES')).length > 0 && ctlMissing('OBS-OPS', plain(mo).replace(/EXPOSURE · STOP/g, 'STOP')).length > 0 && oldLabels(plain(mp) + ' EXPOSE · BRACKET 2 PLATES').length > 0);
+      ok('obs mutant: a changed cold limit, threshold or settle limit fails the numbers predicate', simFacts('OBS-OPS', plain(mo).replace(/−40 degC/g, '−30 degC')).length > 0 && simFacts('OBS-PLATES', plain(mp).replace(/0\.55/g, '0.6')).length > 0 && simFacts('OBS-PLATES', plain(mp).replace(/20 min/g, '30 min')).length > 0);
       ok('obs mutant: a service page at doc.science that is not canonical is caught by the class predicate', (() => { const c = oclone('OBS-OPS'); delete c.canonical; return !c.canonical && c.kind === 'service' && c.terminal === 'doc.science'; })());
       // ---- RC16-g4b-4: plate records opened from DOC are labelled rows (table), never a box-framed character picture
       const plateBodies = await scratch(`(() => { const C = H.ops.content, t = H.ops.clock.t; const mk = (tg, q, pe, partial) => C.observation(tg, { t: t + 100, start: t + 60, instrument: 'science.telescope', durationS: 40, quality: q, pointingDeg: pe, partial: !!partial, detectorC: -90, orbitPhaseDeg: 10, rangeKm: 1000, snr: 10, inEclipse: false, gcr: 0, spe: 0, xray: 1e-7 }).body; return JSON.stringify([mk('thalia', 0.9, 0.01), mk('thalia', 0.3, 0.2, true), mk('deep_field', 0.9, 0.01)]); })()`);
@@ -515,7 +512,6 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
 
     // ---- Thread 013 / F-DOC-1, F-DOC-4: structure mutants, folded facts, no IF- page for new equipment
     {
-      const clone = (d) => JSON.parse(JSON.stringify(d));
       const th2 = O.docs.get('THERM-SERVICE'), pw2 = O.docs.get('POWER-SERVICE'), rb2 = O.docs.get('ROBOT-SERVICE');
       for (const d of [th2, pw2, rb2]) {
         ok(d.id + ': audit reports no duplicate or hand-written Technical reference', D.audit(d).filter((x) => /Technical reference/.test(x)).length === 0, D.audit(d));
@@ -827,10 +823,12 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       const fpOf = (d) => sha([d.title, d.terminal, (d.sections || []).map((x) => [x.n, x.h, D.blocks(x)])]);
       // Note: mp pins the page metadata the text fingerprint omits (rm-C1); entries without mp are migrated by --update-revs.
       const mpOf = (d) => sha([d.kind, d.terminal, d.terminals || null, !!d.canonical, d.code || null, d.store || null, d.covers || null]);
+      // Note: lg pins the legacy section maps (rm17-P29); a separate hash, so adding it invalidates no fp pin, and entries without lg are migrated by --update-revs.
+      const lgOf = (d) => sha(d.legacy || null);
       const authored = docs.filter((d) => !d.generated);
-      const now = Object.fromEntries(authored.map((d) => [d.id, { rev: d.rev, fp: fpOf(d), mp: mpOf(d) }]));
+      const now = Object.fromEntries(authored.map((d) => [d.id, { rev: d.rev, fp: fpOf(d), mp: mpOf(d), lg: lgOf(d) }]));
       // Attention: judge(cur, pin) is the policy: same facts are fine; changed facts need a strictly higher rev.
-      const judge = (cur, pin) => (!pin ? 'unpinned page' : cur.rev < pin.rev ? 'rev went down' : (cur.fp !== pin.fp || (pin.mp && cur.mp !== pin.mp)) && cur.rev <= pin.rev ? 'facts changed, rev not bumped' : null);
+      const judge = (cur, pin) => (!pin ? 'unpinned page' : cur.rev < pin.rev ? 'rev went down' : (cur.fp !== pin.fp || (pin.mp && cur.mp !== pin.mp) || (pin.lg && cur.lg !== pin.lg)) && cur.rev <= pin.rev ? 'facts changed, rev not bumped' : null);
       // Attention: a re-pin is refused for any page whose facts changed without a higher rev, against the file and against the committed ledger.
       const refusals = (cur, pins) => Object.keys(cur).flatMap((id) => pins.filter(Boolean).map((pin) => [id, judge(cur[id], pin[id])]).filter((x) => x[1] && x[1] !== 'unpinned page')).filter((x, i, a) => a.findIndex((y) => y[0] === x[0]) === i);
       const readJson = (f) => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null);
@@ -848,10 +846,12 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
         ok('RD-9: no authored page changed facts without a rev bump (' + authored.length + ' pages; if the rev is already bumped this Thread run --update-revs)', bad.length === 0, bad.slice(0, 8));
         const badHead = head ? refusals(now, [head]) : [];
         ok('RD-9: against the committed ledger no page changed facts without a higher rev (a hand-edited or silently re-pinned ledger cannot hide it' + (head ? '' : '; no committed ledger found, skipped') + ')', badHead.length === 0, badHead.slice(0, 8));
-        const stale = authored.filter((d) => pinned[d.id] && (now[d.id].fp !== pinned[d.id].fp || now[d.id].rev !== pinned[d.id].rev || (pinned[d.id].mp && now[d.id].mp !== pinned[d.id].mp))).map((d) => d.id);
+        const stale = authored.filter((d) => pinned[d.id] && (now[d.id].fp !== pinned[d.id].fp || now[d.id].rev !== pinned[d.id].rev || (pinned[d.id].mp && now[d.id].mp !== pinned[d.id].mp) || (pinned[d.id].lg && now[d.id].lg !== pinned[d.id].lg))).map((d) => d.id);
         if (stale.length) note('rev ledger is behind these pages (legal; refresh with --update-revs)', stale);
         const noMp = authored.filter((d) => pinned[d.id] && !pinned[d.id].mp).map((d) => d.id);
         if (noMp.length) note('rev ledger entries without a metadata fingerprint (refresh with --update-revs)', noMp.length);
+        const noLg = authored.filter((d) => pinned[d.id] && !pinned[d.id].lg).map((d) => d.id);
+        if (noLg.length) note('rev ledger entries without a legacy-map fingerprint (refresh with --update-revs)', noLg.length);
         const k = 'LIFT-OPS', cur = now[k], pin = pinned[k] || cur;
         ok('RD-9 mutant: changed text with the same rev is rejected', judge({ rev: pin.rev, fp: 'x' + pin.fp, mp: pin.mp }, pin) === 'facts changed, rev not bumped');
         ok('RD-9 mutant: changed text with a bumped rev is accepted, a lowered rev is rejected', judge({ rev: pin.rev + 1, fp: 'x' + pin.fp, mp: pin.mp }, pin) === null && judge({ rev: pin.rev - 1, fp: pin.fp, mp: pin.mp }, pin) === 'rev went down');
@@ -860,10 +860,14 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
         ok('RD-9 mutant: the fingerprint of a really edited LIFT-OPS differs', fpOf(live) !== cur.fp);
         const liveMeta = JSON.parse(JSON.stringify(O.docs.get(k))); liveMeta.covers = Object.assign({}, liveMeta.covers, { errors: ['E-ZZZ-0000'] });
         ok('RD-9 mutant: a changed covers list (same text) changes the metadata fingerprint and needs a rev bump', mpOf(liveMeta) !== cur.mp && judge({ rev: pin.rev, fp: pin.fp, mp: mpOf(liveMeta) }, { rev: pin.rev, fp: pin.fp, mp: cur.mp }) === 'facts changed, rev not bumped');
+        // Note: rm17-P29 a re-pointed legacy map (same text, same metadata) changes lg and needs a rev bump; the page is the first authored page with a legacy map.
+        const lgPage = authored.find((d) => d.legacy && Object.keys(d.legacy).length), lgPin = lgPage && Object.assign({}, now[lgPage.id], pinned[lgPage.id], { lg: (pinned[lgPage.id] || {}).lg || now[lgPage.id].lg });
+        const lgMut = lgPage && clone(lgPage); if (lgMut) lgMut.legacy[Object.keys(lgMut.legacy)[0]] = 'zz-elsewhere';
+        ok('RD-9 mutant: a re-pointed legacy map (same text) changes the legacy fingerprint and needs a rev bump' + (lgPage ? ' (' + lgPage.id + ')' : ''), !!lgPage && lgOf(lgMut) !== lgPin.lg && judge({ rev: lgPin.rev, fp: lgPin.fp, mp: lgPin.mp, lg: lgOf(lgMut) }, lgPin) === 'facts changed, rev not bumped' && judge({ rev: lgPin.rev + 1, fp: lgPin.fp, mp: lgPin.mp, lg: lgOf(lgMut) }, lgPin) === null);
         // Note: --update-revs policy on synthetic ledgers: same-rev text change, lowered rev, committed-ledger floor and metadata change are refused; a bump is allowed.
         const P = { A: { rev: 3, fp: 'f', mp: 'm' } };
         ok('RD-9 mutant: --update-revs refuses a text change without a rev rise (file ledger)', refusals({ A: { rev: 3, fp: 'g', mp: 'm' } }, [P]).length === 1);
-        ok('RD-9 mutant: --update-revs refuses a lowered rev and a metadata-only change', refusals({ A: { rev: 2, fp: 'f', mp: 'm' } }, [P]).length === 1 && refusals({ A: { rev: 3, fp: 'f', mp: 'n' } }, [P]).length === 1);
+        ok('RD-9 mutant: --update-revs refuses a lowered rev and a metadata-only change', refusals({ A: { rev: 2, fp: 'f', mp: 'm' } }, [P]).length === 1 && refusals({ A: { rev: 3, fp: 'f', mp: 'n' } }, [P]).length === 1 && refusals({ A: { rev: 3, fp: 'f', mp: 'm', lg: 'y' } }, [{ A: { rev: 3, fp: 'f', mp: 'm', lg: 'x' } }]).length === 1);
         ok('RD-9 mutant: --update-revs refuses when the file ledger was hand-edited to the new text but the committed ledger has the old one', refusals({ A: { rev: 3, fp: 'g', mp: 'm' } }, [{ A: { rev: 3, fp: 'g', mp: 'm' } }, P]).length === 1);
         ok('RD-9 mutant: --update-revs accepts a rev rise, an unchanged page and a new page', refusals({ A: { rev: 4, fp: 'g', mp: 'n' }, B: { rev: 1, fp: 'h', mp: 'm' } }, [P]).length === 0 && refusals({ A: { rev: 3, fp: 'f', mp: 'm' } }, [P]).length === 0);
       }
@@ -902,87 +906,8 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       ok('RD-10 mutant: an added phantom row and a removed row are both detected (one more finding each)', diffOf(files, new Set([...rows, 'guided-nonexistent.tmp.cjs'])).phantom.length === base.phantom.length + 1 && diffOf(new Set([...files, 'guided-new-check.cjs']), rows).missing.length === base.missing.length + 1 && (!rowsList.length || !files.has(rowsList[0]) || diffOf(files, new Set(rowsList.slice(1))).missing.length === base.missing.length + 1));
     }
 
-    // ---- F-docs-7: the README timing column equals the runner manifest cost of the same entry (no second, drifting cost list)
-    // Note: README cost cell grammar (defined in README-endurance.md, "Cost column"): `about N s` = the entry named like the script (guided-X-check.cjs -> X); more entries `; <entry-id> about N s`; a trailing `(note)` is free text; `unmeasured` only for files without manifest entries. The routes mode table maps `(none)` -> routes and `m` -> routes-m.
-    {
-      const readme = fs.readFileSync(path.join(__dirname, 'README-endurance.md'), 'utf8');
-      const runner = fs.readFileSync(path.join(__dirname, 'guided-all-checks.cjs'), 'utf8');
-      const costOf = (readmeText, runnerText) => {
-        const out = { entries: [], idLines: 0, parseErrors: [], readme: {}, dupes: [], mismatches: [], phantom: [], missing: [] };
-        // Note: manifest entries are keyed by entry id; args, env and mutant entries are all parsed (no regex lookahead that drops them).
-        out.idLines = (runnerText.match(/^\s*\{ id: '/gm) || []).length;
-        for (const m of runnerText.matchAll(/^\s*\{ id: '([^']+)', file: '([^']+)'([^\n]*)\}/gm)) {
-          const c = /cost: ([\d.]+|null)/.exec(m[3]);
-          out.entries.push({ id: m[1], file: m[2], cost: c && c[1] !== 'null' ? Number(c[1]) : null, costRaw: c ? c[1] : undefined, mutant: /expect: 'fail'/.test(m[3]) });
-        }
-        const byId = new Map(out.entries.map((e) => [e.id, e]));
-        const filesInManifest = new Set(out.entries.map((e) => e.file));
-        // Note: the same entry may be timed twice (routes row and mode table) only with the same number.
-        const add = (id, v, where) => { if (id in out.readme && out.readme[id] !== v) out.dupes.push(id + ' (' + where + '): ' + out.readme[id] + ' vs ' + v); out.readme[id] = v; };
-        const parseCell = (cell, primary, where) => {
-          if (/^unmeasured\b/.test(cell)) return primary === null ? [] : (out.parseErrors.push(where + ': "unmeasured" but the file has manifest entries'), []);
-          const toks = cell.replace(/ \([^)]*\)/g, '').split('; '), res = []; // Note: free-text notes in parentheses are dropped before the split
-
-          for (let i = 0; i < toks.length; i++) {
-            const m = (i === 0 ? /^()(?:about|under) ([\d.]+) s(?: \([^)]*\))?$/ : /^`?([a-z0-9-]+)`? (?:about|under) ([\d.]+) s(?: \([^)]*\))?$/).exec(toks[i].trim());
-            if (!m) { out.parseErrors.push(where + ': cannot parse "' + toks[i].trim().slice(0, 60) + '"'); continue; }
-            const id = i === 0 ? primary : m[1];
-            if (i === 0 && id === null) { out.parseErrors.push(where + ': a timing for a file without manifest entry'); continue; }
-            res.push([id, Number(m[2])]);
-          }
-          return res;
-        };
-        const cellsOf = (line) => { const s = line.replace(/\s*\|\s*$/, ''); const j = s.lastIndexOf(' | '), i = s.lastIndexOf(' | ', j - 1); return { first: s.slice(1, s.indexOf(' | ', 1)).trim(), cost: s.slice(i + 3, j).trim() }; };
-        let inModes = false;
-        for (const line of readmeText.split('\n')) {
-          if (/^#{2,4} /.test(line)) inModes = /^### `guided-routes-check\.cjs` modes/.test(line);
-          if (inModes && /^\| (?:\(none\)|`[^`]+`|<leg-name>) \|/.test(line) && !/^\| `<leg-name>`/.test(line)) {
-            const { first, cost } = cellsOf(line);
-            if (/^`?<leg-name>`?$/.test(first)) continue;
-            const id = first === '(none)' ? 'routes' : 'routes-' + first.replace(/`/g, '').replace(/ /g, '-');
-            for (const [i2, v] of parseCell(cost, id, 'mode table row ' + first)) add(i2, v, 'mode table');
-            continue;
-          }
-          const r = /^\| `(guided-[^`]+\.cjs)` \|/.exec(line);
-          if (!r) continue;
-          const file = r[1], { cost } = cellsOf(line);
-          const primary = filesInManifest.has(file) ? file.replace(/^guided-/, '').replace(/-check\.cjs$/, '') : null;
-          if (primary !== null && !(byId.has(primary) && byId.get(primary).file === file)) { out.parseErrors.push(file + ': no manifest entry "' + primary + '" for the first timing'); continue; }
-          for (const [i2, v] of parseCell(cost, primary, file)) add(i2, v, file);
-        }
-        for (const [id, v] of Object.entries(out.readme)) {
-          if (!byId.has(id)) out.phantom.push(id);
-          else if (byId.get(id).cost !== v) out.mismatches.push([id, 'manifest ' + byId.get(id).cost, 'README ' + v]);
-        }
-        // Note: every non-mutant manifest entry (default, args, env, opt-in) needs a README timing; single-mutant entries (expect fail) are optional.
-        for (const e of out.entries) if (!e.mutant && !(e.id in out.readme)) out.missing.push(e.id);
-        return out;
-      };
-      const findings = (o) => o.parseErrors.length + o.dupes.length + o.mismatches.length + o.phantom.length + o.missing.length + (o.idLines === o.entries.length ? 0 : 1);
-      const real = costOf(readme, runner);
-      ok('F-docs-7: the manifest (' + real.entries.length + ' entries by id) and the README timings (' + Object.keys(real.readme).length + ' entries) were both parsed, every manifest id line matched', real.entries.length >= 100 && Object.keys(real.readme).length >= 50 && real.idLines === real.entries.length, [real.idLines, real.entries.length]);
-      ok('F-docs-7: every README cost cell parses (no free-text cost)', real.parseErrors.length === 0, real.parseErrors);
-      ok('F-docs-7: no entry id has two different README timings', real.dupes.length === 0, real.dupes);
-      ok('F-docs-7: no README timing names an unknown manifest entry id', real.phantom.length === 0, real.phantom);
-      ok('F-docs-7: every non-mutant manifest entry (args and opt-in included) has a README timing', real.missing.length === 0, real.missing);
-      ok('F-docs-7: every README timing equals the manifest cost of the same entry id', real.mismatches.length === 0, real.mismatches);
-      // Note: self-mutants edit the real texts in memory; each must add exactly one more finding than the real tree has, or none for the negative control.
-      const base = findings(real);
-      const bumpRow = (file) => readme.split('\n').map((l) => l.startsWith('| `' + file + '` |') ? l.replace(/( \| (?:about|under) )([\d.]+)( s[^|]*\| [^|]*\|\s*)$/, (m, p, n, q) => p + (Number(n) + 1000) + q) : l).join('\n');
-      const bumpTok = (id) => readme.replace(new RegExp('(' + id + ' (?:about|under) )([\\d.]+)( s)'), (m, p, n, q) => p + (Number(n) + 1000) + q);
-      const results = [];
-      results.push(['README drift on a plain default entry (exploration)', findings(costOf(bumpRow('guided-exploration-check.cjs'), runner)) >= base + 1]);
-      results.push(['README drift on an args entry (wall-label, its manifest line has args)', findings(costOf(bumpRow('guided-wall-label-check.cjs'), runner)) >= base + 1]);
-      results.push(['README drift on a second entry of a row (belt-sim-mutants, args)', findings(costOf(bumpTok('belt-sim-mutants'), runner)) >= base + 1]);
-      results.push(['README drift in the routes mode table (release row = routes-release)', findings(costOf(bumpRow('release'), runner)) >= base + 1]);
-      results.push(['a manifest cost edited on an args entry', findings(costOf(readme, runner.replace(/(id: 'wall-label'[^\n]*cost: )[\d.]+/, '$1999'))) >= base + 1]);
-      results.push(['a README row removed (missing timings)', findings(costOf(readme.split('\n').filter((l) => !l.startsWith('| `guided-belt-sim-check.cjs`')).join('\n'), runner)) >= base + 1]);
-      results.push(['a README cost cell turned into free text', findings(costOf(readme.replace(/^(\| `guided-terminal-views-check\.cjs` \|.*\| )about 20 s( \|)/m, '$1see below$2'), runner)) >= base + 1]);
-      results.push(['a non-mutant manifest entry without README timing', findings(costOf(readme, runner.replace("  { id: 'exploration',", "  { id: 'zz-extra', file: 'guided-exploration-check.cjs', args: ['--extra'], cost: 5, cls: 'x' },\n  { id: 'exploration',"))) >= base + 1]);
-      results.push(['a README timing for an unknown entry id', findings(costOf(readme.replace(/^(\| `guided-exploration-check\.cjs` \|.*\| about 0\.3 s)( \|)/m, '$1; exploration-ghost about 3 s$2'), runner)) >= base + 1]);
-      results.push(['negative control: an added mutant-only manifest row with another cost changes nothing (keyed by id, last row does not win)', findings(costOf(readme, runner.replace("  { id: 'exploration',", "  { id: 'zz-exploration-mutant', file: 'guided-exploration-check.cjs', args: ['--mutate=x'], expect: 'fail', cost: 99, cls: 'x' },\n  { id: 'exploration',"))) === base]);
-      for (const [name, pass] of results) ok('F-docs-7 mutant: ' + name, pass);
-    }
+    // ---- F-docs-7: the README timing column equals the runner manifest cost of the same entry (logic and self-mutants in lib/docs-costs.cjs)
+    for (const [name, cond, detail] of require('./lib/docs-costs.cjs').check(fs.readFileSync(path.join(__dirname, 'README-endurance.md'), 'utf8'), fs.readFileSync(path.join(__dirname, 'guided-all-checks.cjs'), 'utf8'))) ok(name, cond, detail);
 
     // ---- C-013 / G5 / RC16-g4b-2, -3: COMMS-SERVICE canonical, COMMS-ENDPOINTS linked descriptive page, comms drawings as figures, pass figures equal the implemented geometry
     {
@@ -1026,7 +951,6 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       ok('COMMS: ship-to-relay range figure equals the geometry in contact windows (' + Math.round(geo.rmin) + ' to ' + Math.round(geo.rmax) + ' km)', et.includes(kkm(geo.rmin) + '–' + kkm(geo.rmax) + ' km') && !/10 000–20 000/.test(et), [geo.rmin, geo.rmax, (et.match(/\d+ 000–\d+ 000 km/g) || [])]);
       ok('COMMS: acoustic modem rate agrees with the campaign record that cites COMMS-ENDPOINTS §3 (about 12 kbit/s)', /about 12 kbit\/s/.test(et) && !/a few kbit\/s/.test(et) && /about 12 kbit\/s/.test(fs.readFileSync(path.join(JS, '94-ops-campaign.js'), 'utf8')));
       // Note: mutants a weak check would miss.
-      const clone = (d) => JSON.parse(JSON.stringify(d));
       if (cs) {
         const m1 = clone(cs); [m1.sections[2], m1.sections[3]] = [m1.sections[3], m1.sections[2]];
         ok('COMMS mutant: swapped Controls and Procedure fail the canonical order', orderOf(m1) !== D.CANONICAL_SECTIONS.join() && D.audit(m1).some((x) => /canonical order/.test(x)), D.audit(m1));
@@ -1047,16 +971,26 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
         ok('COMMS mutant: the old ASCII drawing form of the chain drawing is flagged', D.audit(m7).some((x) => /ASCII diagram|box drawing/.test(x)), D.audit(m7));
       }
     }
-    // ---- G5 class check (RC16-g4b-2): live-state claims are linted on every canonical, service and drawing page, and the patterns have mutants
+    // ---- G5 class check (RC16-g4b-2): live-state claims are linted on every authored page, and the patterns have mutants
     {
-      const lintPages = real.filter((d) => !d.generated && (d.canonical || d.kind === 'service' || d.kind === 'drawing'));
+      const lintPages = real.filter((d) => D.livelinted(d));
       const hits = lintPages.map((d) => [d.id, D.liveClaims(d)]).filter((x) => x[1].length);
-      ok('live-claim lint: no canonical, service or drawing page states present state (' + lintPages.length + ' pages)', hits.length === 0, hits.slice(0, 8));
+      ok('live-claim lint: no authored page states present state (' + lintPages.length + ' pages)', hits.length === 0, hits.slice(0, 8));
       const MUTANT_PHRASES = ['Receiver A is out of service since D177.', 'Relay A has held blocks since D210 03:10.', 'The cold room is filling.', 'The job is still in the queue.', 'The loop currently runs at 40 %.', 'The front-end spare on order from the fab queue.', 'The job was never started.'];
       const base = lintPages[0];
       const fires = (txt) => { const m = JSON.parse(JSON.stringify(base)); m.sections = (m.sections || []).concat([{ n: 'zz', h: 'Added', blocks: [{ t: 'p', text: txt }] }]); return D.liveClaims(m).length > 0; };
       ok('live-claim lint mutants: every phrase of the class fires (since D<n>, out of service since, is filling, still in the queue, currently, spare on order, never started)', MUTANT_PHRASES.every(fires), MUTANT_PHRASES.filter((x) => !fires(x)));
       ok('live-claim lint negative control: dated records and design facts do not fire', ['The reception log records a front-end fault on D177 (dated record, not a live reading).', 'The pass lasts up to about 17 min.', 'Receiver B warms up for 120 s.'].every((x) => !fires(x)));
+      // Note: RC17-ui-2: the lint reaches every authored kind (interface, language, equipment), only notices and generated pages are exempt.
+      {
+        const withClaim = (d) => { const m = JSON.parse(JSON.stringify(d)); m.sections = (m.sections || []).concat([{ n: 'zz', h: 'Added', blocks: [{ t: 'p', text: 'The galley has drawn nothing since D210.' }] }]); return m; };
+        const kinds = [...new Set(lintPages.map((d) => d.kind))];
+        ok('live-claim lint covers interface pages (kinds linted: ' + kinds.join(', ') + ')', kinds.includes('interface') && lintPages.filter((d) => d.kind === 'interface').length >= 20, kinds);
+        const iface = lintPages.find((d) => d.kind === 'interface' && !d.generated);
+        ok('live-claim lint mutant: an authored interface page with a present-state claim is flagged by audit', !!iface && D.audit(withClaim(iface)).some((x) => /live claim/.test(x)), iface && iface.id);
+        const notice = real.find((d) => d.kind === 'notice');
+        ok('live-claim lint exemption: only notices (dated records) and generated pages are skipped', !!notice && !D.livelinted(notice) && real.filter((d) => !D.livelinted(d)).every((d) => d.kind === 'notice' || d.generated), real.filter((d) => !D.livelinted(d)).map((d) => d.kind));
+      }
       const svcKinds = real.filter((d) => !d.generated && d.kind === 'service').map((d) => d.id);
       const g5Table = ['THERM-SERVICE', 'POWER-SERVICE', 'ROBOT-SERVICE', 'FAB-SERVICE', 'COMMS-SERVICE', 'BELT-SERVICE', 'BOUNDARY-SERVICE'];
       ok('G5 table pages are canonical (a future non-canonical page in the table fails)', g5Table.every((id) => { const d = O.docs.get(id); return d && d.canonical === true; }), g5Table.filter((id) => { const d = O.docs.get(id); return !(d && d.canonical === true); }));

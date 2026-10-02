@@ -320,7 +320,7 @@ window.__halcyonFile = "87a-ops-progui.js";
       else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
       else e.setAttribute(k, v === true ? '' : v);
     }
-    for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.appendChild(typeof k === 'string' || typeof k === 'number' ? document.createTextNode(String(k)) : k);
+    for (const k of kids.flat(Infinity)) if (k !== null && k !== undefined && k !== false) e.appendChild(typeof k === 'string' || typeof k === 'number' ? document.createTextNode(String(k)) : k);
     return e;
   }
   // Note: G20 tokens only (OPS.grid supplies rows and panels); this template only sizes the Pick list and the read-only source.
@@ -444,6 +444,7 @@ window.__halcyonFile = "87a-ops-progui.js";
     const pick = (id, node, ctl) => {
       const had = !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.pglist'));
       X.stashEditor();
+      sel.revealPick = true;
       sel.prog = id; sel.nodeFor = id; sel.diags = null; sel.save = null; sel.msg = null; sel.node = node || null;
       if (!node) sel.bind = null;
       if (!ctl) sel.pgctl = null; else sel.pgctl = ctl;
@@ -465,6 +466,8 @@ window.__halcyonFile = "87a-ops-progui.js";
     const pane = el('div', { class: 'og-stack pg-pane', 'data-detail': '', 'data-scroll': '', tabindex: '0', 'data-fk': 'pg-pane', 'aria-label': 'Program editor' });
     main.appendChild(G.stack(rail, pane));
     railScroller.scrollTop = listTop;
+    // Note: a picked row is brought fully into the shortened list, with a margin (RC17-shots-7).
+    if (sel.revealPick) { sel.revealPick = false; G.reveal(railScroller, railScroller.querySelector('[data-item].on')); }
     X.ui.editor = { progId: null, view: null, side: null };
     if (!sel.prog) { pane.appendChild(panel(null, G.note('Select a program.'), 'pg-none')); return; }
     const pg = safe(() => P.get(sel.prog), null);

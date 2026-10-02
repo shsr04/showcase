@@ -3,17 +3,17 @@
 // Note: a mutant copies the JS directory, breaks one guard, and the check must then exit non-zero; --mutate=all runs every mutant and passes only when each one fails.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const cp = require('node:child_process');
 const vm = require('node:vm');
 const { createDocument } = require('./lib/dom-stub.cjs');
 const { createSimulation } = require('./lib/simulation.cjs');
+const mu = require('./lib/mutate.cjs');
 const REAL = path.join(__dirname, '../public/endurance/js');
 const MODEL = '95a-ops-tablet.js';
 const UI = '87e-ops-tablet-ui.js';
 
-// Note: mutant = {file, from, to}; `from` must occur exactly once so a refactor cannot silently disarm the mutant.
+// Note: mutant = {file, from, to}; the lib requires `from` exactly once so a refactor cannot silently disarm the mutant.
 const MUTANTS = {
   idlit: { file: MODEL, from: 'for (const d of OPS.controls.list()) {', to: "for (const d of OPS.controls.list().filter((q) => !q.id.startsWith('docking.'))) {" },
   noguardlift: { file: MODEL, from: 'const r = localOp(id, act, {', to: "const r = d.kind === 'button' ? RAW.press(id, { by: 'player', via: 'tablet', local: d.station }, { hold: false }) : localOp(id, act, {" },
@@ -44,34 +44,49 @@ const MUTANTS = {
   newwrite: { file: MODEL, from: 'const localOp = PC.operate;', to: 'const localOp = PC.operate; OPS.prog.save && OPS.prog.save({ id: "x" });' },
 };
 
-function sub(src, m, name) {
-  const n = src.split(m.from).length - 1;
-  if (n !== 1) throw new Error('mutant ' + name + ' anchor occurs ' + n + ' times in ' + m.file);
-  return src.replace(m.from, () => m.to);
-}
-
 const arg = process.argv.find((a) => a.startsWith('--mutate='));
 const mutate = arg ? arg.slice(9) : null;
 if (process.argv.includes('--list-mutants')) { console.log(Object.keys(MUTANTS).join('\n')); process.exit(0); }
 
 if (mutate === 'all') {
-  // Note: every mutant runs in its own process; up to 4 at a time.
+  // Note: every mutant runs in its own process, up to 4 at a time; a child gets CHILD_MS before it is killed and counted as broken.
+  const CHILD_MS = 150000;
   const names = Object.keys(MUTANTS);
-  let running = 0, next = 0, bad = [];
+  let running = 0, next = 0, finished = 0; const bad = [], broken = [], children = new Set();
   const t0 = Date.now();
+  // Note: a signal to this parent ends the children too, so no mutant run or temp copy outlives it.
+  let stopping = false;
+  for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.on(sig, () => {
+    if (stopping) return;
+    stopping = true;
+    for (const c of children) c.kill('SIGTERM');
+    const done = () => { if (!children.size) process.exit(code); };
+    for (const c of children) c.on('close', done);
+    setTimeout(() => { for (const c of children) c.kill('SIGKILL'); process.exit(code); }, 3000).unref();
+    done();
+  });
   const launch = () => {
-    while (running < 4 && next < names.length) {
+    while (!stopping && running < 4 && next < names.length) {
       const name = names[next++];
       running++;
       const c = cp.spawn(process.execPath, [__filename, '--mutate=' + name], { stdio: ['ignore', 'pipe', 'pipe'] });
-      let out = '';
+      children.add(c);
+      let out = '', timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; c.kill('SIGTERM'); setTimeout(() => c.kill('SIGKILL'), 3000).unref(); }, CHILD_MS);
       c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
       c.on('close', (code) => {
-        running--;
-        const first = (out.split('\n').find((l) => /FAIL|AssertionError|Error/.test(l)) || '').slice(0, 140);
-        console.log((code !== 0 ? 'killed  ' : 'SURVIVED ') + name + (first ? '  <- ' + first : ''));
-        if (code === 0) bad.push(name);
-        if (next >= names.length && !running) { console.log(bad.length ? 'FAIL: surviving mutants: ' + bad.join(', ') : 'PASS: all ' + names.length + ' mutants killed in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s'); process.exit(bad.length ? 1 : 0); }
+        clearTimeout(timer);
+        children.delete(c); running--; finished++;
+        // Note: only exit 1 with the MUTANT-KILLED marker is a kill; exit 2, a timeout or a signal is a broken mutant, exit 3 a survivor.
+        const marker = out.split('\n').find((l) => l.startsWith('MUTANT-')) || '';
+        if (stopping) return;
+        if (code === 1 && marker) console.log('killed   ' + name + '  <- ' + marker.replace(/^MUTANT-\w+ [^:]*: ?/, '').slice(0, 140));
+        else if (code === 3) { bad.push(name); console.log('SURVIVED ' + name); }
+        else { broken.push(name); console.log('BROKEN   ' + name + ' (' + (timedOut ? 'timeout after ' + CHILD_MS / 1000 + ' s' : 'exit ' + code) + ')  <- ' + (marker || out.trim().split('\n').pop() || '').slice(0, 140)); }
+        if (finished >= names.length) {
+          console.log(bad.length || broken.length ? 'FAIL: surviving mutants: ' + (bad.join(', ') || 'none') + '; broken mutants: ' + (broken.join(', ') || 'none') : 'PASS: all ' + names.length + ' mutants killed in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
+          process.exitCode = bad.length || broken.length ? 1 : 0;
+        }
         launch();
       });
     }
@@ -80,19 +95,8 @@ if (mutate === 'all') {
   return;
 }
 
-let dir = REAL, tmpDir = null;
-if (mutate) {
-  const m = MUTANTS[mutate];
-  if (!m) { console.error('unknown mutant ' + mutate); process.exit(2); }
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tablet-mutant-'));
-  fs.cpSync(REAL, tmpDir, { recursive: true });
-  const f = path.join(tmpDir, m.file);
-  fs.writeFileSync(f, sub(fs.readFileSync(f, 'utf8'), m, mutate));
-  dir = tmpDir;
-}
-
 const P = (lines) => lines.join('\n');
-(async () => {
+const check = async (dir) => {
   const world = createSimulation({ seed: 731, directory: dir });
   try {
     await world.init();
@@ -206,11 +210,15 @@ const P = (lines) => lines.join('\n');
     assert.equal(ok.event.origin.via, 'tablet'); assert.equal(ok.event.origin.remote, true); assert.equal(ok.event.origin.terminal, link);
     assert.ok(!('local' in ok.event.origin), 'a remote event is not a hand at the plate');
     assert.match(T.provenance(ok.event), /^pressed on the tablet from /);
+    // Note: a refusal must be a returned answer; a throw there is the failed property (guard missing), reported as an assertion, not as a crash.
+    const threw = (what, e) => { if (e && e.code === 'ERR_ASSERTION') throw e; assert.fail(what + ': threw instead of answering: ' + (e && e.message || e)); };
+    const answers = (what, fn) => { try { return fn(); } catch (e) { return threw(what, e); } };
+    const answersAsync = async (what, fn) => { try { return await fn(); } catch (e) { return threw(what, e); } };
     const deny = (what, check, id, l, setup, undo) => {
       const before = seq(), hist = O.events.history().length;
       if (setup) setup();
       try {
-        const r = T.operate(id || 'zz.fixture.button', undefined, { link: l === undefined ? link : l });
+        const r = answers(what, () => T.operate(id || 'zz.fixture.button', undefined, { link: l === undefined ? link : l }));
         assert.equal(r.ok, false, what + ': refused');
         assert.equal(r.event, null, what + ': no event');
         assert.ok(r.check === check || (r.remote && r.remote.check === check), what + ': names ' + check + ' got ' + r.check + ' ' + r.reason);
@@ -247,7 +255,7 @@ const P = (lines) => lines.join('\n');
     assert.equal(T.link([10, 0, 20], terms), null, 'no terminal in range: no link');
     // Note: the worker command is the authority: it is whitelisted, re-checks, and a refusal fires nothing there.
     const ws = seq();
-    const wr = await world.command('tablet.operateRemote', ['zz.fixture.button', undefined, { link }]);
+    const wr = await answersAsync('worker command tablet.operateRemote is whitelisted', () => world.command('tablet.operateRemote', ['zz.fixture.button', undefined, { link }]));
     assert.ok(wr.ok && wr.event && wr.event.origin.via === 'tablet', 'worker command contacts: ' + JSON.stringify(wr).slice(0, 120));
     assert.equal(seq(), ws + 2, 'one contact: PRESSED and its RELEASED');
     const wd = await world.command('tablet.operateRemote', ['zz.plain.button', undefined, { link }]);
@@ -379,9 +387,13 @@ const P = (lines) => lines.join('\n');
       U.setTab('near'); O.persist.restore(snapAll);
       assert.equal(U.state().tab, 'all', 'O.persist.restore reaches the tablet part');
     }
-    console.log('PASS guided-tablet-check' + (mutate ? ' (mutant ' + mutate + ' SURVIVED)' : ''));
+    console.log('PASS guided-tablet-check');
   } finally {
     world.close();
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-})().catch((e) => { console.error('FAIL guided-tablet-check' + (mutate ? ' [mutant ' + mutate + ']' : '') + ': ' + (e && e.message || e)); process.exit(1); });
+};
+if (mutate) {
+  const m = MUTANTS[mutate];
+  // Note: runMutant exits 2 for an unknown name, an anchor miss or a crash, 1 + marker for an assertion failure, 3 when the mutant survives.
+  mu.runMutant(mutate, Object.keys(MUTANTS), async () => { await mu.withMutantDir({ edits: [[m.file, m.from, m.to]], prefix: 'tablet-mutant' }, check); return { failed: 0, detail: 'tablet check passed' }; });
+} else check(REAL).catch((e) => { console.error('FAIL guided-tablet-check: ' + (e && e.message || e)); process.exit(1); });

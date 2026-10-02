@@ -14,8 +14,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const zlib = require('node:zlib');
-const os = require('node:os');
 const { createSimulation } = require('./lib/simulation.cjs');
+const { runMutant, withMutantDir } = require('./lib/mutate.cjs');
 
 const REF_FILE = path.resolve(__dirname, 'guided-opening-baseline.json.gz');
 const REF_COMMIT = '98bc6f1';
@@ -82,6 +82,14 @@ function checkProtected(ref, cur) {
   if (ref.protectedS !== undefined && cur.protectedS !== ref.protectedS) bad.push('protected end ' + cur.protectedS + ' != reference ' + ref.protectedS);
   if (!cur.protectedUsed) bad.push('the window filter no longer compares w.open >= PROTECTED_S');
   return bad;
+}
+
+// Note: the lib copy is flat; the check reads <root>/public/endurance/js, so move the files into that layout inside the copy (cleanup removes it all).
+function nestTree(dir) {
+  const js = path.join(dir, 'public/endurance/js');
+  fs.mkdirSync(js, { recursive: true });
+  for (const f of fs.readdirSync(dir)) if (f !== 'public') fs.renameSync(path.join(dir, f), path.join(js, f));
+  return dir;
 }
 
 // Note: runs one world through the stages and returns {stages: {stage: {t, leaves}}, extras}.
@@ -178,95 +186,94 @@ const unpack = (f) => JSON.parse(zlib.gunzipSync(fs.readFileSync(f)).toString())
     stamp: ['86-ops-content.js', 't: at(141, 15, 20)', 't: at(141, 15, 21)'],
     protected: ['94-ops-campaign.js', 'const PROTECTED_S = 6 * 3600 - H.C.RUN_EPOCH_SHIFT_S;', 'const PROTECTED_S = 6 * 3600;'],
   };
+  // Note: the checks run on one tree root (<root>/public/endurance/js); a mutant runs them on a mutated copy of that tree.
+  async function runChecks(treeDir) {
+    const refLeaves = (st) => doc.stages[st].paths.map((p, i) => [p, doc.stages[st].values[i]]);
+
+    // Note: a mutant of the comparison itself: a weak comparer (hash of key set only, or a loose tolerance) must not pass these perturbations.
+    const probes = (() => {
+      const base = refLeaves('t2');
+      const num = base.findIndex(([p, v]) => typeof v === 'number' && /\/plant\//.test(p) && Math.abs(v) > 1);
+      const str = base.findIndex(([p, v]) => typeof v === 'string' && /\/plant\//.test(p));
+      const bump = (i, f) => base.map((x, j) => (j === i ? [x[0], f(x[1])] : x));
+      return {
+        'self-identical': [base, true],
+        'float-noise-1e-12': [bump(num, (v) => v * (1 + 1e-12)), true],
+        'plant-number-1e-6': [bump(num, (v) => v * (1 + 1e-6)), false],
+        'plant-string-changed': [bump(str, (v) => v + 'x'), false],
+        'leaf-dropped': [base.filter((_, j) => j !== num), false],
+        'sentinel-wrong-direction': [[['/parts/plant/grel/0/hold', -1]], false, [['/parts/plant/grel/0/hold', -1e9]]],
+        'leaf-added-is-listed-not-failed': [base.concat([['/parts/plant/new/equip', 1]]), true],
+        // Note: RC16-g1-1: a 9e-10 relative drift passes (inside 1e-9) but is located; 3e-9 fails and is located.
+        'drift-9e-10-passes': [bump(num, (v) => v * (1 + 9e-10)), true],
+        'drift-3e-9': [bump(num, (v) => v * (1 + 3e-9)), false],
+      };
+    })();
+    for (const [name, [cur, expectOk, ref]] of Object.entries(probes)) {
+      const r = compare(ref || refLeaves('t2'), cur);
+      check('comparer probe ' + name + ' -> ' + (expectOk ? 'accepted' : 'rejected'), (r.fails.length === 0) === expectOk, { fails: r.fails.slice(0, 3) });
+    }
+    // Note: RC16-g1-1: the comparer names the max-deviation leaf and ranks the worst leaves, also for drifts that still pass.
+    for (const rel of [9e-10, 3e-9]) {
+      const base = refLeaves('t2');
+      const i = base.findIndex(([p, v]) => typeof v === 'number' && /\/plant\//.test(p) && Math.abs(v) > 1);
+      const r = compare(base, base.map((x, j) => (j === i ? [x[0], x[1] * (1 + rel)] : x)));
+      const w0 = r.worst[0];
+      check('comparer locates a ' + rel + ' relative drift: max |dev| leaf ' + base[i][0], r.maxPath === base[i][0] && w0 && w0.p === base[i][0] && Math.abs(w0.rel - rel) < rel * 1e-3 && r.worst.length <= TOP_N, { maxPath: r.maxPath, worst: r.worst.slice(0, 2) });
+    }
+    // Note: RC16-g1-2 probes of the pure AC2 comparers (no simulation): a one-second stamp change, a missing record and a wrong protected end must be rejected.
+    const exRef = doc.extras;
+    check('reference file carries the AC2 extras (record stamps, protected end); run --add-extras once if missing', exRef && exRef.records && Object.keys(exRef.records).length > 0 && exRef.protectedS === 6 * 3600 - 299, { has: !!exRef });
+    if (exRef && exRef.records) {
+      const clone = () => JSON.parse(JSON.stringify(exRef));
+      const withStamp = clone(); { const id = Object.keys(withStamp.records).find((k) => withStamp.records[k].length); withStamp.records[id][0][1] += 1; check('extras probe: one record stamp +1 s -> rejected', compareExtras(exRef, withStamp).fails.length === 1, {}); }
+      const noRec = clone(); delete noRec.records[Object.keys(noRec.records)[0]]; check('extras probe: record missing -> rejected', compareExtras(exRef, noRec).fails.length === 1, {});
+      const extra = clone(); extra.records['rec.new'] = [['t', 5]]; check('extras probe: record only in the tree -> listed, not failed', compareExtras(exRef, extra).fails.length === 0 && compareExtras(exRef, extra).added.length === 1, {});
+      check('extras probe: self -> accepted', compareExtras(exRef, clone()).fails.length === 0 && checkProtected(exRef, clone()).length === 0, checkProtected(exRef, clone()));
+      const p1 = clone(); p1.protectedS = 6 * 3600; p1.protectedClock = 'D214 16:04:59'; check('extras probe: protected end without the epoch shift -> rejected', checkProtected(exRef, p1).length >= 2, checkProtected(exRef, p1));
+      const p2 = clone(); p2.protectedUsed = false; check('extras probe: protected end no longer used by the window filter -> rejected', checkProtected(exRef, p2).length === 1, checkProtected(exRef, p2));
+    }
+    const sentinel = compare([['/parts/plant/grel/0/hold', -1]], [['/parts/plant/grel/0/hold', -1e9]]);
+    check('comparer probe E-026 sentinel -1 -> -1e9 is the only accepted hold change', sentinel.fails.length === 0 && sentinel.expected.length === 1, sentinel);
+
+    const t0 = Date.now();
+    let setup = null;
+    if (flag('belts-open')) {
+      setup = async (w) => {
+        const ids = JSON.parse(sleepless(w, 'JSON.stringify(Object.keys((H.ops.power && H.ops.power.breakers) ? H.ops.power.breakers() : {}).filter((k) => /^power\\.cb\\.s\\d+\\.belts$/.test(k)))'));
+        if (!ids.length) { console.log('SKIP --belts-open: no power.cb.s<N>.belts breaker registered in this tree'); return; }
+        for (const id of ids) await w.command('power.breaker.open', [id]);
+      };
+    }
+    const got = await collect(treeDir, seed, want, setup);
+    const cur = got.stages;
+    console.log('INFO ' + want.join(',') + ' collected in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
+    if (exRef && exRef.records) {
+      const ce = compareExtras(exRef, got.extras);
+      check('C-001 AC2 record stamps: ' + ce.same + ' stamps of ' + Object.keys(exRef.records).length + ' reference records identical (' + ce.fails.length + ' differ)', ce.fails.length === 0, { count: ce.fails.length, first: ce.fails.slice(0, 12) });
+      if (ce.added.length) console.log('INFO tree-only records ' + ce.added.length + ': ' + ce.added.slice(0, 6).join(', '));
+      const bad = checkProtected(exRef, got.extras);
+      check('C-001 AC2 protected period end ' + got.extras.protectedS + ' s reads ' + got.extras.protectedClock + ' (run boot ' + got.extras.bootClock + ' + 6 h), reference ' + exRef.protectedS + ' s', bad.length === 0, bad);
+    }
+    for (const st of want) {
+      const r = compare(refLeaves(st), cur[st].leaves);
+      check('C-001 AC3 ' + st + ': world t ' + cur[st].t + ' (' + r.same + ' of ' + doc.stages[st].paths.length + ' reference leaves identical, ' + r.nDev + ' deviate, max |dev| ' + r.maxDev + (r.maxPath ? ' at ' + r.maxPath : '') + ', tolerance abs/rel ' + TOL_ABS + ')', r.fails.length === 0, { fails: r.fails.length, first: r.fails.slice(0, 12) });
+      if (r.worst.length) console.log('INFO ' + st + ' worst leaves by tolerance use (dev, rel, ratio to allowed): ' + r.worst.slice(0, 5).map((x) => x.p + ' ' + x.dev.toExponential(2) + ' ' + x.rel.toExponential(1) + ' ' + x.ratio.toExponential(1)).join(' | '));
+      if (r.expected.length) console.log('INFO ' + st + ' expected differences ' + r.expected.length + ': ' + [...new Set(r.expected.map((e) => e.why))].join('; '));
+      if (r.added.length) console.log('INFO ' + st + ' tree-only leaves ' + r.added.length + ' (new equipment, not failed): ' + r.added.slice(0, 6).map((x) => x.p).join(', '));
+    }
+  return results.filter((r) => !r[1]);
+  }
+
   if (mutate) {
-    const mu = MUTANTS[mutate];
-    if (!mu) { console.log('FAIL unknown --mutate=' + mutate + ' (' + Object.keys(MUTANTS).join('|') + ')'); process.exit(2); }
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'baseline-mutant-'));
-    fs.cpSync(path.join(treeDir, 'public/endurance/js'), path.join(tmp, 'public/endurance/js'), { recursive: true });
-    const f = path.join(tmp, 'public/endurance/js', mu[0]);
-    const src = fs.readFileSync(f, 'utf8');
-    if (!src.includes(mu[1])) { console.log('FAIL mutant anchor not found in ' + mu[0]); process.exit(2); }
-    fs.writeFileSync(f, src.replace(mu[1], mu[2]));
-    treeDir = tmp;
-    process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
-    console.log('INFO mutant ' + mutate + ' in ' + mu[0]);
+    // Note: a crash or a stale anchor is exit 2 via the lib; only a failed check kills the mutant.
+    const [file, from, to] = MUTANTS[mutate] || [];
+    return runMutant(mutate, Object.keys(MUTANTS), () => withMutantDir({ src: path.join(treeDir, 'public/endurance/js'), edits: [[file, from, to]], prefix: 'baseline-mutant' }, async (flat) => {
+      const failed = await runChecks(nestTree(flat));
+      return { failed: failed.length, detail: failed.length ? failed[0][0] : '' };
+    }));
   }
-  const refLeaves = (st) => doc.stages[st].paths.map((p, i) => [p, doc.stages[st].values[i]]);
-
-  // Note: a mutant of the comparison itself: a weak comparer (hash of key set only, or a loose tolerance) must not pass these perturbations.
-  const probes = (() => {
-    const base = refLeaves('t2');
-    const num = base.findIndex(([p, v]) => typeof v === 'number' && /\/plant\//.test(p) && Math.abs(v) > 1);
-    const str = base.findIndex(([p, v]) => typeof v === 'string' && /\/plant\//.test(p));
-    const bump = (i, f) => base.map((x, j) => (j === i ? [x[0], f(x[1])] : x));
-    return {
-      'self-identical': [base, true],
-      'float-noise-1e-12': [bump(num, (v) => v * (1 + 1e-12)), true],
-      'plant-number-1e-6': [bump(num, (v) => v * (1 + 1e-6)), false],
-      'plant-string-changed': [bump(str, (v) => v + 'x'), false],
-      'leaf-dropped': [base.filter((_, j) => j !== num), false],
-      'sentinel-wrong-direction': [[['/parts/plant/grel/0/hold', -1]], false, [['/parts/plant/grel/0/hold', -1e9]]],
-      'leaf-added-is-listed-not-failed': [base.concat([['/parts/plant/new/equip', 1]]), true],
-      // Note: RC16-g1-1: a 9e-10 relative drift passes (inside 1e-9) but is located; 3e-9 fails and is located.
-      'drift-9e-10-passes': [bump(num, (v) => v * (1 + 9e-10)), true],
-      'drift-3e-9': [bump(num, (v) => v * (1 + 3e-9)), false],
-    };
-  })();
-  for (const [name, [cur, expectOk, ref]] of Object.entries(probes)) {
-    const r = compare(ref || refLeaves('t2'), cur);
-    check('comparer probe ' + name + ' -> ' + (expectOk ? 'accepted' : 'rejected'), (r.fails.length === 0) === expectOk, { fails: r.fails.slice(0, 3) });
-  }
-  // Note: RC16-g1-1: the comparer names the max-deviation leaf and ranks the worst leaves, also for drifts that still pass.
-  for (const rel of [9e-10, 3e-9]) {
-    const base = refLeaves('t2');
-    const i = base.findIndex(([p, v]) => typeof v === 'number' && /\/plant\//.test(p) && Math.abs(v) > 1);
-    const r = compare(base, base.map((x, j) => (j === i ? [x[0], x[1] * (1 + rel)] : x)));
-    const w0 = r.worst[0];
-    check('comparer locates a ' + rel + ' relative drift: max |dev| leaf ' + base[i][0], r.maxPath === base[i][0] && w0 && w0.p === base[i][0] && Math.abs(w0.rel - rel) < rel * 1e-3 && r.worst.length <= TOP_N, { maxPath: r.maxPath, worst: r.worst.slice(0, 2) });
-  }
-  // Note: RC16-g1-2 probes of the pure AC2 comparers (no simulation): a one-second stamp change, a missing record and a wrong protected end must be rejected.
-  const exRef = doc.extras;
-  check('reference file carries the AC2 extras (record stamps, protected end); run --add-extras once if missing', exRef && exRef.records && Object.keys(exRef.records).length > 0 && exRef.protectedS === 6 * 3600 - 299, { has: !!exRef });
-  if (exRef && exRef.records) {
-    const clone = () => JSON.parse(JSON.stringify(exRef));
-    const withStamp = clone(); { const id = Object.keys(withStamp.records).find((k) => withStamp.records[k].length); withStamp.records[id][0][1] += 1; check('extras probe: one record stamp +1 s -> rejected', compareExtras(exRef, withStamp).fails.length === 1, {}); }
-    const noRec = clone(); delete noRec.records[Object.keys(noRec.records)[0]]; check('extras probe: record missing -> rejected', compareExtras(exRef, noRec).fails.length === 1, {});
-    const extra = clone(); extra.records['rec.new'] = [['t', 5]]; check('extras probe: record only in the tree -> listed, not failed', compareExtras(exRef, extra).fails.length === 0 && compareExtras(exRef, extra).added.length === 1, {});
-    check('extras probe: self -> accepted', compareExtras(exRef, clone()).fails.length === 0 && checkProtected(exRef, clone()).length === 0, checkProtected(exRef, clone()));
-    const p1 = clone(); p1.protectedS = 6 * 3600; p1.protectedClock = 'D214 16:04:59'; check('extras probe: protected end without the epoch shift -> rejected', checkProtected(exRef, p1).length >= 2, checkProtected(exRef, p1));
-    const p2 = clone(); p2.protectedUsed = false; check('extras probe: protected end no longer used by the window filter -> rejected', checkProtected(exRef, p2).length === 1, checkProtected(exRef, p2));
-  }
-  const sentinel = compare([['/parts/plant/grel/0/hold', -1]], [['/parts/plant/grel/0/hold', -1e9]]);
-  check('comparer probe E-026 sentinel -1 -> -1e9 is the only accepted hold change', sentinel.fails.length === 0 && sentinel.expected.length === 1, sentinel);
-
-  const t0 = Date.now();
-  let setup = null;
-  if (flag('belts-open')) {
-    setup = async (w) => {
-      const ids = JSON.parse(sleepless(w, 'JSON.stringify(Object.keys((H.ops.power && H.ops.power.breakers) ? H.ops.power.breakers() : {}).filter((k) => /^power\\.cb\\.s\\d+\\.belts$/.test(k)))'));
-      if (!ids.length) { console.log('SKIP --belts-open: no power.cb.s<N>.belts breaker registered in this tree'); return; }
-      for (const id of ids) await w.command('power.breaker.open', [id]);
-    };
-  }
-  const got = await collect(treeDir, seed, want, setup);
-  const cur = got.stages;
-  console.log('INFO ' + want.join(',') + ' collected in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
-  if (exRef && exRef.records) {
-    const ce = compareExtras(exRef, got.extras);
-    check('C-001 AC2 record stamps: ' + ce.same + ' stamps of ' + Object.keys(exRef.records).length + ' reference records identical (' + ce.fails.length + ' differ)', ce.fails.length === 0, { count: ce.fails.length, first: ce.fails.slice(0, 12) });
-    if (ce.added.length) console.log('INFO tree-only records ' + ce.added.length + ': ' + ce.added.slice(0, 6).join(', '));
-    const bad = checkProtected(exRef, got.extras);
-    check('C-001 AC2 protected period end ' + got.extras.protectedS + ' s reads ' + got.extras.protectedClock + ' (run boot ' + got.extras.bootClock + ' + 6 h), reference ' + exRef.protectedS + ' s', bad.length === 0, bad);
-  }
-  for (const st of want) {
-    const r = compare(refLeaves(st), cur[st].leaves);
-    check('C-001 AC3 ' + st + ': world t ' + cur[st].t + ' (' + r.same + ' of ' + doc.stages[st].paths.length + ' reference leaves identical, ' + r.nDev + ' deviate, max |dev| ' + r.maxDev + (r.maxPath ? ' at ' + r.maxPath : '') + ', tolerance abs/rel ' + TOL_ABS + ')', r.fails.length === 0, { fails: r.fails.length, first: r.fails.slice(0, 12) });
-    if (r.worst.length) console.log('INFO ' + st + ' worst leaves by tolerance use (dev, rel, ratio to allowed): ' + r.worst.slice(0, 5).map((x) => x.p + ' ' + x.dev.toExponential(2) + ' ' + x.rel.toExponential(1) + ' ' + x.ratio.toExponential(1)).join(' | '));
-    if (r.expected.length) console.log('INFO ' + st + ' expected differences ' + r.expected.length + ': ' + [...new Set(r.expected.map((e) => e.why))].join('; '));
-    if (r.added.length) console.log('INFO ' + st + ' tree-only leaves ' + r.added.length + ' (new equipment, not failed): ' + r.added.slice(0, 6).map((x) => x.p).join(', '));
-  }
-  const failed = results.filter((r) => !r[1]);
+  const failed = await runChecks(treeDir);
   console.log('\n' + (results.length - failed.length) + '/' + results.length + ' checks passed');
-  if (mutate && failed.length) console.log('MUTANT-KILLED ' + mutate + ': ' + String(failed[0][0]).slice(0, 160)); // Note: runner kill marker (lib/mutate.cjs contract).
   process.exitCode = failed.length ? 1 : 0;
 })().catch((e) => { console.error(e.stack); process.exitCode = 1; });

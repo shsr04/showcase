@@ -1,14 +1,12 @@
 'use strict';
 // Note: RC16-render-1/2, RC16-g3-2: worker-mode terminal views render at most 2 Hz and never wipe a focused input (C-012 AC5, E-020).
 // Note: Evidence class: Simulation verified (Node, DOM stub, fake worker-mode simThread with 5 ms read latency, virtual clock at 10 Hz for 10 s).
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const { createRenderer } = require('./lib/render-smoke.cjs');
-const JS = path.resolve(__dirname, '../public/endurance/js');
+const { runMutant, withMutantDir, broken } = require('./lib/mutate.cjs');
 const MUT = process.env.RR_MUTANT || '';
-let failed = 0;
-const ok = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail).slice(0, 400))); if (!cond) failed++; };
+// Note: usage: [RR_MUTANT=NAME] [RR_DEBUG=1] node scripts/guided-render-rate-check.cjs; RR_DEBUG prints the virtual render timestamps per run.
+let failed = 0, firstFail = '';
+const ok = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail).slice(0, 400))); if (!cond) { if (!failed) firstFail = name + ' :: ' + JSON.stringify(detail).slice(0, 160); failed++; } };
 // Note: a mutant is a real source edit in a temporary copy of the worker files; the check must fail on it.
 const MUTANTS = {
   // Attention: anchors name the shared gate; a weak repair that renders every completion or passes full=true must fail.
@@ -16,22 +14,12 @@ const MUTANTS = {
   'full-completion': ['87-ops-ui.js', "renderView(false);\n    return true;\n  }", "renderView(true);\n    return true;\n  }"],
   'never-render': ['87-ops-ui.js', "ui.dirty = true;\n    return flushRender(", "ui.dirty = false;\n    return flushRender("],
 };
-function sourceDir() {
-  if (!MUT) return undefined;
-  const m = MUTANTS[MUT];
-  if (!m) { console.log('FAIL unknown mutant ' + MUT); process.exit(2); }
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rr-mut-'));
-  for (const f of fs.readdirSync(JS)) fs.copyFileSync(path.join(JS, f), path.join(dir, f));
-  const txt = fs.readFileSync(path.join(dir, m[0]), 'utf8');
-  if (!txt.includes(m[1])) { console.log('FAIL mutant anchor missing: ' + MUT); process.exit(2); }
-  fs.writeFileSync(path.join(dir, m[0]), txt.replace(m[1], m[2]));
-  return dir;
-}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Note: largest number of renders in any half-open window (t - 1, t] over the recorded virtual timestamps.
 const maxPerSecond = (stamps) => stamps.reduce((m, t) => Math.max(m, stamps.filter((u) => u > t - 1 - 1e-9 && u <= t + 1e-9).length), 0);
-(async () => {
-  const R = await createRenderer({ directory: sourceDir() });
+// Note: runs every probe on source dir `dir` (undefined = the product tree); returns the failure count.
+async function main(dir) {
+  const R = await createRenderer({ directory: dir });
   const sb = R.w.sandbox;
   try {
     const terms = R.terminals();
@@ -92,6 +80,17 @@ const maxPerSecond = (stamps) => stamps.reduce((m, t) => Math.max(m, stamps.filt
     }
   } finally { R.close(); }
   console.log(failed ? 'FAILED ' + failed : 'ALL PASS');
-  if (failed && MUT) console.log('MUTANT-KILLED ' + MUT + ': ' + failed + ' assertion(s) failed'); // Note: runner kill marker (lib/mutate.cjs contract).
-  process.exit(failed ? 1 : 0);
-})().catch((e) => { console.error('CRASH', e && e.stack); process.exit(2); });
+  return failed;
+}
+
+if (MUT) {
+  // Note: an exception thrown from a product timer bypasses the promise chain, so it is a broken mutant (exit 2), never a kill.
+  for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, (e) => broken(MUT, e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : e));
+  // Note: a crash or a stale anchor is exit 2 via the lib; only the failed probes kill the mutant.
+  runMutant(MUT, Object.keys(MUTANTS), () => {
+    const [file, from, to] = MUTANTS[MUT];
+    return withMutantDir({ edits: [[file, from, to]], prefix: 'rr-mut' }, async (dir) => { await main(dir); return { failed, detail: firstFail }; });
+  });
+} else {
+  main(undefined).then((f) => process.exit(f ? 1 : 0), (e) => { console.error('CRASH', e && e.stack); process.exit(2); });
+}

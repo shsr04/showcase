@@ -7,6 +7,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const DIR = path.join(__dirname, '../../public/endurance/js');
+// Note: log line prefixes that mean the product did not load cleanly.
+const FATAL_LOG = /^(LOAD FAIL|boot error|console\.error)/;
 const SKIP_FILES = new Set(['99-main.js', 'app-finish.js']);
 const DEFAULT_MODULES = ['structure', 'ring', 'routes', 'screens', 'ops', 'ops-plant', 'ops-flight', 'ops-services', 'ops-lang', 'ops-content', 'ops-docs', 'ops-save', 'ops-lifts', 'ops-belts', 'ops-bind', 'ops-terms', 'ops-ui', 'ops-cw', 'ops-damage', 'ops-campaign', 'ops-controls-reg', 'ops-controls'];
 
@@ -33,7 +35,8 @@ function scriptList() {
 
 async function loadShip(opts = {}) {
   // Warning: without a caller log a script that fails to load is an error, never silent (rm16-L2).
-  const log = opts.log || ((m) => { if (/^LOAD FAIL/.test(m)) throw new Error(m); });
+  // Attention: a caller log may print, never swallow: fatal lines (LOAD FAIL, boot error, console.error from the product wrapper) always throw (rm17-L2/Y5).
+  const log = (m) => { if (opts.log) opts.log(m); if (!opts.tolerateLoadErrors && FATAL_LOG.test(m)) throw new Error(m); };
   const want = new Set(opts.modules || DEFAULT_MODULES);
   const sandbox = {
     console: { log() {}, warn() {}, info() {}, error: (...a) => log('console.error ' + a.map(String).join(' ').slice(0, 200)) },

@@ -20,6 +20,8 @@ function parseSel(sel) {
     return chain;
   });
 }
+// Attention: strict like a browser: appending a non-Node (array, plain object, null) throws TypeError (RC17-strict-2).
+function assertNode(c) { if (!(c instanceof Node_)) throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'."); }
 class Element extends Node_ {
   constructor(tag, doc) {
     super(); this.nodeType = 1; this.tagName = tag.toUpperCase(); this.ownerDocument = doc; this.attrs = new Map(); this.style = {}; this.listeners = {}; this.scrollTop = 0; this.scrollLeft = 0;
@@ -43,8 +45,8 @@ class Element extends Node_ {
   set innerHTML(v) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; this._html = String(v); if (v) { const t = new Text(String(v).replace(/<[^>]*>/g, '')); t.parentNode = this; this.childNodes.push(t); } }
   get outerHTML() { return `<${this.tagName.toLowerCase()}${[...this.attrs].map(([k, v]) => ` ${k}="${v}"`).join('')}>${SELF_CLOSING.has(this.tagName.toLowerCase()) ? '' : this.innerHTML + '</' + this.tagName.toLowerCase() + '>'}`; }
   setAttribute(k, v) { this.attrs.set(k, String(v)); } getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; } hasAttribute(k) { return this.attrs.has(k); } removeAttribute(k) { this.attrs.delete(k); }
-  appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.childNodes.push(c); return c; }
-  insertBefore(c, ref) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c); return c; }
+  appendChild(c) { assertNode(c); if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.childNodes.push(c); return c; }
+  insertBefore(c, ref) { assertNode(c); if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c); return c; }
   removeChild(c) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); c.parentNode = null; return c; }
   replaceChildren(...k) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; for (const x of k) this.appendChild(typeof x === 'string' ? new Text(x) : x); }
   remove() { if (this.parentNode) this.parentNode.removeChild(this); }

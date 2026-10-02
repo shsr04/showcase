@@ -4,10 +4,10 @@
 // Note: usage: node scripts/guided-grid-layout-check.cjs [--mutate=NAME | --list-mutants]; a mutant edits a temp copy of the sources and the run must then exit 1 (manifest expect: 'fail').
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createRenderer } = require('./lib/render-smoke.cjs');
+const { runMutant, withMutantDir } = require('./lib/mutate.cjs');
 const JS = path.resolve(__dirname, '../public/endurance/js');
 const arg = process.argv.slice(2).find((a) => a.startsWith('--mutate='));
 const MUT = arg ? arg.slice(9) : process.env.GRID_MUTANT || '';
@@ -26,23 +26,15 @@ const MUTANTS = {
   'lead-shown': ['87c-ops-grid.js', '.og-row > .lead:empty, .og-row > .trail:empty { display: none; }', '.og-row > .trail:empty { display: none; }'],
   'blank-space': ['87c-ops-grid.js', "return blank ? el('div', { class: cls }) :", "return blank ? el('div', { class: cls }, ' ') :"],
   'plural': ['87c-ops-grid.js', "(n === 1 ? one : many || one + 's')", "(many || one + 's')"],
-  'hyphen-break': ['87c-ops-grid.js', '.og-row .id { word-break: break-all; }', ''],
+  'hyphen-break': ['87c-ops-grid.js', '.og-row .id { word-break: normal; overflow-wrap: break-word; }', '.og-row .id { word-break: break-all; }'],
+  'table-anywhere': ['87-ops-ui.js', '#ops-ws .doc-surface .doc-table td { line-height: var(--lh); padding: 4px 12px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }', '#ops-ws .doc-surface .doc-table td { line-height: var(--lh); padding: 4px 12px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }'],
   'legend-arrow': ['87c-ops-grid.js', "/^\\s*[→←↑↓⇒]/.test(x) ? ' ' : sep", 'sep'],
   'tablet-lead': ['87e-ops-tablet-ui.js', "G.row('', [above(it.g.room), el('b', null, it.g.label)]", "G.row(it.g.room || 'Room', [el('b', null, it.g.label)]"],
   'tablet-plural': ['87e-ops-tablet-ui.js', "G.plural(it.g.rows.length, 'control')", "it.g.rows.length + ' controls'"],
 };
 if (process.argv.includes('--list-mutants')) { console.log(Object.keys(MUTANTS).join('\n')); process.exit(0); }
-function sourceDir() {
-  if (!MUT) return process.env.GRID_SRC ? path.resolve(process.env.GRID_SRC) : undefined; // Note: GRID_SRC runs the check on another source copy (RED proof on the old tree).
-  const m = MUTANTS[MUT];
-  assert.ok(m, 'unknown mutant ' + MUT);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grid-mut-'));
-  for (const f of fs.readdirSync(JS)) fs.copyFileSync(path.join(JS, f), path.join(dir, f));
-  const txt = fs.readFileSync(path.join(dir, m[0]), 'utf8');
-  assert.equal(txt.split(m[1]).length - 1, 1, 'mutant anchor must occur once: ' + MUT);
-  fs.writeFileSync(path.join(dir, m[0]), txt.replace(m[1], m[2]));
-  return dir;
-}
+// Note: GRID_SRC runs the check on another source copy (RED proof on the old tree).
+const plainDir = () => (process.env.GRID_SRC ? path.resolve(process.env.GRID_SRC) : undefined);
 
 // ---------------------------------------------------------------- CSS model (only what the grid kit uses)
 function parseRules(css) {
@@ -114,8 +106,8 @@ function bodyWidth(rules, row, W) {
 const pass = [];
 const ok = (cond, label, detail) => { assert.ok(cond, label + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail).slice(0, 500))); pass.push(label); };
 const rowsOf = (root) => root.querySelectorAll('.og-row').filter((r) => !cls(r).includes('full'));
-(async () => {
-  const dir = sourceDir();
+// Note: runs every assertion on source dir `dir` (undefined = the product tree); an assertion failure throws ERR_ASSERTION.
+async function run(dir) {
   const R = await createRenderer({ directory: dir });
   try {
     const G = R.ev('return { css: H.ops.grid.css, plural: typeof H.ops.grid.plural === "function", legend: typeof H.ops.grid.legend === "function" };');
@@ -128,7 +120,20 @@ const rowsOf = (root) => root.querySelectorAll('.og-row').filter((r) => !cls(r).
     ok(LG.join('|') === 'SPOKE A → GARDEN|LINK B / MAIN|SURVEY · RADIATOR B', 'a legend line that starts with an arrow continues the previous one', LG);
     const ID = R.ev("const e = H.ops.grid.row('BOUNDARY-SERVICE', 'x', 'y'); const f = H.ops.grid.row('Running', 'x', 'y'); return [e.children[0].className, f.children[0].className];");
     ok(/\bid\b/.test(ID[0]) && !/\bid\b/.test(ID[1]), 'an identifier token gets the id class, a plain word does not', ID);
-    ok(/\.og-row \.id \{[^}]*word-break: break-all/.test(G.css), 'the id class breaks anywhere, not at a lone hyphen (CSS)');
+    // Note: RC17-shots-5/6: ids and table words wrap at separators and spaces; a mid-word break is only the last resort (overflow-wrap: break-word), never break-all or overflow-wrap: anywhere in a table cell.
+    const idRule = rules.filter((r) => r.sel === '.og-row .id').map((r) => r.decls);
+    ok(idRule.length === 1 && (idRule[0]['word-break'] || 'normal') === 'normal' && idRule[0]['overflow-wrap'] === 'break-word', 'the id class wraps at separators; mid-word only as the last resort (CSS)', idRule);
+    const UI_SRC = fs.readFileSync(path.join(dir || JS, '87-ops-ui.js'), 'utf8');
+    const cellRules = [...rules, ...parseRules(UI_SRC.slice(UI_SRC.indexOf('#ops-ws th {'), UI_SRC.indexOf('#ops-ws th {') + 9000))].filter((r) => /(^|\s)(th|td)$/.test(r.sel) && /#ops-ws|doc-table/.test(r.sel));
+    ok(cellRules.length >= 3, 'table cell rules found in 87-ops-ui.js', cellRules.map((r) => r.sel));
+    const anywhereCells = cellRules.filter((r) => /doc-table/.test(r.sel) && /anywhere/.test(r.decls['overflow-wrap'] || '')).map((r) => r.sel);
+    ok(!anywhereCells.length, 'manual table cells never use overflow-wrap: anywhere (it shrinks the first column below its longest word)', anywhereCells);
+    const docTd = cellRules.filter((r) => r.sel === '#ops-ws .doc-surface .doc-table td');
+    const docTh = cellRules.filter((r) => r.sel === '#ops-ws .doc-surface .doc-table th');
+    ok(docTd.length === 1 && docTd[0].decls['overflow-wrap'] === 'break-word' && docTh.length === 1 && docTh[0].decls['overflow-wrap'] === 'break-word', 'manual table td and th set overflow-wrap: break-word themselves (th would inherit anywhere from #ops-ws th)', { td: docTd.map((r) => r.decls['overflow-wrap']), th: docTh.map((r) => r.decls['overflow-wrap']) });
+    // Note: class guard: no ops UI stylesheet may break words anywhere with break-all.
+    const breakAll = fs.readdirSync(dir || JS).filter((f) => /^8[0-9a-z-]*\.js$/.test(f) && /word-break:\s*break-all/.test(fs.readFileSync(path.join(dir || JS, f), 'utf8')));
+    ok(!breakAll.length, 'no ops UI source uses word-break: break-all', breakAll);
 
     // ---- 2. rows of real views: empty lead and trail columns collapse; state words fit; list bodies keep a minimum width.
     const seen = { rows: 0, emptyLead: 0, emptyTrail: 0, trails: new Map() };
@@ -222,9 +227,15 @@ const rowsOf = (root) => root.querySelectorAll('.og-row').filter((r) => !cls(r).
     const counts = root.querySelectorAll('.trail').map((t) => t.textContent).filter((t) => /\d+ control/.test(t));
     ok(counts.every((t) => /^1 control$/.test(t) || !/^1 controls$/.test(t)), 'rendered count texts', counts.slice(0, 5));
     console.log(`guided-grid-layout-check OK${MUT ? ' (mutant ' + MUT + ' SURVIVED)' : ''}: ${pass.length} assertions; ${rendered} views, ${seen.rows} rows, ${seen.emptyLead} empty leads, ${seen.emptyTrail} empty trails; c3 ${c3}`);
-  } catch (e) {
-    console.error(`guided-grid-layout-check FAILED${MUT ? ' under mutant ' + MUT : ''}: ${e.message}`);
-    if (MUT) console.log('MUTANT-KILLED ' + MUT + ': ' + String(e.message).split('\n')[0].slice(0, 160)); // Note: runner kill marker (lib/mutate.cjs contract).
-    process.exitCode = 1;
   } finally { R.close(); }
-})();
+}
+
+if (MUT) {
+  // Note: only an assertion failure counts as a kill; a crash or a stale anchor is exit 2 via the lib.
+  runMutant(MUT, Object.keys(MUTANTS), () => {
+    const [file, from, to] = MUTANTS[MUT];
+    return withMutantDir({ edits: [[file, from, to]], prefix: 'grid-mut' }, async (dir) => { await run(dir); return { failed: 0, detail: pass.length + ' assertions passed' }; });
+  });
+} else {
+  run(plainDir()).catch((e) => { console.error('guided-grid-layout-check FAILED: ' + (e && e.message)); process.exitCode = 1; });
+}

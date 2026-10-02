@@ -695,7 +695,8 @@ void main() {
   const LAMP_COLS = [0x40ff80, 0xffb020, 0xff3a2a], LAMP_M = m4.create();
   const DOOR_SPANS = [[-47.7, -42.3, 3.2], [-3.9, 3.9, 3.8], [42.3, 47.7, 3.2]];
   // Note: wall furniture beside the main leaf on both faces: the dP gauge disc (lateral gaugeY, radius gaugeR, height gaugeH) and the status panel (lateral panelY, width panelW, centre height panelH); shared with the release-cabinet placement so nothing overlaps.
-  const GATE_KIT = { gaugeY: DOOR_SPANS[1][1] + 0.75, gaugeR: 0.2, gaugeH: 1.55, panelY: 7.2, panelW: 1.6, panelH: 2.1 };
+  // Note: RC17-shots2-1: the status lamp lens (radius r, lateral offset off from the wall plane, centre above the door head by `above`) is part of the kit so the legend plates above the doors stand clear of it (37-routes gateLegends).
+  const GATE_KIT = { gaugeY: DOOR_SPANS[1][1] + 0.75, gaugeR: 0.2, gaugeH: 1.55, panelY: 7.2, panelW: 1.6, panelH: 2.1, lamp: { r: 0.12, off: 0.47, above: 0.45 }, spans: DOOR_SPANS };
   // Note: RC-S9: square canvas px, slim header and larger row type for the ten-row unpowered panel.
   const GATE_PANEL = { px: 288, w: GATE_KIT.panelW, headK: 0.7, labelK: 0.44, valueK: 0.52 };
   // Note: G15.4 presence reach = nearRadius + closing speed x GATE_LEAD (m, s): the request chain from the walker to a leaf that clears the lane; the terms are measured parts of that chain, not a literal reach.
@@ -789,8 +790,8 @@ void main() {
         const at = (y, hh, s) => { const o = geo.cyl(th, y, C.R_FLOOR - hh); return [o[0] + f.t[0] * s, o[1], o[2] + f.t[2] * s]; };
         const nrm = [f.t[0] * sg, 0, f.t[2] * sg];
         A0.setColor(0x1d2226, 0.3).setMat(0.2, 0, 0, Z_RING);
-        withY(A0, at(yc, h + 0.45, sg * 0.47), nrm, () => A0.cylinder(0.115, 0.045, 10));
-        LAMP_COLS.forEach((col, k) => { const mb = lampB[k]; mb.setColor(col, 0.4).setMat(0, 0.8, 0, Z_RING); withY(mb, at(yc, h + 0.45, sg * 0.47), nrm, () => mb.cylinder(0.12, 0.05, 10)); });
+        withY(A0, at(yc, h + GATE_KIT.lamp.above, sg * GATE_KIT.lamp.off), nrm, () => A0.cylinder(0.115, 0.045, 10));
+        LAMP_COLS.forEach((col, k) => { const mb = lampB[k]; mb.setColor(col, 0.4).setMat(0, 0.8, 0, Z_RING); withY(mb, at(yc, h + GATE_KIT.lamp.above, sg * GATE_KIT.lamp.off), nrm, () => mb.cylinder(GATE_KIT.lamp.r, 0.05, 10)); });
         const gp = at(b + (GATE_KIT.gaugeY - DOOR_SPANS[1][1]), GATE_KIT.gaugeH, sg * 0.4);
         withY(A0, gp, nrm, () => {
           A0.setColor(0x2b3036, 0.4).setMat(0.6, 0, 2, Z_RING); A0.cylinder(GATE_KIT.gaugeR, 0.06, 16);

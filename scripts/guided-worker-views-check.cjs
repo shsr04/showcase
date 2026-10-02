@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createSimulation } = require('./lib/simulation.cjs');
+const { SRC, withMutantDir, replaceOnce } = require('./lib/mutate.cjs');
 let failed = 0;
 const ok = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); if (!cond) failed++; };
 // Note: --push-rates runs only the slow E-033 push-rate measurement (own manifest entry, not --fast); the default run skips it.
@@ -127,6 +128,7 @@ async function main() {
     const wr = await w.read('events.get', ['no-such-event']).catch((e) => e);
     ok('F-OPS-9 unknown event id reads as null (no replica fallback)', wr === null, wr);
   } finally { w.close(); }
+  await compatForward();
   if (failed) { console.error(failed + ' check(s) failed'); process.exitCode = 1; } else console.log('worker views checks passed');
 }
 // Note: RC16-hz-2 / E-033: measured push rates of the two gate views; the host rule is read from 96-ops-sim-host.js, so removing world.gate from REALTIME_VIEW or making gateRelease realtime changes the measurement and fails.
@@ -164,6 +166,22 @@ async function gatePushRates() {
   ok('E-033 mutant: world.gate dropped from the realtime set is detected by the measurement', !realtimeOk(slowGate), slowGate);
   const fastRelease = await run(hostSrc.replace("new Set(['world.gate'])", "new Set(['world.gate', 'world.gateRelease'])"));
   ok('E-033 mutant: world.gateRelease made realtime is detected by the measurement', !throttledOk(fastRelease), fastRelease);
+}
+// Note: RC17-boot-2: an ops-save-compat raised while the worker restores (lateInit) must reach the host as an 'event' message; evidence class: Simulation verified.
+async function compatForward() {
+  const compatEvents = async (dir) => {
+    const w = createSimulation({ seed: 731, directory: dir, search: '', storage: { 'endurance.run.v1': 'not a save record' } });
+    try { await w.init(); return w.messages.filter((m) => m.type === 'event' && m.data && m.data.name === 'ops-save-compat'); } finally { w.close(); }
+  };
+  const good = await compatEvents(SRC);
+  ok('RC17-boot-2: an unreadable save raised during worker init is forwarded as ops-save-compat', good.length === 1 && !!good[0].data.payload && good[0].data.payload.problem === 'unreadable', good.map((m) => m.data));
+  // Note: the mutant restores the late attach (listeners after lateInit), the old behaviour.
+  const src = require('node:fs').readFileSync(path.join(SRC, 'sim-worker-runtime.js'), 'utf8');
+  const attach = /^ *for \(const name of forwarded\) H\.events\.on\(name,[^\n]*\n/m.exec(src);
+  ok('RC17-boot-2: the forwarded-listener attach line is present exactly once', !!attach && src.split('for (const name of forwarded)').length === 2, null);
+  if (!attach) return;
+  const late = await withMutantDir({ edits: [['sim-worker-runtime.js', attach[0], ''], ['sim-worker-runtime.js', "    H.events.on('ops-tick'", attach[0] + "    H.events.on('ops-tick'"]], prefix: 'compat-forward' }, compatEvents);
+  ok('RC17-boot-2 mutant: attaching the listeners after lateInit loses the compat event (detected)', late.length === 0, late.map((m) => m.data));
 }
 // Note: evaluates the host's VIEW_INTERVAL, REALTIME_VIEW and intervalOf declarations as written in 96-ops-sim-host.js.
 function hostIntervalOf(src) {

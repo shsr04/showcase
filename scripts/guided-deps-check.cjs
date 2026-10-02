@@ -3,8 +3,11 @@
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { createSimulation } = require('./lib/simulation.cjs');
+const { killed, survived, broken, unknown } = require('./lib/mutate.cjs');
 const MUTANT = process.env.DEPS_MUTANT || '';
 const MODULE_MUTANTS = ['shortest', 'idsort', 'nodir', 'noscc', 'nowater'];
+const MUTANTS = [...MODULE_MUTANTS, 'dangling', 'waterlink'];
+if (MUTANT && !MUTANTS.includes(MUTANT)) unknown(MUTANT, MUTANTS);
 const ALL_SUBS = ['water', 'lifesupport', 'garden', 'transport', 'docking', 'robotics', 'power', 'thermal', 'comms', 'flight', 'computers', 'science'];
 // Note: the six subsystems of Q84 must contribute declared (or table-referenced) dependencies of their own.
 const DECLARED_SUBS = ['water', 'lifesupport', 'garden', 'transport', 'docking', 'robotics'];
@@ -75,6 +78,11 @@ function checkLayout(g, rows) {
     const dangling = ev(`return H.ops.deps.edges().filter((e) => !(H.ops.equip.get(e.from) || H.ops.deps.pseudo(e.from)) || !(H.ops.equip.get(e.to) || H.ops.deps.pseudo(e.to))).map((e) => e.from + '>' + e.to);`);
     assert.deepEqual(dangling, [], 'every edge endpoint is a device or a registered pseudo-node');
     assert.equal(ev('const a = H.ops.deps.edges(), b = H.ops.deps.edges(); return a === b;'), true, 'edges are memoised (same list between calls)');
+    // Note: RC17-origins-3: the network root and the airlock host come from registry data, so the edges they produce must exist.
+    assert.equal(ev("return H.ops.equip.group('net.root').length;"), 1, 'exactly one equipment is in the registry group net.root');
+    assert.ok(E.filter((e) => e.kind === 'net').length >= 10, 'the net adapter reaches the hubs from the root: ' + E.filter((e) => e.kind === 'net').length);
+    assert.ok(E.some((e) => e.via === 'runs the lock cycle'), 'the docking sequencer drives at least one airlock (host derived from the sequencer)');
+    assert.ok(E.some((e) => e.via === 'exterior access airlock'), 'a crawler robot depends on a hull airlock (host derived from the sequencer)');
     const NO = ev('return H.ops.deps.NO_DEPS;');
     for (const [s, why] of Object.entries(NO)) assert.ok(typeof why === 'string' && why.length > 10, 'NO_DEPS ' + s + ' has a reason');
     const terms = ev(`return H.ops.term.list('prog').map((t) => ({ id: t.id, subsystem: t.subsystem, caps: t.caps, scope: H.ops.equip.list((e) => !e.control && (t.caps.includes(e.subsystem) || t.subsystem === e.subsystem)).map((e) => ({ id: e.id, sub: e.subsystem })) }));`);
@@ -119,13 +127,19 @@ function checkLayout(g, rows) {
     console.log('edges', E.length, 'by kind', JSON.stringify(byKind));
     console.log('declared by subsystem', JSON.stringify(bySub));
     for (const l of perTerm) console.log('  ' + l);
-    console.log(`deps check: PASS (${G.length} layout graphs, ${terms.length} terminals, ${((Date.now() - t0) / 1000).toFixed(1)} s)${MUTANT ? ' [mutant ' + MUTANT + ' NOT detected]' : ''}`);
+    console.log(`deps check: PASS (${G.length} layout graphs, ${terms.length} terminals, ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
     w.close();
+    // Note: a mutant run that passes every property survived.
+    if (MUTANT) survived('deps ' + MUTANT, 'every property still holds');
     process.exit(0);
   } catch (e) {
-    console.error('deps check: FAIL' + (MUTANT ? ' [mutant ' + MUTANT + ']' : '') + '\n' + (e && e.message || e));
-    if (MUTANT) console.error('MUTANT-KILLED deps ' + MUTANT + ': ' + String(e && e.message || e).split('\n')[0].slice(0, 160));
-    w.close();
+    try { w.close(); } catch (e2) { /* Note: the sim may already be closed. */ }
+    // Warning: only a failed assertion kills a mutant; any other error is a broken mutant (exit 2).
+    if (MUTANT) {
+      if (e && e.code === 'ERR_ASSERTION') killed('deps ' + MUTANT, String(e.message).split('\n')[0].slice(0, 160));
+      broken('deps ' + MUTANT, e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : e);
+    }
+    console.error('deps check: FAIL\n' + (e && e.message || e));
     process.exit(1);
   }
 })();

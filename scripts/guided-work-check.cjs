@@ -2,10 +2,13 @@
 // Note: targeted checks of the category-neutral work model (O.work, js/87w-ops-work.js) on the candidate worker files; no browser.
 const assert = require('node:assert/strict');
 const { createSimulation } = require('./lib/simulation.cjs');
+const mutate = require('./lib/mutate.cjs');
 const pass = [];
 const ok = (cond, label, detail) => { assert.ok(cond, label + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail).slice(0, 400))); pass.push(label); };
 const STALE = 'stores.locker_a.link_03', SPARE = 'stores.service_link_module_b';
 const MUTANT = process.env.WORK_MUTANT || '';
+// Note: ratio ceiling for work.list against the in-run reference read; measured normal ratio is printed on every run.
+const WORK_RATIO_MAX = 15;
 // Note: the opening fixture's chain: automatic link recovery, link slot, controller reachability, receiver, contact reception.
 const LINK_CHAIN = /link_recovery|reception|receiver|service_connection|connection-controller|CTL_LINK/i;
 const chainText = (row, fu) => JSON.stringify({ label: row.label, status: row.statusLabel, binding: row.bindingId, program: row.programId, started: fu.started.map((x) => x.program), waiting: fu.waiting.map((x) => x.program), conds: fu.conditions.map((c) => c.id + ' ' + c.label), actions: fu.actions.map((a) => a.id + ' ' + a.label) });
@@ -93,10 +96,13 @@ async function scenarioClosed() {
     ok(m2.abort && /STOP/.test(m2.abort.label), 'abort control location retained');
     ok(m2.timeline.some((x) => x.state === 'completed') && m2.timeline.some((x) => x.state === 'pending'), 'timeline has completed and pending phases');
     ok(!m2.timeline.some((x) => x.state === 'pending' && x.key === 'ROB_DRV.halt'), 'conditional recovery step is not listed as a pending phase');
-    const t0 = process.hrtime.bigint();
-    for (let i = 0; i < 20; i++) O.work.list({ terminal: TERM });
-    const perCall = Number(process.hrtime.bigint() - t0) / 20 / 1e6;
-    ok(perCall < 25, 'work.list stays cheap (ms per call: ' + perCall.toFixed(1) + ')', perCall);
+    if (MUTANT === 'slow-list') { const wl = O.work.list; O.work.list = (o) => { let r; for (let i = 0; i < 20; i++) r = wl(o); return r; }; }
+    // Note: wall-clock is load-dependent; work.list is timed against a fixed in-process CPU workload (build, sort, JSON round trip of 3000 records) measured in the same run, best of 5 rounds each.
+    const bench = (fn) => { let best = Infinity; for (let k = 0; k < 5; k++) { const t0 = process.hrtime.bigint(); for (let i = 0; i < 20; i++) fn(); best = Math.min(best, Number(process.hrtime.bigint() - t0) / 20 / 1e6); } return best; };
+    const refMs = bench(() => { const a = []; for (let i = 0; i < 3000; i++) a.push({ id: 'k' + ((i * 7919) % 3001), n: i, t: 'row ' + i }); a.sort((x, y) => (x.id < y.id ? -1 : 1)); JSON.parse(JSON.stringify(a)); });
+    const perCall = bench(() => O.work.list({ terminal: TERM }));
+    const ratio = perCall / Math.max(refMs, 0.01);
+    ok(ratio < WORK_RATIO_MAX, 'work.list stays cheap (' + perCall.toFixed(2) + ' ms/call vs reference workload ' + refMs.toFixed(2) + ' ms/call, ratio ' + ratio.toFixed(1) + ' < ' + WORK_RATIO_MAX + ')', { perCall, refMs, ratio });
     const viaWorker = await w.read('work.list', [{ terminal: TERM }]);
     ok(Array.isArray(viaWorker) && viaWorker.some((r) => r.operationId === mainOp.id && r.controlId === MAIN), 'work.list is readable through the worker protocol');
     // Note: identity over reload: a restored world shows the same order ids and no duplicates.
@@ -208,9 +214,24 @@ async function scenarioCategories() {
     O.controls.press(WCB + '.open_button', { by: 'test' }, { hold: false });
     await w.jump(10);
     ok(O.net.reachable('net.core', 'water.controller') === false && O.power.breaker(WCB).state === 'open', 'water controller lost with its supply breaker open', O.power.breaker(WCB).state);
+    // Note: runtime mutants of the guidance sources, applied while the supply breaker is open and after the plain state check above.
+    if (MUTANT === 'water-no-unmet') { const of = O.deps.of; O.deps.of = (id) => of(id).filter((e) => e.via !== 'feeder breaker'); }
+    if (MUTANT === 'water-wrong-control') { const cr = O.consoles.controlRecord; O.consoles.controlRecord = (id) => cr(id === WCB + '.close_button' ? MAIN : id); }
+    // Note: positive half (AC7): the guidance for the lost controller is derived from real data only: supply circuit, its feeder breaker with live state, and the control whose binding closes it.
+    const guideOf = (ctl) => {
+      const circ = O.deps.of(ctl).find((e) => e.kind === 'power');
+      const feeder = circ && O.deps.of(circ.to).find((e) => e.via === 'feeder breaker');
+      const bk = feeder && O.power.breaker(feeder.to);
+      const rec = feeder && O.consoles.controlRecord(feeder.to + '.close_button');
+      return { feeder: feeder ? feeder.to : null, state: bk ? bk.state : null, control: rec && rec.id, closes: !!(rec && (rec.receivers || []).includes('plant.breaker_close') && (rec.bindings || []).some((b) => b.entry === 'plant.breaker_close' && b.sub)), host: rec ? rec.hostReachable : null };
+    };
+    const guide = guideOf('water.controller');
+    ok(guide.feeder === WCB && guide.state !== 'closed', 'guidance names the open supply breaker as an unmet condition', guide);
+    ok(guide.control === WCB + '.close_button' && guide.closes && !LINK_CHAIN.test(JSON.stringify(guide)), 'guidance offers the supply breaker CLOSE control (not a link control)', guide);
     O.controls.press(WCB + '.close_button', { by: 'test' }, { hold: false });
     await w.jump(30);
     ok(O.net.reachable('net.core', 'water.controller') === true && O.power.breaker(WCB).state === 'closed', 'water controller repaired by the real CLOSE handle', O.power.breaker(WCB).state);
+    ok(guideOf('water.controller').state === 'closed', 'guidance condition clears once the supply breaker is closed', guideOf('water.controller'));
     const wrows = O.work.list({ terminal: 'term.ops.main', recent: 50 }).filter((r) => /s5\.water/.test(r.eventId ? (r.bindingId || '') + r.label : ''));
     ok(wrows.length >= 2, 'water-controller open and close work rows exist', wrows.map((r) => r.label));
     ok(wrows.every((r) => !LINK_CHAIN.test(chainText(r, r.operationId ? O.work.followUps(r.operationId, { terminal: 'term.ops.main' }) : { started: [], waiting: [], conditions: [], actions: [] }))), 'water-controller repair rows show no link-to-reception chain', wrows.map((r) => chainText(r, { started: [], waiting: [], conditions: [], actions: [] })));
@@ -221,5 +242,11 @@ async function scenarioCategories() {
   if (process.env.WORK_ONLY !== 'categories') { const a = await scenarioClosed(); a.w.close(); await scenarioTripped(); }
   await scenarioCategories();
   console.log(pass.map((p) => 'PASS ' + p).join('\n'));
-  console.log('work checks passed: ' + pass.length + (MUTANT ? ' [mutant ' + MUTANT + ' NOT detected]' : ''));
-})().catch((e) => { console.error(pass.map((p) => 'PASS ' + p).join('\n')); console.error('FAIL ' + (e.stack || e)); if (MUTANT) console.error('MUTANT-KILLED work ' + MUTANT + ': ' + String(e.message || e).slice(0, 160)); process.exitCode = 1; });
+  if (MUTANT) mutate.survived('work ' + MUTANT, pass.length + ' checks passed');
+  console.log('work checks passed: ' + pass.length);
+})().catch((e) => {
+  console.error(pass.map((p) => 'PASS ' + p).join('\n')); console.error('FAIL ' + (e.stack || e));
+  // Warning: under a mutant only an assertion failure is a kill; a crash in the product is exit 2.
+  if (MUTANT) { if (e && e.code === 'ERR_ASSERTION') mutate.killed('work ' + MUTANT, e.message); mutate.broken('work ' + MUTANT, e); }
+  process.exitCode = 1;
+});

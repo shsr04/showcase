@@ -85,7 +85,7 @@ window.__halcyonFile = "87-ops-ui.js";
           try { st.power = OPS.power.attach(id, { bus: 'power.bus.s' + (t.sector + 1), kW: t.role === 'ops' || t.role === 'altops' ? 0.8 : 0.35, priority: t.role === 'ops' || t.role === 'altops' ? 1 : 2 }) || null; } catch (e) { H.warn('ops-ui: power.attach ' + id + ' failed: ' + e.message); }
         }
       }
-      OPS.prog.installer(installPanelPrograms);
+      if (OPS.prog && typeof OPS.prog.installer === 'function') OPS.prog.installer(installPanelPrograms);
       OPS.persist.register('terminals', {
         save: () => Object.fromEntries([...TS].filter(([, v]) => v.st.damaged).map(([k]) => [k, { damaged: true }])),
         load(d) { for (const [k, v] of TS) v.st.damaged = !!(d && d[k] && d[k].damaged); },
@@ -316,8 +316,8 @@ window.__halcyonFile = "87-ops-ui.js";
     const P = OPS.prog, L = OPS.lang;
     if (!P || !P.install || !L || !L.validate || !P.get) return;
     for (const d of PANEL_PROGRAMS) {
-      if (P.get(d.id)) continue;
       const text = d.text.join('\n');
+      if (P.get(d.id)) { if (typeof P.upgradeFactory === 'function') P.upgradeFactory(Object.assign({ by: 'installation record' }, d, { text })); continue; }
       // Note: install only source the interpreter accepts (older interpreters without BINDING skip the bindings).
       const v = safe(() => L.validate(text, { program: d.id }), null);
       if (!v || !v.ok) { H.warn('ops-ui: panel program ' + d.id + ' not installed: ' + (v && v.diags ? v.diags.map((x) => x.code + ' ' + (x.msg || '')).join('; ') : 'validator fault')); continue; }
@@ -369,7 +369,7 @@ window.__halcyonFile = "87-ops-ui.js";
       else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
       else e.setAttribute(k, v === true ? '' : v);
     }
-    for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.appendChild(typeof k === 'string' || typeof k === 'number' ? document.createTextNode(String(k)) : k);
+    for (const k of kids.flat(Infinity)) if (k !== null && k !== undefined && k !== false) e.appendChild(typeof k === 'string' || typeof k === 'number' ? document.createTextNode(String(k)) : k);
     return e;
   }
   const lang = () => (OPS.lang && OPS.lang.validate ? OPS.lang : null);
@@ -508,13 +508,14 @@ window.__halcyonFile = "87-ops-ui.js";
   #ops-ws .doc-surface .view-title, #ops-ws .doc-surface h1, #ops-ws .doc-surface h2, #ops-ws .doc-surface h3, #ops-ws .doc-surface h4 { font-size: var(--fs); line-height: var(--lh); font-weight: 700; margin: 12px 0 4px; }
   #ops-ws .doc-surface .meta, #ops-ws .doc-surface .dim { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--muted); }
   #ops-ws .doc-surface .body { max-width: 80ch; white-space: normal; margin: 4px 0 8px; }
+  #ops-ws .doc-surface .og-row > .body { max-width: none; margin: 0; }
   #ops-ws .doc-surface strong { font-weight: 700; }
   #ops-ws .doc-surface pre, #ops-ws .doc-surface code { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; font-family: var(--mono, monospace); font-size: var(--fs-sm); }
   #ops-ws .doc-surface .doc-page { container: docpage / inline-size; }
   #ops-ws .doc-surface .doc-page .sec { margin: 0; }
   #ops-ws .doc-surface .doc-table { width: 100%; max-width: 100%; table-layout: auto; margin: 4px 0 12px; border-collapse: collapse; }
-  #ops-ws .doc-surface .doc-table th { font-size: var(--fs-sm); font-weight: 700; color: var(--muted); padding: 4px 12px 4px 0; text-align: left; }
-  #ops-ws .doc-surface .doc-table td { line-height: var(--lh); padding: 4px 12px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  #ops-ws .doc-surface .doc-table th { font-size: var(--fs-sm); font-weight: 700; color: var(--muted); padding: 4px 12px 4px 0; text-align: left; overflow-wrap: break-word; }
+  #ops-ws .doc-surface .doc-table td { line-height: var(--lh); padding: 4px 12px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
   #ops-ws .doc-surface .kv-table td.key { width: 28%; font-size: var(--fs-sm); font-weight: 700; color: var(--muted); }
   #ops-ws .doc-surface .doc-steps, #ops-ws .doc-surface .doc-list, #ops-ws .doc-surface .doc-errors { max-width: 80ch; margin: 4px 0 8px; padding-left: 1.6em; }
   #ops-ws .doc-surface .doc-steps li, #ops-ws .doc-surface .doc-list li, #ops-ws .doc-surface .doc-errors li { padding: 0 0 4px 4px; }
@@ -620,6 +621,8 @@ window.__halcyonFile = "87-ops-ui.js";
     placeDebug: () => placeDbg,
     // Note: test hook: renders one view of one terminal into a detached element (Node render smokes with scripts/lib/dom-stub.cjs).
     renderDetached: (id, view, full = true) => { const t = OPS.term.get(id); if (!t || !RENDER[view]) return null; const main = el('div', { class: 'main' }); RENDER[view](main, t, full); return main; },
+    // Note: test hook: renders one manual page into a detached element (guided-docs-render-all-check, strict stub DOM).
+    renderManualDetached: (d, focus) => renderManual(d, focus),
     sel: (id) => S(id),
     views: (id) => { const t = OPS.term.get(id); return t ? (VIEWS[t.role] || []).map((v) => v[0]) : []; },
   };
@@ -932,7 +935,12 @@ window.__halcyonFile = "87-ops-ui.js";
   function focusEl(e, reveal = true) {
     if (!e) return false;
     safe(() => e.focus({ preventScroll: true }));
-    if (reveal && e !== ui.main && e.scrollIntoView) safe(() => e.scrollIntoView({ block: 'nearest' }));
+    // Note: a row of a scrolling .og-list is revealed with a margin, so its outline and second line are never cut (RC17-shots-7).
+    if (reveal && e !== ui.main) {
+      const l = e.closest && e.closest('.og-list');
+      if (l && l !== e && OPS.grid && OPS.grid.reveal && l.scrollHeight > l.clientHeight) safe(() => OPS.grid.reveal(l, e));
+      else if (e.scrollIntoView) safe(() => e.scrollIntoView({ block: 'nearest' }));
+    }
     return document.activeElement === e;
   }
   function snapFocus() {
@@ -2619,7 +2627,7 @@ window.__halcyonFile = "87-ops-ui.js";
     if (!full) return;
     const sel = S(t.id), G = OPS.grid;
     main.innerHTML = '';
-    const q = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'aria-label': 'Search', placeholder: 'Equipment, interface, operation, manual reference or error code' });
+    const q = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'aria-label': 'Search', placeholder: 'Equipment, manual, error, interface' });
     q.value = sel.q || '';
     const lst = G.list([], { keep: 'doc-results', label: 'Results' });
     const body = el('div', { class: 'og-stack', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'doc-detail', 'aria-label': 'Document' });
@@ -2706,7 +2714,8 @@ window.__halcyonFile = "87-ops-ui.js";
       if (!shown.length) box.appendChild(G.note('No entry matches the filter.'));
       for (const g of errorGroups(shown)) {
         const gOpen = sel.eg[g.key] === undefined ? filtered : sel.eg[g.key];
-        const head = G.row(g.key, g.label, g.codes.length + (g.codes.length === 1 ? ' entry' : ' entries'), { item: 'errg:' + g.key, bold: 'lead', onclick: () => keepFocus(() => { sel.eg[g.key] = !gOpen; draw(); }) });
+        // Note: no lead: the owner key is a chapter id, not a word for the player (RC17-ui-4).
+        const head = G.row('', g.label, g.codes.length + (g.codes.length === 1 ? ' entry' : ' entries'), { item: 'errg:' + g.key, bold: 'body', onclick: () => keepFocus(() => { sel.eg[g.key] = !gOpen; draw(); }) });
         head.setAttribute('data-group', g.key);
         head.setAttribute('aria-expanded', gOpen ? 'true' : 'false');
         const rows = [head];
@@ -2737,7 +2746,7 @@ window.__halcyonFile = "87-ops-ui.js";
     main.innerHTML = '';
     const St = OPS.stores && OPS.stores.search ? OPS.stores : null;
     if (!St) { unavailable(main, 'Inventory service not responding.'); return; }
-    const q = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'aria-label': 'Search stock', placeholder: 'e.g. CTL_LINK · link · CL-2 · stores.locker_c' });
+    const q = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'aria-label': 'Search stock', placeholder: 'e.g. CTL_LINK, link, CL-2, locker_c' });
     q.value = sel.q || '';
     const lst = G.list([], { keep: 'stock-list', label: 'Stock records', tall: true });
     const body = el('div', { class: 'og-stack', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'stock-detail', 'aria-label': 'Stock record' });

@@ -993,9 +993,10 @@ vent_module · module (ENUM, required): open a sealed fire zone's hull vent valv
   });
 
   ifMan('HAB_CTL', {
+    rev: 2,
     title: 'Habitat utility interface', terminal: 'doc.lifesupport', equipment: ['habitat.galley', 'habitat.hygiene', 'habitat.laundry', 'habitat.cabin_climate'],
     purpose: `HAB_CTL covers habitat utilities: galley (habitat.galley), hygiene (habitat.hygiene), laundry (habitat.laundry) and cabin climate (habitat.cabin_climate).`,
-    operation: `Equipment in standby draws standby power only; on runs it at its working load. Nothing runs for occupants who are not there: demand comes from what is switched on. The galley has drawn nothing from the cold room since D210 (records.log.cold_room).`,
+    operation: `Equipment in standby draws standby power only; on runs it at its working load. Nothing runs for occupants who are not there: demand comes from what is switched on. Dated record: the cold-room log (records.log.cold_room) shows no galley draw on D210.`,
     params: `mode (ENUM off/standby/on). power (POWER), water_use (FLOW): observations.
 mode needs the lifesupport capability (Life Support programming terminal). power reads the present electrical demand, water_use the potable draw (grey water returns through Water Recovery).`,
     example: `READ habitat.galley.power INTO galley_kw\nSET habitat.laundry.mode VALUE standby`,
@@ -1717,6 +1718,7 @@ Observations: port_a, port_b, hull_airlock (ENUM pressurised/vented/cycling/part
 
   // ============================================================ MANUALS: operations (doc.ops) comms, flight, network, lifts
   ifMan('COM_RX', {
+    rev: 2,
     title: 'Communications receiver interface', terminal: 'doc.ops', equipment: ['comms.receiver_b'], ops: ['receive'],
     purpose: `COM_RX is the interface of a comms receiver chain: antenna pointing, low-noise front-end, demodulator and the archive writer. receive() records one contact opportunity into an RX_STORE archive.`,
     operation: `The receiver powers its front-end about two minutes before the opportunity opens, locks to the carrier when geometry allows, and writes received frames to the destination as they arrive. The front-end dissipates heat into its cooling loop (receiver B: thermal loop B). If loop B outlet temperature passes the software trip on thermal.controller_b the receiver is inhibited; the fixed front-end cut-out acts at 58 degC and resets at 50 degC (THERM-SERVICE §7).\n\nWhat is recorded is what actually arrived. An interrupted reception leaves a partial record; nothing is filled in.`,
@@ -1764,7 +1766,7 @@ Further observations: attitude_error (ANGLE, spin-axis wobble from the centre-of
     purpose: `NET_CTL is the interface of sector network switches and controller hosts: link status and path, and reconnection over an alternate path where one is installed.`,
     operation: `Sector switches net.sector.1 … net.sector.6 form a ring with a hub link. A lost segment is bypassed the other way round the ring automatically. reconnect(via) moves a controller to another installed path; it cannot create a path that is not installed.`,
     params: `link_status, path: observations.\nreconnect · via (required): an installed switch or link ID listed in the controller's installation record.
-uplink (TEXT): the neighbour the node currently uses as its uplink (primary or the pre-cabled alternate). Controller hosts: ctl.thermal, ctl.power and ctl.lighting on net.sector.4 (alternate net.spoke.D); ctl.lifesupport and ctl.water on net.sector.5 (alternate net.spoke.E); ctl.garden on net.sector.3 (alternate net.garden); ctl.flight on net.sector.1 (alternate net.core); ctl.science on net.sector.2 (alternate net.spoke.B); ctl.robotics, ctl.fabrication and ctl.docking on net.sector.6 (alternate net.spoke.F); ctl.comms on net.sector.1 (alternate net.core).`,
+uplink (TEXT): the neighbour the node uses as its uplink (primary or the pre-cabled alternate). Controller hosts: ctl.thermal, ctl.power and ctl.lighting on net.sector.4 (alternate net.spoke.D); ctl.lifesupport and ctl.water on net.sector.5 (alternate net.spoke.E); ctl.garden on net.sector.3 (alternate net.garden); ctl.flight on net.sector.1 (alternate net.core); ctl.science on net.sector.2 (alternate net.spoke.B); ctl.robotics, ctl.fabrication and ctl.docking on net.sector.6 (alternate net.spoke.F); ctl.comms on net.sector.1 (alternate net.core).`,
     example: `READ net.sector.4.link_status INTO s4\nREAD ctl.thermal.path INTO route`,
     prereq: `Alternate path installed and powered.`,
     effects: `Traffic moves to the new path.`,
@@ -3835,7 +3837,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
     const prog = O.prog;
     for (const r of ROUTINES) {
       // Note: a routine counts as done only while its program exists, so a restore without it installs it again.
-      if (done.routines.has(r.id) && prog && typeof prog.get === 'function' && prog.get(r.id)) continue;
+      if (done.routines.has(r.id) && prog && typeof prog.get === 'function' && prog.get(r.id)) { if (typeof prog.upgradeFactory === 'function') { const { _needs, ...def } = r; prog.upgradeFactory(Object.assign({ terminals: [] }, def)); } continue; }
       if (!prog || typeof prog.install !== 'function') { pending.push(r.id); continue; }
       // Note: a binding for a control another owner registers later waits until the control exists.
       if (r._needs && !(O.controls && O.controls.get && O.controls.get(r._needs))) { pending.push(r.id); continue; }

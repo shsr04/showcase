@@ -1791,6 +1791,35 @@ window.__halcyonFile = "82-ops-lang.js";
   // Note: installers are the equipment modules' own "install my programs" functions; they run once at module load and again after every restore, when P.install skips every id the store already holds.
   const installers = [];
   let skipExisting = false;
+  // Note: factory = every revision is an installation record; factory revision numbers do not grow with the text, so the TEXT decides (RC17-save-3, RC17-stale-3).
+  const isFactory = (p) => p.revisions.length > 0 && p.revisions.every((r) => /^installation record/.test(r.by || ''));
+  function factoryUpgrade(p, d, id) {
+    const ar = p.revisions.find((r) => r.rev === p.activeRev);
+    // Note: activeRev null = a pre-§12 migration set it aside (RC17-save-2); the installer's text is the station software again.
+    if (!isFactory(p) || (p.activeRev !== null && (!ar || ar.text === d.text))) return { ok: true, id, skipped: true, diags: [] };
+    const pr = parseSource(d.text);
+    if (!pr.ok) return { ok: true, id, skipped: true, diags: pr.diags };
+    const rev = Math.max(nextRev(p), Number.isFinite(d.rev) ? d.rev : 0);
+    const prevAst = ar ? parseSource(ar.text).ast : { trigger: null };
+    p.revisions.push({ rev, text: d.text, appliedAt: O.clock.t, by: d.by || 'installation record' });
+    if (p.revisions.length > 40) p.revisions.splice(0, p.revisions.length - 40);
+    const from = p.activeRev;
+    p.activeRev = rev;
+    if (pr.ast.kind) { p.kind = pr.ast.kind; initState(p, pr.ast, true); }
+    if (p.kind === 'rule') {
+      if (!p.rule) p.rule = blankRule();
+      if (triggerKey(prevAst) !== triggerKey(pr.ast)) { const old = p.rule; p.rule = blankRule(); for (const k of ['fired', 'lastFire', 'history']) p.rule[k] = old[k]; scheduleRule(p, pr.ast); }
+    } else p.rule = null;
+    plog(p, from === null ? `installation record r${rev} installed after a restore (r${p.revisions[0].rev} had been set aside by the pre-§12 migration)` : `installation record r${rev} replaces r${from} after a restore (the saved text was older; no player revision)`);
+    nameIx = nameAll = null;
+    entryCache.delete(id);
+    ctlDirty = true;
+    resubscribe(p);
+    emit('program', id);
+    return { ok: true, id, upgraded: true, diags: pr.diags };
+  }
+  // Note: installers that skip an id the store already holds call this instead, so a restored FACTORY program takes the current text and a player's revision is never touched.
+  P.upgradeFactory = (d) => { const p = d && progs.get(d.id || d.name); return p ? factoryUpgrade(p, d, p.id) : { ok: false, diags: [] }; };
   P.installer = (fn) => { if (typeof fn !== 'function') return; installers.push(fn); fn(); };
   P.reinstallMissing = () => {
     skipExisting = true;
@@ -1799,8 +1828,8 @@ window.__halcyonFile = "82-ops-lang.js";
   P.install = (d) => {
     if (!d || !d.name || typeof d.text !== 'string') return { ok: false, diags: [vd('V-SYN-0005', { msg: 'install needs name and text' })] };
     const id = d.id || d.name;
-    // Note: an installed revision, including the player's, is never replaced by a restore-time reinstall.
-    if (skipExisting && progs.has(id)) return { ok: true, id, skipped: true, diags: [] };
+    // Note: a restore-time reinstall never replaces a player's revision; a program holding only installation records takes the installer's current text as a new installation record.
+    if (skipExisting && progs.has(id)) return factoryUpgrade(progs.get(id), d, id);
     const pr = parseSource(d.text);
     let prefix = d.runPrefix || null;
     let seq = null;

@@ -3,6 +3,7 @@
 // Note: G15.10 / C-031 AC8 / C-022 AC1-AC2 / A54 (route lines): the colored route lines run beside the belts (two 0.22 m slots per side), never on a belt, decals stand outboard and free, hall lines continue inside every facility.
 // Note: evidence class Simulation verified + geometric (Node, headless ring, real colliders); no browser. Built-in mutants prove each detector can fail.
 const { loadRing } = require('./lib/ring-headless.cjs');
+const mutate = require('./lib/mutate.cjs');
 const { World, RADIUS } = require('./lib/walkgrid.cjs');
 
 let failed = 0;
@@ -128,7 +129,7 @@ function evaluate(H, log) {
     ["if (rectsHit({ s: r.s, y: r.y, hw: r.hw + RECT_PAD, hd: r.hd + RECT_PAD }, o)) return 'obstacle';", ';'],
     ["if (!w || w.hallY === undefined || !w.hallSegs) return;", 'return;'],
   ];
-  const mut = await loadRing({ patch: (f, src) => (f === '37-routes.js' ? MUT37.reduce((t, [a, b]) => { if (!t.includes(a)) throw new Error('mutant anchor missing: ' + a.slice(0, 50)); return t.replace(a, b); }, src) : src) });
+  const mut = await loadRing({ patch: (f, src) => (f === '37-routes.js' ? MUT37.reduce((t, [a, b]) => mutate.replaceOnce(t, a, b, f), src) : src) });
   const m = evaluate(mut.H);
   mutOk('slot formula moved onto the belt (line over belt)', m.overBelt.length > 0 || m.slotY.length > 0, { overBelt: m.overBelt.length, slotY: m.slotY.length });
   mutOk('decals placed on the lane instead of outboard (OUT_Y)', m.decalInside.length > 0, m.decalInside.length);

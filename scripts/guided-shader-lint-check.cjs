@@ -7,18 +7,19 @@
 // Note: shipped instances are in ALLOW_* below, each with a reason; only NEW instances fail. A stale allowlist entry (instance gone) also fails, so the list cannot rot.
 const fs = require('node:fs');
 const path = require('node:path');
+const mutate = require('./lib/mutate.cjs');
 
 const JS = path.join(__dirname, '..', 'public', 'endurance', 'js');
 const argv = process.argv.slice(2);
 const MUTATE = (argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
 
 // ------------------------------------------------------------ template literal scanner
-// Note: walks JS source (strings, comments, regex literals, nested templates); returns each template with its `${...}` parts replaced by __JS__ (newlines kept as a line map).
+// Note: walks JS source (strings, comments, regex literals, nested templates); returns each template with its `${...}` parts replaced by __JS<k>__ markers plus the parts' source text.
 function scanTemplates(src, file) {
   const out = [], stack = [];
   let i = 0, mode = 'code', prevSig = '', line = 1;
   const n = src.length;
-  let cur = null; // {start, line, buf, extra:[[bufOffset, newlines]]}
+  let cur = null; // {start, line, buf, extra, parts} parts[k] = source text of the k-th ${...}
   const REGEX_AFTER = '(,=:[!&|?{};+-*%<>~^';
   const endsWithWord = (w) => new RegExp('(^|[^\\w$])' + w + '\\s*$').test(src.slice(Math.max(0, i - 12), i));
   while (i < n) {
@@ -36,11 +37,11 @@ function scanTemplates(src, file) {
         }
         prevSig = '/'; i++; continue;
       }
-      if (c === '`') { cur = { start: i, line, buf: '', extra: [] }; stack.push({ type: 'tpl', cur }); mode = 'tpl'; i++; continue; }
+      if (c === '`') { cur = { start: i, line, buf: '', extra: [], parts: [] }; stack.push({ type: 'tpl', cur }); mode = 'tpl'; i++; continue; }
       if (c === '{') { if (stack.length && stack[stack.length - 1].type === 'expr') stack[stack.length - 1].depth++; prevSig = c; i++; continue; }
       if (c === '}') {
         const top = stack[stack.length - 1];
-        if (top && top.type === 'expr') { if (top.depth === 0) { stack.pop(); mode = 'tpl'; cur = stack[stack.length - 1].cur; i++; continue; } top.depth--; }
+        if (top && top.type === 'expr') { if (top.depth === 0) { top.tplCur.parts[top.k] = src.slice(top.from, i); stack.pop(); mode = 'tpl'; cur = stack[stack.length - 1].cur; i++; continue; } top.depth--; }
         prevSig = c; i++; continue;
       }
       if (!/\s/.test(c)) prevSig = c;
@@ -50,15 +51,17 @@ function scanTemplates(src, file) {
     if (c === '\\') { cur.buf += src.slice(i, i + 2); if (d === '\n') line++; i += 2; continue; }
     if (c === '`') {
       stack.pop();
-      out.push({ file, line: cur.line, text: cur.buf, extra: cur.extra });
+      out.push({ file, line: cur.line, text: cur.buf, extra: cur.extra, parts: cur.parts });
       const up = stack[stack.length - 1];
       if (up && up.type === 'tpl') { cur = up.cur; mode = 'tpl'; } else { mode = up && up.type === 'expr' ? 'code' : 'code'; cur = null; }
       prevSig = '`'; i++; continue;
     }
     if (c === '$' && d === '{') {
       // Note: the expression is skipped by the code mode; its own newlines advance `line` there, so remember them for the line map of this template.
-      cur.buf += '__JS__';
-      stack.push({ type: 'expr', depth: 0, tplCur: cur, startLine: line });
+      // Note: each interpolation becomes a numbered marker __JS<k>__; its source text is kept in parts[k] so the lint can expand or reject it.
+      const k = cur.parts.length; cur.parts.push('');
+      cur.buf += '__JS' + k + '__';
+      stack.push({ type: 'expr', depth: 0, tplCur: cur, startLine: line, k, from: i + 2 });
       mode = 'code'; prevSig = '{'; i += 2; continue;
     }
     if (c === '\n') { line++; }
@@ -88,13 +91,33 @@ function parseFunctions(text) {
   return fns;
 }
 
+// Note: RC17-shader-2: a `${...}` marker inside an index is expanded, never trusted. A numeric literal is a constant; a name of a known template constant is expanded (recursively) and its text judged; any other JS expression is opaque and fails.
+function expandIndex(idx, parts, consts, unrolledVars, depth) {
+  let why = '';
+  const toks = idx.match(/__JS\d+__|[A-Za-z_]\w*|\d+|\S/g) || [];
+  for (const x of toks) {
+    const jm = /^__JS(\d+)__$/.exec(x);
+    if (jm) {
+      const src = (parts[+jm[1]] || '').trim();
+      if (/^\d+$/.test(src)) continue;
+      const named = /^[A-Za-z_$][\w$]*$/.test(src) && consts[src];
+      if (named && depth < 4) {
+        const sub = expandIndex(stripComments(named.text), named.parts || [], consts, unrolledVars, depth + 1);
+        if (sub.dynamic) return { dynamic: true, why: 'the template constant ${' + src + '} (runtime expression: ' + sub.why + ')' };
+        continue;
+      }
+      return { dynamic: true, why: 'an opaque interpolation ${' + src + '} (not a numeric literal or a known template constant; expand it to a constant)' };
+    }
+    if (/^[A-Za-z_]/.test(x) && !ALLCAPS.test(x) && !unrolledVars.has(x)) return { dynamic: true, why: 'the runtime name ' + x };
+  }
+  return { dynamic: false, why };
+}
 const SHADOW_TOK = /\b(uShadowMap\d*|sampler2DShadow|sampler2DArrayShadow|samplerCubeShadow)\b/;
 const ALLCAPS = /^[A-Z][A-Z0-9_]*$/;
 
 // ------------------------------------------------------------ the lint
 // Note: allowlists key on file|array|index text (not line numbers) with a max count, so a moved line stays allowed and an added instance fails.
 const ALLOW_INDEX = {
-  '03-glsl.js|uAreaLight|i >> 2': { n: 1, why: 'baseline since before Thread 015 (areaLight, per-pixel lighting); no lag report on record; RC16-shaders-1 precedent; open item, see implement-belts.md' },
   '55-water.js|uRip|i': { n: 1, why: 'LOOP_ZERO loop over 4 ripples, shipped baseline; loop stays a real loop (no unroll)' },
   '40-veg.js|uFans|i': { n: 2, why: 'LOOP_ZERO loop over fans, shipped baseline' },
   '40-veg.js|uFanDir|i': { n: 2, why: 'LOOP_ZERO loop over fans, shipped baseline' },
@@ -117,7 +140,7 @@ function lint(templates) {
   for (const t of glsl) for (const f of parseFunctions(t.clean)) if (f.name !== 'main') (table[f.name] = table[f.name] || []).push(f);
   // global named template constants for ${NAME} composition
   const consts = {};
-  for (const t of glsl) if (t.name) consts[t.name] = t;
+  for (const t of templates) if (t.name) consts[t.name] = t; // Note: all templates, not only GLSL-looking ones, so an index fragment constant is found.
   for (const t of glsl) {
     const base = path.basename(t.file);
     // (a) shadow fetch reachable from a vertex shader
@@ -161,13 +184,13 @@ function lint(templates) {
         const e = matchBracket(t.clean, '[', pos, ']');
         if (e < 0) break;
         const idx = t.clean.slice(pos + 1, e).trim();
-        const toks = idx.match(/[A-Za-z_]\w*|\d+|\S/g) || [];
-        const dynamic = toks.some((x) => /^[A-Za-z_]/.test(x) && !ALLCAPS.test(x) && !/^__JS__$/.test(x) && !unrolledVars.has(x));
+        const ex = expandIndex(idx, t.parts || [], consts, unrolledVars, 0);
+        const dynamic = ex.dynamic;
         if (dynamic) {
           const key = base + '|' + m[1] + '|' + idx.replace(/\s+/g, ' ');
           const al = ALLOW_INDEX[key];
           if (al && (used.index[key] = (used.index[key] || 0) + 1) <= al.n) { /* allowed */ } else {
-            viol.push({ rule: 'c', file: base, line: lineOf(t, pos), msg: m[1] + '[' + idx + ']: uniform array indexed by a runtime expression; unroll to a constant-index select (see BELT_IDX_GLSL) or add a justified ALLOW_INDEX entry' });
+            viol.push({ rule: 'c', file: base, line: lineOf(t, pos), msg: m[1] + '[' + idx + ']: uniform array indexed by ' + (ex.why || 'a runtime expression') + '; unroll to a constant-index select (see BELT_IDX_GLSL) or add a justified ALLOW_INDEX entry' });
           }
         }
         first = false; pos = e + 1;
@@ -203,6 +226,10 @@ const MUT = {
   'loop-start-variable': 'float f(int k) { float a = 0.0; for (int i = k; i < 4; i++) { a += 1.0; } return a; }',
   'index-runtime': 'float f(int bu) { return uBeltPh[bu >> 2].x; }',
   'index-loop-zero': 'float f() { float a = 0.0; for (int i = LOOP_ZERO; i < 4; i++) { a += uNewLights[i].x; } return a; }',
+  // Note: RC17-shader-2 mutants: a `${...}` JS part inside an index is opaque to the lint unless expanded; each form below must fail rule (c).
+  'index-template-opaque': { text: 'float f() { return uFoo[__JS0__].x; }', parts: ['bspan >> 2'] },
+  'index-template-call': { text: 'float f(int k) { return uBeltPh[__JS0__ + k].x; }', parts: ['Math.floor(C.X)'] },
+  'index-template-named-dynamic': { text: 'float f() { return uFoo[__JS0__].x; }', parts: ['DYN_IDX'], extra: [{ text: 'bu >> 2', name: 'DYN_IDX', parts: [] }] },
   'index-new-allowlisted-array': 'float f(int i) { vec4 q = uAreaLight[i >> 2]; return q.x; }',
 };
 const ruleOf = (nm) => (nm.startsWith('vs-') ? 'a' : nm.startsWith('loop') ? 'b' : 'c');
@@ -217,15 +244,22 @@ function main() {
     const healthy = run(null);
     console.log((healthy.length === 0 ? 'PASS' : 'FAIL') + ' healthy tree clean (' + healthy.length + ' violations)'); bad += healthy.length ? 1 : 0; report(healthy);
     for (const nm of names) { process.env.X = ''; const v = lintMut(nm); const want = ruleOf(nm); const ok = v.some((x) => x.rule === want); console.log((ok ? 'PASS' : 'FAIL') + ' mutant ' + nm + ' flagged by rule ' + want); bad += ok ? 0 : 1; }
+    const okCases = [
+      ['numeric literal interpolation', 'float f() { return uFoo[__JS0__].x; }', ['3'], []],
+      ['named constant template', 'float f() { return uFoo[__JS0__].x; }', ['K_IDX'], [{ file: 'probe.js', line: 1, text: '2', name: 'K_IDX', parts: [] }]],
+    ];
+    for (const [label, text, parts, extra] of okCases) { const v = lintOk(text, parts, extra).filter((x) => x.rule === 'c'); console.log((v.length === 0 ? 'PASS' : 'FAIL') + ' accepted ' + label + ' (' + v.length + ' rule c violations)'); bad += v.length ? 1 : 0; }
     return bad ? 1 : 0;
   }
-  function lintMut(nm) { return lint(templates.concat([{ file: nm + '.js', line: 1, text: MUT[nm], name: 'mutant' }])); }
-  const v = MUTATE ? (MUT[MUTATE] ? lintMut(MUTATE) : (() => { throw new Error('unknown mutant ' + MUTATE); })()) : run(null);
+  function lintMut(nm) { const m = typeof MUT[nm] === 'string' ? { text: MUT[nm] } : MUT[nm]; return lint(templates.concat((m.extra || []).map((x) => ({ file: nm + '.js', line: 1, ...x })), [{ file: nm + '.js', line: 1, name: 'mutant', parts: [], ...m }])); }
+  // Note: healthy-side probe, a numeric-literal interpolation and a constant named template must NOT be flagged (guards against an over-strict expansion).
+  function lintOk(text, parts, extra) { return lint(templates.concat(extra || [], [{ file: 'probe.js', line: 1, text, name: 'probe', parts }])); }
+  const v = MUTATE ? (MUT[MUTATE] ? lintMut(MUTATE) : mutate.unknown(MUTATE, names)) : run(null);
   report(v);
   // Note: runner protocol (rm16-M2): a mutant run prints MUTANT-KILLED with the rule that caught it, only when the rule the mutant targets fires.
-  if (MUTATE) { const want = ruleOf(MUTATE), hit = v.find((x) => x.rule === want); if (hit) console.log('MUTANT-KILLED ' + MUTATE + ': FAIL [' + hit.rule + '] ' + hit.file + ':' + hit.line + ' ' + hit.msg); else console.log('MUTANT-SURVIVED ' + MUTATE + ': rule ' + want + ' did not fire'); return hit ? 1 : 0; }
+  if (MUTATE) { const want = ruleOf(MUTATE), hit = v.find((x) => x.rule === want); if (hit) mutate.killed(MUTATE, 'FAIL [' + hit.rule + '] ' + hit.file + ':' + hit.line + ' ' + hit.msg); mutate.survived(MUTATE, 'rule ' + want + ' did not fire'); }
   const nTpl = templates.filter(isGlsl).length;
   console.log((v.length ? 'FAIL' : 'PASS') + ' shader lint: ' + nTpl + ' GLSL templates in ' + new Set(templates.map((t) => t.file)).size + ' files, ' + v.length + ' violation(s)' + (MUTATE ? ' (mutant ' + MUTATE + ')' : ''));
   return v.length ? 1 : 0;
 }
-try { process.exit(main()); } catch (e) { console.error('CRASH ' + (e && e.stack || e)); process.exit(2); }
+try { process.exit(main()); } catch (e) { console.error('CRASH ' + (e && e.stack || e)); if (MUTATE) mutate.broken(MUTATE, e); process.exit(2); }

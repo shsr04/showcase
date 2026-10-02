@@ -7,6 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const cp = require('node:child_process');
+const { runMutant } = require('./lib/mutate.cjs');
 
 const DIR = __dirname;
 const argv = process.argv.slice(2);
@@ -60,17 +61,28 @@ function runnerIds() {
   return ids;
 }
 
+(async () => {
 const st = selfTest();
 if (st.length) { console.log('FAIL matrix self-test: ' + st.join('; ')); process.exit(1); }
 const matrix = JSON.parse(fs.readFileSync(path.join(DIR, 'guided-matrix.json'), 'utf8'));
 const ids = runnerIds();
 if (!ids.size) { console.log('FAIL runner manifest could not be read (no ids from guided-all-checks.cjs --list)'); process.exit(1); }
-// Note: mutants edit an in-memory copy; each must produce problems.
-if (MUTATE === 'unknown-check') matrix.entries.find((e) => e.checks.length).checks[0].check = 'no-such-check';
-if (MUTATE === 'missing-id') matrix.entries.splice(10, 1);
-if (MUTATE === 'silent-gap') { const e = matrix.entries.find((x) => !x.checks.length); e.gap = null; }
-if (MUTATE === 'bad-class') matrix.entries.find((e) => e.checks.length).checks[0].class = 'Guessed';
-if (MUTATE === 'missing-journal') delete matrix.entries.find((e) => e.journal).journal;
+// Note: mutants edit an in-memory copy; each is killed only by the problem it provokes (pattern per mutant), never by an unrelated failure or a crash.
+const MUTANTS = {
+  'unknown-check': [() => { matrix.entries.find((e) => e.checks.length).checks[0].check = 'no-such-check'; }, /is not in the runner manifest/],
+  'missing-id': [() => { matrix.entries.splice(10, 1); }, /missing entry/],
+  'silent-gap': [() => { const e = matrix.entries.find((x) => !x.checks.length); e.gap = null; }, /no check and no stated gap/],
+  'bad-class': [() => { matrix.entries.find((e) => e.checks.length).checks[0].class = 'Guessed'; }, /evidence class "Guessed" is not defined/],
+  'missing-journal': [() => { delete matrix.entries.find((e) => e.journal).journal; }, /not mapped/],
+};
+if (MUTATE) {
+  runMutant(MUTATE, Object.keys(MUTANTS), async () => {
+    MUTANTS[MUTATE][0]();
+    const hit = validate(matrix, ids).filter((p) => MUTANTS[MUTATE][1].test(p));
+    return { failed: hit.length, detail: hit[0] };
+  });
+  return;
+}
 const problems = validate(matrix, ids);
 const gaps = matrix.entries.filter((e) => !e.automated);
 const used = new Set(matrix.entries.flatMap((e) => e.checks.map((c) => c.check)));
@@ -80,5 +92,6 @@ if (argv.includes('--gaps')) for (const e of gaps) console.log('GAP ' + e.id + (
 const unnamed = [...ids].filter((i) => !used.has(i) && !/mutant/.test(i));
 if (unnamed.length) console.log('INFO runner checks named by no entry: ' + unnamed.join(', '));
 for (const p of problems) console.log('FAIL ' + p);
-console.log(problems.length ? problems.length + ' problem(s)' : 'matrix check passed' + (MUTATE ? ' (UNEXPECTED for a mutant)' : ''));
+console.log(problems.length ? problems.length + ' problem(s)' : 'matrix check passed');
 process.exit(problems.length ? 1 : 0);
+})().catch((e) => { console.error(e.stack || e); process.exit(2); });

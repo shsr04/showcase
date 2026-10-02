@@ -5,11 +5,10 @@
 // Run: node scripts/guided-breaker-links-check.cjs [--no-mutants]
 // Note: A61/E-029: every registered breaker, the sector main and aux and the garden ones included, is also tripped and reclosed through the physical CLOSE (panelControls.operate); the self-fed ones by a hardwired local CLOSE.
 // Attention: each mutant must make the suite FAIL.
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createSimulation } = require('./lib/simulation.cjs');
+const mutate = require('./lib/mutate.cjs');
 
 const REAL = path.resolve(__dirname, '../public/endurance/js');
 // Note: the eight breakers that were registered after the network-edge loop of 83-ops-plant lateInit (E-LINK-0217 on every call); named so a regression names them.
@@ -85,18 +84,6 @@ const MUTANTS = [
   { name: 'hardwired buttons keep the panel supply (the main of the bus the panel hangs on stays dead)', file: PLANT, edits: [['        c.powered = () => true;\n', '']] },
   { name: 'self-fed rule ignores network switches (only a host supply counts)', file: PLANT, edits: [['(isNetSwitch(lid) || hosts.has(lid))', '(hosts.has(lid))']] },
 ];
-function mutantDir(mu) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'breaker-links-mutant-'));
-  fs.cpSync(REAL, dir, { recursive: true });
-  let text = fs.readFileSync(path.join(dir, mu.file), 'utf8');
-  for (const [from, to] of mu.edits) {
-    if (!text.includes(from)) throw new Error('mutant edit not found: ' + from);
-    text = text.replace(from, to);
-  }
-  fs.writeFileSync(path.join(dir, mu.file), text);
-  return dir;
-}
-
 async function main() {
   const t0 = Date.now();
   const res = await suite(REAL, false);
@@ -104,15 +91,14 @@ async function main() {
   console.log(`candidate: ${res.length - bad}/${res.length} pass (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
   if (!process.argv.includes('--no-mutants')) {
     for (const mu of MUTANTS) {
-      const dir = mutantDir(mu);
-      try {
-        const r = await suite(dir, true);
-        const f = r.filter((x) => !x.pass);
-        console.log((f.length ? 'PASS ' : 'FAIL ') + `mutant killed: ${mu.name} (${f.length} check(s) failed)`);
-        if (!f.length) bad++;
-      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      // Note: the lib copies the tree, checks every anchor first and always removes the copy.
+      const r = await mutate.withMutantDir({ edits: mu.edits.map(([from, to]) => [mu.file, from, to]), prefix: 'breaker-links-mutant' }, (dir) => suite(dir, true));
+      const f = r.filter((x) => !x.pass);
+      console.log((f.length ? 'PASS ' : 'FAIL ') + `mutant killed: ${mu.name} (${f.length} check(s) failed)`);
+      if (!f.length) bad++;
     }
   }
   if (bad) { console.error(bad + ' problem(s)'); process.exitCode = 1; } else console.log('breaker link checks passed' + (process.argv.includes('--no-mutants') ? '' : ' (mutant killed)'));
 }
-main().catch((e) => { console.error(e.stack); process.exitCode = 1; });
+// Warning: a stale mutant anchor is a broken mutant (exit 2), not a suite failure.
+main().catch((e) => { console.error(e.stack); if (e instanceof mutate.MutantAnchorError) mutate.broken('breaker-links', e); process.exitCode = 1; });

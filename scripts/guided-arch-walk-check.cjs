@@ -16,6 +16,8 @@ const mutate = require('./lib/mutate.cjs');
 // Note: --mutate=NAME loads a deliberately defective product tree (loadRing patch); the check must exit 1 with MUTANT-KILLED (lib/mutate.cjs contract).
 const MUTANTS = {
   'jam-open': ['20-structure.js', "(st.jam ? st.amt * (w / 2 - LEAF_TRAVEL_INSET) >= H.C.PLAYER_RADIUS + JAM_PASS_MARGIN : st.amt > 0.9)", '(st.jam || st.amt > 0.9)'],
+  // Note: the collider ignores the jam: leaf() reports the fully open half gap while the leaf is stuck (isOpen stays honest, the capsule would walk through a jammed leaf).
+  'leaf-ignores-jam': ['20-structure.js', 'leaf: () => (gateMem[gi] && gateMem[gi].mem > 0.5 ? 0 : st.amt * (w / 2 - LEAF_TRAVEL_INSET)),', 'leaf: () => (gateMem[gi] && gateMem[gi].mem > 0.5 ? 0 : (st.jam ? 1 : st.amt) * (w / 2 - LEAF_TRAVEL_INSET)),'],
   'rib-step': ['30-ring.js', 'RIB_STEP = 6;', 'RIB_STEP = 5;'],
   'rib-drop': ['30-ring.js', "          W.ribs.at.push(s);\n          bx(", "          if (W.ribs.at.length === 1 && !W.ribs.skipped) { W.ribs.skipped = 1; continue; }\n          W.ribs.at.push(s);\n          bx("],
   'rib-offgrid': ['30-ring.js', 's += RIB_STEP) {\n          if (dsU', 's += (s < S(hallU[0]) + 4 ? RIB_STEP + 1 : RIB_STEP)) {\n          if (dsU'],
@@ -812,6 +814,63 @@ async function main() {
     }
     if (!gates.length) bad.push('no gate doors');
     record('gate.jam', 'Jammed gate leaf: isOpen agrees with the leaf collider aperture at every stop position (' + gates.length + ' doors x ' + AMTS.length + ' positions)', !bad.length, bad, { rows });
+  }
+  // ---------------------------------------------------------------- 9. jammed gate leaf WALK: planner path and real capsule through the main pedestrian leaf of gate A1 (RC17 open item, Thread 017 review-correctness 726-727)
+  // Note: evidence class: Simulation verified (planner = lib/walkgrid.cjs World.plan with door leaves solid via isOpen; capsule = the real 08-physics H.phys.update leaf-box collider headless), not a fresh-player walk.
+  // Warning: ring wall providers are not captured by loadRing (empty _walls map); the plan sees hash colliders and door records only; the ops plant and structure.update are not run, so the forced jam position is held.
+  {
+    const bad = [], rows = [];
+    const st = H.structure.gateDoors.find((x) => x.gi === 0 && x.w > 6);
+    const d = st && H.phys.doors.find((x) => x.id === st.id);
+    if (!st || !d) bad.push('gate A1 main pedestrian leaf (gi 0, w > 6 m) not found');
+    else {
+      const { World } = require('./lib/walkgrid.cjs');
+      const Rr = H.C.R_FLOOR, P = H.player, PR = H.C.PLAYER_RADIUS, sG = st.s, wk = new World(null, H, null, null, null);
+      H.app.started = true; H.app.ready = true; H.app.paused = false; H.camera.mode = 'walk';
+      H.input.poll = () => {}; H.input.consumeLook = (o) => { o[0] = 0; o[1] = 0; }; H.input.enabled = false;
+      H.phys._walls = H.phys._walls || new Map();
+      const keep = { jam: st.jam, amt: st.amt };
+      // Note: planner: A* through the leaf lane only (y band inside the leaf span, so the side leaves are no detour), leaves solid when isOpen is false.
+      const plan = () => wk.plan({ s: sG - 6, y: st.yc, rho: Rr }, { s: sG + 6, y: st.yc, rho: Rr }, { closedDoors: true, yBand: [st.yc - st.w / 2 + 0.5, st.yc + st.w / 2 - 0.5], maxExpand: 400000 });
+      // Note: capsule: the real player at constant forward input along +s on the leaf centre line; crossed = past the leaf by 2 m, else the stop position.
+      const capsule = () => {
+        P.teleport(H.geo.cyl((sG - 4) / Rr, st.yc, Rr), null); P.setLook(0, 0);
+        H.input.move[0] = 0; H.input.move[1] = 0;
+        for (let i = 0; i < 40; i++) H.phys.update(1 / 60);
+        H.input.move[1] = 1;
+        let ds = -4, still = 0, last = ds;
+        for (let f = 0; f < 60 * 14; f++) {
+          H.phys.update(1 / 60);
+          ds = H.geo.toCyl(P.pos).theta * Rr - sG;
+          if (ds > 2) break;
+          if (f % 30 === 29) { still = Math.abs(ds - last) < 0.05 ? still + 1 : 0; last = ds; if (still >= 2) break; }
+        }
+        H.input.move[1] = 0;
+        return { crossed: ds > 2, ds, yOff: H.geo.toCyl(P.pos).y - st.yc };
+      };
+      // Note: expectations follow the physical gap rule: clear (>= radius + 0.25 m) crosses and plans; gap < radius stops and has no plan; the gap between is only checked for planner-implies-capsule.
+      const CASES = [
+        { name: 'healthy open', jam: false, amt: 1, plan: true, cross: true },
+        { name: 'jam 0.6', jam: true, amt: 0.6, plan: true, cross: true },
+        { name: 'jam 0.1', jam: true, amt: 0.1, plan: false, cross: null },
+        { name: 'jam 0.05', jam: true, amt: 0.05, plan: false, cross: false },
+      ];
+      for (const c of CASES) {
+        st.jam = c.jam; st.amt = c.amt;
+        const g = Number(d.leaf()), open = !!d.isOpen(), pl = plan(), cap = capsule();
+        // Note: a path counts only when it is local (the closed ring would allow a 1000 m detour through other gates) and not a search that hit the expansion cap.
+        const planOk = !!pl.ok && pl.length < 20 && pl.doors.includes(st.id);
+        if (!pl.ok && pl.expanded >= 400000) bad.push(c.name + ': planner search hit the expansion cap, no proof');
+        rows.push(c.name + ': half gap ' + f2(g) + ' m isOpen ' + open + ', planner ' + (planOk ? 'path ' + f1(pl.length) + ' m' : 'no path') + ', capsule ' + (cap.crossed ? 'crossed' : 'stopped at ds ' + f2(cap.ds)) + ' (lateral ' + f2(cap.yOff) + ' m)');
+        if (planOk !== c.plan) bad.push(c.name + ': planner ' + (planOk ? 'found a path' : 'found no path') + ' through the leaf, expected ' + (c.plan ? 'a path' : 'none') + ' (half gap ' + f2(g) + ' m, isOpen ' + open + ')');
+        if (c.cross !== null && cap.crossed !== c.cross) bad.push(c.name + ': capsule ' + (cap.crossed ? 'crossed' : 'stopped') + ', expected ' + (c.cross ? 'cross' : 'stop at the leaf') + ' (half gap ' + f2(g) + ' m, stop ds ' + f2(cap.ds) + ')');
+        if (planOk && !cap.crossed) bad.push(c.name + ': planner promises a path but the capsule stops at the leaf (ds ' + f2(cap.ds) + ')');
+        if (!cap.crossed && (cap.ds < -1.2 || cap.ds > 0)) bad.push(c.name + ': capsule stopped at ds ' + f2(cap.ds) + ', not at the leaf face (about -0.75)');
+      }
+      st.jam = keep.jam; st.amt = keep.amt;
+    }
+    record('gate.jam.walk', 'Jammed gate leaf walk: planner path and real capsule cross gate A1 main leaf at jam 0.6, both blocked at jam 0.05, planner blocked at jam 0.1 (planner implies capsule)', !bad.length, bad, { rows });
+    for (const r of rows) assumptions.add('gate.jam.walk ' + r);
   }
   // ---------------------------------------------------------------- report
   const failed = results.filter((r) => !r.pass);

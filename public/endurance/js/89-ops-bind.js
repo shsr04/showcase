@@ -1211,7 +1211,7 @@ window.__halcyonFile = "89-ops-bind.js";
     },
   };
 
-  if (H.ops && H.ops.catalog) { defineCatalogue(); registerLifts(); H.ops.prog.installer(installLiftPrograms); }
+  if (H.ops && H.ops.catalog) { defineCatalogue(); registerLifts(); if (H.ops.prog && typeof H.ops.prog.installer === 'function') H.ops.prog.installer(installLiftPrograms); }
   // Note: machine snapshot channel: the worker mirrors these rows' m fields to the main thread at the 4 Hz ops tick; every machine family registers one entry (key, rows, fields, bools, pack/unpack for row extras, extrapolate, onApply).
   (H.machineChannels = H.machineChannels || []).push({
     key: 'lifts', rows: lifts, fields: ['x', 'v', 'a', 'tq', 'brake', 'door', 'hatch', 'ring', 'hub', 'time', 'trips', 'supply', 'gear'], bools: ['supply', 'gear'],

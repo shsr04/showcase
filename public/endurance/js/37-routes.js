@@ -296,10 +296,12 @@ window.__halcyonFile = "37-routes.js";
     for (let gi = 0; gi < th.length; gi++) {
       const gs = th[gi] * R, k = Math.floor(C.GATE_CHUNKS[gi] / 16), name = 'GATE ' + C.SPOKE_LABELS[k] + (C.GATE_CHUNKS[gi] % 16 === 4 ? '1' : '2');
       const mb = mbOf(gs, R, 'D');
+      // Note: RC17-shots2-1: the lower legend stands above the highest status lamp lens of the gate kit (lens top + 5 cm + half plate height 5.5 px), the membrane legend above it.
+      const kit = H.structure.gateKit, lampTop = Math.max(...kit.spans.map((d) => d[2])) + kit.lamp.above + kit.lamp.r, legendY = lampTop + 0.05 + 5.5 * 0.05, memY = legendY + 5.5 * 0.05 + 0.1 + 5.5 * 0.04;
       for (const sg of [-1, 1]) {
         const face = sg > 0 ? 't+' : 't-', s = gs + sg * 0.41;
-        K.sign(mb, s, 0, 4.4, face, 'PEDESTRIAN PASSAGE · ' + name, 0.05, 0xf4f6f7, 0x1b2127, R, K.ROUTE_COL.ops, { depth: 0.04, site: 'gate-legend', mount: 'wall' });
-        K.sign(mb, s, 0, 5.45, face, 'EMERGENCY MEMBRANE ABOVE · SEALS THE ARCH', 0.04, 0xf4f6f7, 0x1b2127, R, 0xd8342c, { depth: 0.04, site: 'gate-legend', mount: 'wall' });
+        K.sign(mb, s, 0, legendY, face, 'PEDESTRIAN PASSAGE · ' + name, 0.05, 0xf4f6f7, 0x1b2127, R, K.ROUTE_COL.ops, { depth: 0.04, site: 'gate-legend', mount: 'wall' });
+        K.sign(mb, s, 0, memY, face, 'EMERGENCY MEMBRANE ABOVE · SEALS THE ARCH', 0.04, 0xf4f6f7, 0x1b2127, R, 0xd8342c, { depth: 0.04, site: 'gate-legend', mount: 'wall' });
       }
     }
   }

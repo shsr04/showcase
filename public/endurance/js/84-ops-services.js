@@ -192,7 +192,7 @@ window.__halcyonFile = "84-ops-services.js";
         conditions: ['Compatible replacement available in stores.', 'Service route, tools and required supplies available.'],
         completion: 'Replacement installed and documented connection checks passed.',
         flags: { done: 'successful completion reported', failed: 'operation failure reported' },
-        errors: ['E-ROB-0201', 'E-ROB-0202', 'E-ROB-0203', 'E-ROB-0204', 'E-ROB-0205', 'E-ROB-0206', 'E-ROB-0207', 'E-ROB-0210', 'E-STO-0303'],
+        errors: ['E-ROB-0201', 'E-ROB-0202', 'E-ROB-0203', 'E-ROB-0204', 'E-ROB-0205', 'E-ROB-0206', 'E-ROB-0207', 'E-ROB-0210', 'E-ROB-0215', 'E-STO-0303'],
         refs: [REF.rob, 'CONTROL-LINK §4.2'],
       },
       inspect_equipment: {
@@ -200,7 +200,7 @@ window.__halcyonFile = "84-ops-services.js";
         params: { target: P('EQUIP', 'Equipment or slot to inspect on site. The robot travels to its service location.') },
         doc: 'Travel to the target and record its visible physical condition and that of co-located equipment. The result names the inspection record.',
         completion: 'Inspection record written.', flags: { done: 'inspection recorded', failed: 'operation failure reported' },
-        errors: ['E-ROB-0203', 'E-ROB-0205', 'E-ROB-0207', 'E-ROB-0208', 'E-ROB-0210'], refs: [REF.rob],
+        errors: ['E-ROB-0203', 'E-ROB-0205', 'E-ROB-0207', 'E-ROB-0208', 'E-ROB-0210', 'E-ROB-0215'], refs: [REF.rob],
       },
       battery: { kind: 'obs', type: 'FRACTION', unit: '%', doc: 'Battery state of charge.' },
       location: { kind: 'obs', type: 'TEXT', doc: 'Current route-map position.' },
@@ -289,7 +289,7 @@ window.__halcyonFile = "84-ops-services.js";
     },
   });
   O.catalog.define({
-    code: 'COM_RX', version: 1, title: 'Communications receiver interface', manual: 'IF-COM-RX-001', manualRev: 1, owner: 'services',
+    code: 'COM_RX', version: 1, title: 'Communications receiver interface', manual: 'IF-COM-RX-001', manualRev: 2, owner: 'services',
     doc: 'Receives packages from a relay during a contact opportunity and writes them to a reception archive. Needs supply, cooling below the software trip (thermal.controller_b high_temp_trip) and the fixed front-end cut-out, dish pointing, the relay band and archive space when the contact is open.',
     members: {
       receive: {
@@ -297,7 +297,7 @@ window.__halcyonFile = "84-ops-services.js";
         params: { contact: P('OP<OPPORTUNITY>', 'Opportunity handle from COM_PLAN.next_window.'), destination: P('RX_STORE', 'Reception archive for the package (records.incoming).') },
         doc: 'Wait for the opportunity, warm up, point the antenna, lock and transfer at the link rate. A complete package is recorded with its source and time. If the contact ends early, the received part is recorded with its fraction and the operation fails.',
         completion: 'Complete package stored in the destination.', flags: { done: 'complete package stored', failed: 'reception failure reported (see stored fraction)' },
-        errors: ['E-COM-0601', 'E-COM-0602', 'E-COM-0603', 'E-COM-0604', 'E-COM-0605', 'E-COM-0606'], refs: [REF.com],
+        errors: ['E-COM-0601', 'E-COM-0602', 'E-COM-0603', 'E-COM-0604', 'E-COM-0605', 'E-COM-0606', 'E-COM-0609'], refs: [REF.com],
       },
       temperature: { kind: 'obs', type: 'TEMPERATURE', unit: 'degC', doc: 'Receiver electronics temperature.' },
       lock: { kind: 'obs', type: 'BOOL', doc: 'Signal lock.' },
@@ -328,7 +328,7 @@ window.__halcyonFile = "84-ops-services.js";
     },
   });
   O.catalog.define({
-    code: 'NET_CTL', version: 1, title: 'Network node interface', manual: 'IF-NET-CTL-001', manualRev: 2, owner: 'services',
+    code: 'NET_CTL', version: 1, title: 'Network node interface', manual: 'IF-NET-CTL-001', manualRev: 3, owner: 'services',
     doc: 'Backbone switches and host controllers. Reports link state and the current path to the core switch; can move an uplink to a pre-cabled alternate.',
     members: {
       link_status: { kind: 'obs', type: 'ENUM', values: ['up', 'degraded', 'down'], doc: 'up: path to net.core; degraded: path but a cabled neighbour unreachable; down: no path.' },
@@ -561,7 +561,8 @@ window.__halcyonFile = "84-ops-services.js";
   // ------------------------------------------------------------ network backbone and host controllers
   const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
   const SECTOR_ROOM = ['Operations Centre · SECTOR COMPUTERS', 'Science Wing · network room', 'Aquaponics & Stores · network room', 'Machine Hall 1 · network room', 'ECLSS-A · network room', 'Fabrication Hall · network room'];
-  const NETS = [{ id: 'net.core', label: 'Core network switch', room: 'Operations Centre · SECTOR COMPUTERS', sector: 0, bus: 'power.bus.s1', kW: 1.2 }];
+  // Note: root marks the network root; it joins the registry group 'net.root' that the dependency view reads.
+  const NETS = [{ id: 'net.core', label: 'Core network switch', room: 'Operations Centre · SECTOR COMPUTERS', sector: 0, root: true, bus: 'power.bus.s1', kW: 1.2 }];
   for (let k = 0; k < 6; k++) NETS.push({ id: 'net.sector.' + (k + 1), label: 'Sector ' + (k + 1) + ' network switch', room: SECTOR_ROOM[k], sector: k, bus: 'power.bus.s' + (k + 1), kW: 0.6 });
   NETS.push({ id: 'net.garden', label: 'Garden network switch', room: 'Garden · service gallery', sector: null, bus: 'power.bus.garden', kW: 0.4 });
   for (let k = 0; k < 6; k++) NETS.push({ id: 'net.spoke.' + LETTERS[k], label: 'Spoke ' + LETTERS[k] + ' network hub', room: 'Spoke ' + LETTERS[k] + ' Lobby', sector: k, bus: 'power.bus.s' + (k + 1), kW: 0.3 });
@@ -623,7 +624,7 @@ window.__halcyonFile = "84-ops-services.js";
     O.equip.add({
       id: d.id, label: d.label, kind: d.id.startsWith('ctl.') ? 'controller' : 'network', subsystem: 'computers',
       location: { area: d.room.split(' · ')[0], room: d.room, sector: d.sector }, interfaces: [{ code: 'NET_CTL', version: 1 }].concat(extraIfaces || []),
-      host: 'ctl.computers', manual: null,
+      host: 'ctl.computers', manual: null, groups: d.root ? ['net.root'] : [],
       impl: {
         alive: () => nodeUp(d.id),
         read: (f) => O.sample(netRead(d.id, f), d.id, 'good'),
@@ -2234,6 +2235,11 @@ window.__halcyonFile = "84-ops-services.js";
   const fabWord = (v) => (v && typeof v === 'object' && 'v' in v ? v.v : v && typeof v === 'object' && 'enum' in v ? v.enum : v);
   // Note: inputs of an order: kits per unit and feedstock per unit (FAB-SERVICE §2).
   const fabNeed = (J, n) => J.inputs.map((x) => ({ stock: x.stock, qty: x.qty * n })).concat(J.feed.map((x) => ({ stock: x.stock, qty: Math.round(x.kg * n * 1000) / 1000, feed: true })));
+  // Note: RC17-regress-3: one reservation key for every call without an order (reserve, release, build, unit start), never the op id of the single call.
+  const FAB_NO_ORDER = 'fab.no_order';
+  const fabHolder = (order) => order || FAB_NO_ORDER;
+  // Note: a build restored from an older save has no holder field; its key was the order.
+  const fabHolderOf = (fj) => fj.holder || fj.order;
   function fabCall(m, a, o, ctx) {
     const jid = idOf(a.job !== undefined ? a.job : a.record);
     const J = jid && FAB_JOBS[jid];
@@ -2259,7 +2265,7 @@ window.__halcyonFile = "84-ops-services.js";
       if (!J) return rejectOp(o, 'E-FAB-0505', FAB, String(jid) + ' is not a supported FAB_JOB');
       const n = qty();
       if (!(n >= 1 && n <= 10)) return rejectOp(o, 'E-FAB-0505', FAB, 'quantity must be 1 to 10');
-      const holder = order || o.id;
+      const holder = fabHolder(order);
       const need = fabNeed(J, n);
       for (const x of need) {
         const st = S.stock[x.stock];
@@ -2272,7 +2278,7 @@ window.__halcyonFile = "84-ops-services.js";
       return;
     }
     if (m === 'release_inputs') {
-      const holder = order || o.id;
+      const holder = fabHolder(order);
       for (const id of Object.keys(S.stock)) release(id, holder, 'order ended');
       return O.op.update(o, { status: 'done', note: 'unconsumed reservations of ' + holder + ' released' });
     }
@@ -2283,7 +2289,7 @@ window.__halcyonFile = "84-ops-services.js";
       if (!(n >= 1 && n <= 10)) return rejectOp(o, 'E-FAB-0505', FAB, 'quantity must be 1 to 10');
       if (S.fab.build) return rejectOp(o, 'E-FAB-0503', FAB, FAB + ' is building ' + S.fab.build.op);
       const after = String(fabWord(a.after_qa_fail) || 'stop');
-      S.fab.build = { id: o.id, op: o.id, order: order || o.id, job: jid, qty: n, done: 0, failedQA: 0, unitT: 0, unitStarted: false, state: 'running', outputs: [], afterQa: after === 'continue' ? 'continue' : 'stop', created: now() };
+      S.fab.build = { id: o.id, op: o.id, order: order || o.id, holder: fabHolder(order), job: jid, qty: n, done: 0, failedQA: 0, unitT: 0, unitStarted: false, state: 'running', outputs: [], afterQa: after === 'continue' ? 'continue' : 'stop', created: now() };
       S.fab.jobs[o.id] = S.fab.build;
       O.op.update(o, { status: 'running', note: 'building ' + n + ' × ' + J.title + ' (' + (J.minutes + J.qaMin) + ' min per unit)' });
       return;
@@ -2345,12 +2351,12 @@ window.__halcyonFile = "84-ops-services.js";
       else {
         if (!fj.unitStarted) {
           // Note: RC16-g4b-7: a unit starts only when its kit and feedstock are on the line and not reserved by another order.
-          const kitShort = J.inputs.find((x) => fabFree(x.stock, fj.order) + 1e-9 < x.qty);
-          if (kitShort) { fabFail(fj, o, 'E-FAB-0502', 'kit ' + kitShort.stock + ' unavailable (' + Math.round(fabFree(kitShort.stock, fj.order) * 1000) / 1000 + ' ea free of other reservations, unit needs ' + kitShort.qty + ')'); return; }
-          const short = J.feed.find((x) => fabFree(x.stock, fj.order) + 1e-9 < x.kg);
-          if (short) { fabFail(fj, o, 'E-FAB-0501', 'feedstock ' + short.stock + ' unavailable (' + Math.round(fabFree(short.stock, fj.order) * 1000) / 1000 + ' kg free of other reservations, unit needs ' + short.kg + ' kg)'); return; }
-          for (const x of J.feed) consumeReserved(x.stock, x.kg, fj.order);
-          for (const x of J.inputs) consumeReserved(x.stock, x.qty, fj.order);
+          const kitShort = J.inputs.find((x) => fabFree(x.stock, fabHolderOf(fj)) + 1e-9 < x.qty);
+          if (kitShort) { fabFail(fj, o, 'E-FAB-0502', 'kit ' + kitShort.stock + ' unavailable (' + Math.round(fabFree(kitShort.stock, fabHolderOf(fj)) * 1000) / 1000 + ' ea free of other reservations, unit needs ' + kitShort.qty + ')'); return; }
+          const short = J.feed.find((x) => fabFree(x.stock, fabHolderOf(fj)) + 1e-9 < x.kg);
+          if (short) { fabFail(fj, o, 'E-FAB-0501', 'feedstock ' + short.stock + ' unavailable (' + Math.round(fabFree(short.stock, fabHolderOf(fj)) * 1000) / 1000 + ' kg free of other reservations, unit needs ' + short.kg + ' kg)'); return; }
+          for (const x of J.feed) consumeReserved(x.stock, x.kg, fabHolderOf(fj));
+          for (const x of J.inputs) consumeReserved(x.stock, x.qty, fabHolderOf(fj));
           fj.unitStarted = true; fj.unitT = 0; fj.state = 'running';
           stockChanged();
           O.op.update(o, { note: 'unit ' + (fj.done + 1) + ' of ' + fj.qty + ' started' });
@@ -3215,7 +3221,7 @@ window.__halcyonFile = "84-ops-services.js";
   function ensureInstalled() {
     if (!O.prog || typeof O.prog.install !== 'function' || typeof O.prog.get !== 'function') return;
     for (const d of servicePrograms()) {
-      if (O.prog.get(d.id)) { svcInstalled.add(d.id); continue; }
+      if (O.prog.get(d.id)) { svcInstalled.add(d.id); if (typeof O.prog.upgradeFactory === 'function') O.prog.upgradeFactory(Object.assign({ by: 'installation record' }, d)); continue; }
       try { const r = O.prog.install(Object.assign({ terminals: [] }, d)); if (r && r.ok !== false) svcInstalled.add(d.id); else H.warn('ops-services: install ' + d.id + ' refused: ' + JSON.stringify((r && r.diags) || '').slice(0, 300)); } catch (e) { H.warn('ops-services: install ' + d.id + ' threw ' + e.message); }
     }
   }

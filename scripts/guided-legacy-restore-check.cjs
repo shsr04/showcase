@@ -3,14 +3,13 @@
 // Note: C-025/C-031/C-033/C-034 (RC16-save-1..4): a save made before the belt and level-lift programs existed restores through the REAL restore path with those programs reinstalled.
 // Evidence class: Simulation verified (Node, candidate worker files via scripts/lib/simulation.cjs; save written by the world, stripped, restored by the worker boot).
 // Run: node scripts/guided-legacy-restore-check.cjs               (suite on the candidate files)
-//      node scripts/guided-legacy-restore-check.cjs --mutant=NAME (suite on a copy with one deliberate edit; exit 1 = killed, prints MUTANT-KILLED)
+//      node scripts/guided-legacy-restore-check.cjs --mutant=NAME (suite on a copy with one deliberate edit; exit 1 = killed; a setup crash is exit 2, a survivor exit 3, see lib/mutate.cjs)
 //      NAME: noreinstall | overwrite | latelost | nocarry
 // Note: the strip list is generic: every program the current build installs by itself and an older save may lack (belt_*, level-lift lift_*), and a class pass that strips ALL installation-record programs.
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createSimulation } = require('./lib/simulation.cjs');
+const { runMutant, withMutantDir } = require('./lib/mutate.cjs');
 
 const SRC = path.resolve(__dirname, '../public/endurance/js');
 const KEY = 'endurance.run.v1';
@@ -23,20 +22,10 @@ const MUTANTS = {
   latelost: ['89a-ops-belts.js', 'rev: 1, by, late: true, text', 'rev: 1, by, late: false, text'],
 };
 
-let failed = 0;
+let failed = 0, firstFail = '';
 const ok = (name, cond, detail) => {
-  if (!cond) { failed++; console.log('FAIL ' + name + (detail === undefined ? '' : ' ' + JSON.stringify(detail).slice(0, 1500))); } else console.log('ok   ' + name);
+  if (!cond) { if (!failed) firstFail = name + (detail === undefined ? '' : ' ' + JSON.stringify(detail).slice(0, 160)); failed++; console.log('FAIL ' + name + (detail === undefined ? '' : ' ' + JSON.stringify(detail).slice(0, 1500))); } else console.log('ok   ' + name);
 };
-
-function mutantDir(name) {
-  const [file, from, to] = MUTANTS[name];
-  const dir = fs.mkdtempSync(path.join(process.env.LEGACY_CHECK_TMP || os.tmpdir(), 'legacy-mutant-'));
-  for (const f of fs.readdirSync(SRC)) fs.copyFileSync(path.join(SRC, f), path.join(dir, f));
-  const p = path.join(dir, file), s = fs.readFileSync(p, 'utf8');
-  if (!s.includes(from)) throw new Error('mutant anchor missing in ' + file + ': ' + from.slice(0, 60));
-  fs.writeFileSync(p, s.replace(from, to));
-  return dir;
-}
 
 const open = (dir, o) => {
   const w = createSimulation(Object.assign({ seed: 731, directory: dir }, o));
@@ -81,10 +70,11 @@ async function suite(dir, mutant) {
     res.missing = fresh.filter((x) => !prog.includes(x));
     res.r99 = w.ev(`(() => { const p = H.ops.prog.get('belt_control_${firstBelt}'); return p && p.active && p.active.rev; })()`);
     // belts: the unit under the player starts through its installed controller
-    const R = 1675, y = w.J(`H.opsBelts.units[0].row.y`), mid = w.J(`H.opsBelts.units[0].row.mid`);
+    // Note: RC17-save-1: unit 7 has a stripped controller (unit 0 keeps the player r99 program), so only a reinstalled controller can start it.
+    const U = 7, R = 1675, y = w.J(`H.opsBelts.units[${U}].row.y`), mid = w.J(`H.opsBelts.units[${U}].row.mid`);
     await w.send('player', { value: { pos: [R * Math.cos(mid / R), y, R * Math.sin(mid / R)], zone: 1 } });
     await w.jump(40);
-    res.beltV = w.J('H.opsBelts.units[0].m.v');
+    res.beltV = w.J(`H.opsBelts.units[${U}].m.v`);
     // lifts: a call reaches the level and the car travels
     res.call = w.ev(`JSON.stringify((() => { const x = H.ops.dispatch.call('transport.level_medical', 'call', { stop: 'transport.level_medical.stops.level' }, { local: 'probe', host: 'ctl.transport' }); return x && x.ok; })())`);
     let xmax = w.J(`H.opsBind.lift.get('level_medical').m.x`);
@@ -131,16 +121,17 @@ async function suite(dir, mutant) {
   return failed;
 }
 
-(async () => {
-  const arg = process.argv.find((a) => a.startsWith('--mutant='));
-  const name = arg && arg.slice('--mutant='.length);
-  let dir = SRC;
-  if (name) { if (!MUTANTS[name]) { console.error('unknown mutant ' + name); process.exit(2); } dir = mutantDir(name); }
-  try {
-    await suite(dir, name);
-  } catch (e) { failed++; console.log('FAIL run ' + String(e && e.stack || e).slice(0, 400)); }
-  if (dir !== SRC) fs.rmSync(dir, { recursive: true, force: true });
-  if (name) { console.log(failed ? 'MUTANT-KILLED ' + name : 'MUTANT-SURVIVED ' + name); }
-  else console.log(failed ? 'FAIL legacy-restore: ' + failed + ' failure(s)' : 'ALL PASS legacy-restore');
-  process.exit(failed ? 1 : 0);
-})();
+const arg = process.argv.find((a) => a.startsWith('--mutant='));
+const name = arg && arg.slice('--mutant='.length);
+if (name) {
+  // Note: a crash or a stale anchor is exit 2 via the lib; only a failed `ok` kills the mutant.
+  runMutant(name, Object.keys(MUTANTS), () => {
+    const [file, from, to] = MUTANTS[name];
+    return withMutantDir({ edits: [[file, from, to]], prefix: 'legacy-mutant', tmpBase: process.env.LEGACY_CHECK_TMP }, async (dir) => { await suite(dir, name); return { failed, detail: firstFail }; });
+  });
+} else {
+  suite(SRC, null).catch((e) => { failed++; console.log('FAIL run ' + String(e && e.stack || e).slice(0, 400)); }).then(() => {
+    console.log(failed ? 'FAIL legacy-restore: ' + failed + ' failure(s)' : 'ALL PASS legacy-restore');
+    process.exit(failed ? 1 : 0);
+  });
+}

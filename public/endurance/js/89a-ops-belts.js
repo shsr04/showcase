@@ -488,7 +488,8 @@ window.__halcyonFile = "89a-ops-belts.js";
 
   defineCatalogue();
   registerUnits();
-  O.prog.installer(installPrograms);
+  // Note: skipped, never thrown, when 82-ops-lang is absent (RC17-regress-1).
+  if (O.prog && typeof O.prog.installer === 'function') O.prog.installer(installPrograms);
 
   H.addModule({
     name: 'ops-belts',

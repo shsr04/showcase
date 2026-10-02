@@ -2,7 +2,10 @@
 // Note: G20 grid check of the Programs tab (C-011, A63): every programming terminal renders 'editor' through the Node render smoke (no browser).
 // Note: PGGRID_MUTANT=chain|saveabove|table rewrites the rendered DOM like a weak implementation would; the check must then fail.
 const { createRenderer } = require('./lib/render-smoke.cjs');
+const { killed, survived, broken, unknown } = require('./lib/mutate.cjs');
 const MUT = process.env.PGGRID_MUTANT || '';
+const MUTANTS = ['chain', 'saveabove', 'table'];
+if (MUT && !MUTANTS.includes(MUT)) unknown(MUT, MUTANTS);
 // Note: panel order of the editor view, top to bottom; 'ops' and 'save' and 'run' are optional.
 const ORDER = ['pick', 'starts', 'ops', 'src', 'act', 'save', 'run'];
 const REQUIRED = ['pick', 'starts', 'src', 'act'];
@@ -150,5 +153,11 @@ function editorRules(root, where, o = {}) {
     console.log(`guided-programs-grid-check: ${views} editor renders, ${saves} invalid saves, ${runViews} with Latest run, ${inspected} inspection views, ${passes} PASS, ${failed} FAIL, ${((Date.now() - t0) / 1000).toFixed(1)} s${MUT ? ' (mutant ' + MUT + ')' : ''}`);
   } finally { R.close(); }
   for (const f of fails) console.log('FAIL ' + f);
+  // Note: a mutant is killed by the first failed grid rule; a clean run under a mutant means it survived.
+  if (MUT) { if (failed) killed('programs-grid ' + MUT, fails[0]); survived('programs-grid ' + MUT, passes + ' rules passed'); }
   process.exit(failed ? 1 : 0);
-})().catch((e) => { console.error(e.stack || e); process.exit(2); });
+})().catch((e) => {
+  // Warning: a crash is never a kill; under a mutant it is a broken mutant.
+  if (MUT) broken('programs-grid ' + MUT, e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : e);
+  console.error(e.stack || e); process.exit(2);
+});

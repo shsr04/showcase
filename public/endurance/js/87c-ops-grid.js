@@ -7,6 +7,9 @@ window.__halcyonFile = "87c-ops-grid.js";
 (() => {
   const OPS = H.ops;
   if (!OPS) { H.error('87c-ops-grid: H.ops core missing'); return; }
+  // Note: a selectable row grows 6 px into the panel padding and pads itself back: text keeps its column and clears the outline and the accent bar.
+  // Note: list rows pad 8 px inside the 1 px border; a list in a panel grows 9 px into the panel padding, so its rows keep the column of rows outside it (RC17-shots-2).
+  // Note: console buttons never fade their colours (index.html fades every button), so a measured tab never shows a transitional colour (RC17-shots-4).
   // Note: tokens: two families (--font, --mono), two sizes (--fs 16, --fs-sm 13), weights 400/700, ink/muted/paper/line plus one accent bar.
   const CSS = `
   .og-root, #ops-ws { --fs: 16px; --fs-sm: 13px; --lh: 24px; --lh-sm: 20px; --ink: #1b2127; --muted: #5d666e; --paper: #fff; --line: rgba(27,33,39,0.14); --accent: #ff7a1a; --c1: 144px; --c3: 176px; }
@@ -18,7 +21,7 @@ window.__halcyonFile = "87c-ops-grid.js";
   .og-row > * { min-width: 0; }
   .og-row .lead, .og-row .trail, .og-row.muted, .og-row .muted { color: var(--muted); }
   .og-row .trail { text-align: right; overflow-wrap: break-word; }
-  .og-row .id { word-break: break-all; }
+  .og-row .id { word-break: normal; overflow-wrap: break-word; }
   .og-row.wide { grid-template-columns: var(--c1) minmax(0, 1fr); } .og-row.wide > .trail { display: none; }
   .og-row > .lead:empty, .og-row > .trail:empty { display: none; }
   .og-row:has(> .lead:empty) { grid-template-columns: minmax(0, 1fr) var(--c3); }
@@ -30,6 +33,9 @@ window.__halcyonFile = "87c-ops-grid.js";
   .og-row[data-item]:hover { background: var(--line); }
   .og-row.on { box-shadow: inset 3px 0 0 var(--accent); background: var(--line); }
   .og-row[data-item]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .og-row[data-item] { margin: 0 -6px; padding-left: 6px; padding-right: 6px; }
+  .og-row[data-item].sub { padding-left: 22px; } .og-row[data-item].sub2 { padding-left: 38px; } .og-row[data-item].sub3 { padding-left: 54px; }
+  .og-row input[type=text] { width: 100%; text-overflow: ellipsis; }
   .og-row.sub { padding-left: 16px; }
   .og-row.sub2 { padding-left: 32px; }
   .og-row.sub3 { padding-left: 48px; }
@@ -39,7 +45,11 @@ window.__halcyonFile = "87c-ops-grid.js";
   .og-code { margin: 0; padding: 4px 8px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font-family: var(--mono, monospace); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
   .og-list { display: flex; flex-direction: column; min-width: 0; max-height: 144px; overflow-y: auto; overflow-x: hidden; border: 1px solid var(--line); }
   .og-list.tall { max-height: 288px; }
+  .og-list > .og-row { margin: 0; padding-left: 8px; padding-right: 8px; }
+  .og-list > .og-row.sub { padding-left: 24px; } .og-list > .og-row.sub2 { padding-left: 40px; } .og-list > .og-row.sub3 { padding-left: 56px; }
+  .og-pn > .og-list { margin-left: -9px; margin-right: -9px; }
   .og-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  #ops-ws button, #ops-tablet button { transition: none; }
   `;
   const el = (tag, attrs, ...kids) => {
     const e = document.createElement(tag);
@@ -50,7 +60,7 @@ window.__halcyonFile = "87c-ops-grid.js";
       else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
       else e.setAttribute(k, v === true ? '' : v);
     }
-    for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.appendChild(typeof k === 'string' || typeof k === 'number' ? document.createTextNode(String(k)) : k);
+    for (const k of kids.flat(Infinity)) if (k !== null && k !== undefined && k !== false) e.appendChild(typeof k === 'string' || typeof k === 'number' ? document.createTextNode(String(k)) : k);
     return e;
   };
   // Note: a single token with a hyphen, dot or underscore is an identifier: it breaks anywhere, never at a lone hyphen.
@@ -93,7 +103,18 @@ window.__halcyonFile = "87c-ops-grid.js";
   };
   // Note: a scrolling roving list (arrows move between its data-item rows); o.keep names the preserved scroll.
   G.list = (rows, o = {}) => el('div', { class: 'og-list' + (o.tall ? ' tall' : ''), 'data-list': '', 'data-region': o.region === false ? null : '', 'data-keep': o.keep || null, role: 'listbox', 'aria-label': o.label || null }, rows);
+  // Note: scrolls a list so that row is fully visible with a margin (default one text line, 24 px) above and below; true when the list moved (RC17-shots-7).
+  G.reveal = (list, row, margin = 24) => {
+    if (!list || !row || !list.getBoundingClientRect || !row.getBoundingClientRect) return false;
+    const ch = list.clientHeight, rh = row.offsetHeight || row.getBoundingClientRect().height;
+    const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop - (list.clientTop || 0);
+    const m = Math.min(margin, Math.max(0, (ch - rh) / 2));
+    const from = list.scrollTop;
+    if (top - m < from) list.scrollTop = Math.max(0, top - m);
+    else if (top + rh + m > from + ch) list.scrollTop = top + rh + m - ch;
+    return list.scrollTop !== from;
+  };
   // Note: a tab body: panels stacked top to bottom; null panels are skipped so callers may pass optional ones.
-  G.stack = (...kids) => el('div', { class: 'og-stack' }, kids.flat().filter((x) => x));
+  G.stack = (...kids) => el('div', { class: 'og-stack' }, kids.flat(Infinity).filter((x) => x));
 })();
 } catch (e) { H.error('87c-ops-grid.js', e); } }

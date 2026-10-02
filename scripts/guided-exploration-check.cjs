@@ -3,6 +3,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { INCIDENT_T, EPOCH_HOUR, IMPACT_CLOCK } = require('./lib/opening.cjs');
+const mutate = require('./lib/mutate.cjs');
 
 const graph = require('./lib/source-graph.cjs').sourceGraph('public/endurance/index.html');
 const html = graph.map(asset => asset.source).join('\n');
@@ -97,7 +98,7 @@ assert.match(html, /if \(ms > 16\)/);
 assert.match(html, /Math\.max\(0\.3, \+\(R\.renderScale - 0\.1\)\.toFixed\(2\)\)/);
 // Note: C-021 / RC16-g6-1: index.html carries no inline script, and the worker manifest lists its files in the same relative order as index.html loads them (main-thread mirror and worker init must not diverge).
 const MUTATE = (process.argv.find(x => x.startsWith('--mutate=')) || '').slice(9) || null;
-if (MUTATE && !['inline-script', 'manifest-order'].includes(MUTATE)) { console.error('unknown mutant ' + MUTATE + '; known: inline-script, manifest-order'); process.exit(2); }
+if (MUTATE && !['inline-script', 'manifest-order'].includes(MUTATE)) mutate.unknown(MUTATE, ['inline-script', 'manifest-order']);
 const scriptDiscipline = (indexHtml, manifestSource) => {
   const problems = [];
   const tags = [...indexHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
@@ -120,7 +121,8 @@ const scriptDiscipline = (indexHtml, manifestSource) => {
   if (MUTATE === 'inline-script') indexHtml = indexHtml.replace('</body>', '<script>window.__late = 1;</script></body>');
   if (MUTATE === 'manifest-order') manifest = manifest.replace('"81-ops-core.js", "82-ops-lang.js"', '"82-ops-lang.js", "81-ops-core.js"');
   const problems = scriptDiscipline(indexHtml, manifest);
-  if (MUTATE) { console.error(problems.length ? 'mutant ' + MUTATE + ' detected: ' + problems.join(' | ') : 'mutant ' + MUTATE + ' NOT detected'); if (problems.length) console.log('MUTANT-KILLED ' + MUTATE + ': ' + problems[0].slice(0, 160)); process.exit(problems.length ? 1 : 0); } // Note: runner kill marker (lib/mutate.cjs contract).
+  // Note: runner contract: a detected mutant exits 1 with the marker, a survivor exits 3.
+  if (MUTATE) { if (problems.length) mutate.killed(MUTATE, problems[0]); mutate.survived(MUTATE, 'script discipline accepted the mutant'); }
   assert.deepEqual(problems, [], 'index.html script discipline: ' + problems.join(' | '));
   // Note: the same function must reject each defect class on synthetic input, so a weakened regex fails here even without --mutate.
   const sample = '<script src="js/a.js"></script><script src="js/b.js"></script>';

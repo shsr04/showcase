@@ -3,14 +3,16 @@
 const THERM_RATIO = 8;
 // Note: THERMAL_MUTANT=save-dispatch|restore-redispatch|restore-stock|timing-shift|a-link-exposed must make this check fail (exit 1).
 const MUTANT = process.env.THERMAL_MUTANT || '';
+const KNOWN = ['save-dispatch', 'restore-redispatch', 'restore-stock', 'timing-shift', 'a-link-exposed'];
 // Targeted RED/GREEN for the thermal agent: generic loop/link views (G1/G8), A/C/D links (G9), hull supply chain (H3), Robotics link targets (H4a data).
 // Evidence class: Simulation verified (Node, candidate worker files). Not a route walk and not a fresh-player result.
 const vm = require('node:vm');
-const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const fs = require('node:fs'), path = require('node:path');
 const { createSimulation } = require('./lib/simulation.cjs');
+const mutate = require('./lib/mutate.cjs');
 
-let failed = 0;
-const ok = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); if (!cond) failed++; };
+let failed = 0, firstFailure = '';
+const ok = (name, cond, detail) => { const line = (cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail)); console.log(line); if (!cond) { failed++; if (!firstFailure) firstFailure = line.slice(5); } };
 
 // ---- AC2 (C-025): contact/hazard timing of the opening is preserved by G9. REF_G9 was recorded by running this signature on the pre-G9 tree (git 5ac612f, public/endurance/js).
 // Note: regenerate with `node guided-thermal-check.cjs --signature <js-dir>`; the pre-G9 tree comes from `git archive 5ac612f public/endurance/js`.
@@ -39,6 +41,7 @@ async function timingSignature(directory) {
 const REF_G9 = {"samples":[[-297,"",true,"closed","true,true"],[3,"IMPACT,TRIP",false,"tripped","false,false"],[123,"AUTO_FAIL,IMPACT,TRIP",false,"tripped","false,false"]],"windows":[["CW-0",true,2853.691,3858.861,null],["CW-1",true,11898.214,12631.523,null],["CW-2",false,null,null,"relay outside the comms mast field of regard"],["CW-3",false,null,null,"relay occulted by Calliope-3"],["CW-4",true,37944.341,38949.51,null],["CW-5",false,null,null,"relay outside the comms mast field of regard"]],"damage":[[1,"evt.debris_s4",["ext.ring.s4"],["power.cable.s4.hull:impact:0.45","thermal.radiator_b:puncture:0.275","comms.service_connection_b:impact:15.09","comms.service_connection_b2:impact:14.48","hull.ring.s4:impact:21600"]]],"events":[[1,"env.hull_monitor","IMPACT"],[121,"thermal.controller_b.restore_configuration","FAILED"],[121,"robots.service_unit_a","REPLACE_MODULE"],[231.25,"robots.service_unit_a.replace_module","FAILED"]],"ops":[["restore_configuration","failed",31,"E-LINK-0217"],["replace_module","failed",121,"E-STO-0303"],["retrieve","failed",206.25,"E-STO-0303"]]};
 
 async function main() {
+  if (MUTANT && !KNOWN.includes(MUTANT)) mutate.unknown('thermal ' + MUTANT, KNOWN);
   const w = createSimulation({ seed: 731 });
   const ev = (code) => vm.runInContext(code, w.sandbox);
   try {
@@ -246,23 +249,17 @@ async function main() {
 
   // ---- AC2 (C-025): G9 leaves the opening's contact windows, hazard damage, caution times, B controller loss and B recovery failure times unchanged vs the pre-G9 reference
   {
-    let dir;
-    const jsDir = path.join(__dirname, '../public/endurance/js');
     // Note: timing mutants run the candidate against a patched copy of the JS tree; they must differ from the pre-G9 reference.
-    if (MUTANT === 'timing-shift' || MUTANT === 'a-link-exposed') {
-      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'thermal-g9-'));
-      fs.cpSync(jsDir, dir, { recursive: true });
-      const patch = (file, from, to) => { const f = path.join(dir, file), t = fs.readFileSync(f, 'utf8'); if (!t.includes(from)) throw new Error('mutant anchor missing in ' + file); fs.writeFileSync(f, t.replace(from, to)); };
-      if (MUTANT === 'timing-shift') patch('85-ops-flight.js', "'comms.service_connection_b2': { zone: 'ext.ring.s4', pos: [212.05, -45], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }", "'comms.service_connection_b2': { zone: 'ext.ring.s4', pos: [212.05, -45], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }, 'comms.service_connection_c': { zone: 'ext.ring.s4', pos: [212.05, -44], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }");
-      else patch('85-ops-flight.js', "'comms.service_connection_b': { zone: 'ext.ring.s4'", "'comms.service_connection_a': { zone: 'ext.ring.s4', pos: [212.05, -46.5], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }, 'comms.service_connection_b': { zone: 'ext.ring.s4'");
-    }
-    let cand;
-    try { cand = await timingSignature(dir); } finally { if (dir) fs.rmSync(dir, { recursive: true, force: true }); }
+    const edits = {
+      'timing-shift': [['85-ops-flight.js', "'comms.service_connection_b2': { zone: 'ext.ring.s4', pos: [212.05, -45], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }", "'comms.service_connection_b2': { zone: 'ext.ring.s4', pos: [212.05, -45], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }, 'comms.service_connection_c': { zone: 'ext.ring.s4', pos: [212.05, -44], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }"]],
+      'a-link-exposed': [['85-ops-flight.js', "'comms.service_connection_b': { zone: 'ext.ring.s4'", "'comms.service_connection_a': { zone: 'ext.ring.s4', pos: [212.05, -46.5], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }, 'comms.service_connection_b': { zone: 'ext.ring.s4'"]],
+    }[MUTANT];
+    const cand = edits ? await mutate.withMutantDir({ edits, prefix: 'thermal-g9' }, (dir) => timingSignature(dir)) : await timingSignature();
     for (const k of Object.keys(REF_G9)) ok('AC2 pre-G9 vs candidate: ' + k + ' identical (git 5ac612f reference)', JSON.stringify(cand[k]) === JSON.stringify(REF_G9[k]), { ref: REF_G9[k], now: cand[k] });
   }
   console.log(failed ? 'FAILED ' + failed : 'ALL PASS');
-  if (failed && MUTANT) console.log('MUTANT-KILLED thermal ' + MUTANT + ': ' + failed + ' assertion(s) failed');
+  if (MUTANT) { if (failed) mutate.killed('thermal ' + MUTANT, firstFailure); mutate.survived('thermal ' + MUTANT); }
   process.exit(failed ? 1 : 0);
 }
 if (process.argv[2] === '--signature') timingSignature(process.argv[3] || undefined).then((x) => console.log(JSON.stringify(x)));
-else main().catch((e) => { console.error(e.stack); process.exit(2); });
+else main().catch((e) => { console.error(e.stack); if (MUTANT) mutate.broken('thermal ' + MUTANT, e); process.exit(2); });

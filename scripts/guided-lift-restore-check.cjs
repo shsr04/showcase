@@ -4,16 +4,19 @@
 // Note: the real 08-physics capsule, the real 60-elevators cars and the real LIFT_CTL machines run headless (scripts/lib/walkgrid.cjs); simulation evidence, no render, no browser.
 // Attention: --mutate=detach drops the lift attachment right after restorePose (rider is left behind); --mutate=nopose skips restorePose. Both must FAIL.
 const { boot } = require('./lib/walkgrid.cjs');
+const mutate = require('./lib/mutate.cjs');
 const MUTATE = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
-if (MUTATE && !['detach', 'nopose'].includes(MUTATE)) { console.error('unknown --mutate=' + MUTATE); process.exit(2); }
+const KNOWN = ['detach', 'nopose'];
+if (MUTATE && !KNOWN.includes(MUTATE)) mutate.unknown(MUTATE, KNOWN);
 const DT = 1 / 60;
-let failed = 0;
-const say = (name, ok, detail) => { if (!ok) failed++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok || detail === undefined ? '' : ' ' + JSON.stringify(detail).slice(0, 300))); };
+let failed = 0, firstFailure = '';
+// Note: infra = a boot or runtime-error check; under a mutant its failure is a crash (exit 2), never the kill.
+const say = (name, ok, detail, infra) => { if (!ok && infra && MUTATE) mutate.broken(MUTATE, name + ' :: ' + JSON.stringify(detail).slice(0, 200)); if (!ok) { failed++; if (!firstFailure) firstFailure = name + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail)); } console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok || detail === undefined ? '' : ' ' + JSON.stringify(detail).slice(0, 300))); };
 
 async function main() {
   const W = await boot({ extra: ['60-elevators.js'] });
   const H = W.H, P = H.player, E = H.elevators, B = H.opsBind.lift;
-  say('boot without errors', H.errors.length === W.errorsBefore, H.errors.slice(0, 3).map(String));
+  say('boot without errors', H.errors.length === W.errorsBefore, H.errors.slice(0, 3).map(String), true);
   const frames = (n) => { for (let i = 0; i < n; i++) W.frame(DT, false); };
   const rp = H.phys.restorePose;
   if (MUTATE === 'detach') H.phys.restorePose = (s) => { const w = rp(s); P.attached = null; return w; };
@@ -63,9 +66,9 @@ async function main() {
     say(c.name + ': mid-ride save at ' + c.at.join('/') + ' s, restore: attached, on the floor, ride finishes', !bad.length, bad);
   }
   H.phys.restorePose = rp;
-  say('no runtime errors', H.errors.length === W.errorsBefore, H.errors.slice(W.errorsBefore, W.errorsBefore + 3).map(String));
+  say('no runtime errors', H.errors.length === W.errorsBefore, H.errors.slice(W.errorsBefore, W.errorsBefore + 3).map(String), true);
   console.log(failed ? 'FAILED ' + failed : 'ALL PASS');
-  if (failed && MUTATE) console.log('MUTANT-KILLED ' + MUTATE + ': ' + failed + ' assertion(s) failed'); // Note: runner kill marker (lib/mutate.cjs contract).
+  if (MUTATE) { if (failed) mutate.killed(MUTATE, firstFailure); mutate.survived(MUTATE, 'all checks passed'); }
   process.exit(failed ? 1 : 0);
 }
-main().catch((e) => { console.error('lift restore check crashed: ' + (e && e.stack || e)); process.exit(2); });
+main().catch((e) => { console.error('lift restore check crashed: ' + (e && e.stack || e)); if (MUTATE) mutate.broken(MUTATE, e); process.exit(2); });

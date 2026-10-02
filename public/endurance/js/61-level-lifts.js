@@ -278,16 +278,16 @@ window.__halcyonFile = "61-level-lifts.js";
         mb.tube([a, b], 0.03, 6);
       }
       mb.setColor(0xe0b000, 0.5).setMat(0, 0, 0, ZR);
-      const p = geo.cyl(wrapS(sh.sCab) / R, sh.yc, sh.rhoLevel - 0.02);
+      const p = geo.cyl(wrapS(sh.sCab) / R, sh.yc, sh.rhoLevel - PIT_BUFFER.lift);
       mb.pushTransform(geo.basis(p, 0));
-      // Note: the buffer sits under the level stop (local up = +y): its top stays below the cab floor line y = 0.02 (the car floor rests on the level floor), never through the cab (RC16-stillsjudge-9).
+      // Note: the buffer box frame stands `lift` m above the level floor (local up = +y), so the box top in world height is lift + y + h and must stay at or below 0, the cab floor line (the car floor rests on the level floor), never through the cab (RC16-stillsjudge-9, RC17-world-3).
       mb.box([0, PIT_BUFFER.y, 0], [0.4, PIT_BUFFER.h, 0.4]);
       mb.popTransform();
       mb.setColor(0xc9cdd2, 0.35).setMat(0.85, 0, 2, ZR);
     }
     return mb;
   }
-  const PIT_BUFFER = { y: -0.14, h: 0.12 };
+  const PIT_BUFFER = { y: -0.14, h: 0.12, lift: 0.02 };
   function buildShaftFittings() { H.render.addStatic({ mesh: shaftMesh(H.MeshBuilder).upload(), castShadow: false }); }
 
   // ---------------------------------------------------------------- presence sensing and events
@@ -389,6 +389,7 @@ window.__halcyonFile = "61-level-lifts.js";
     // Note: test hooks: the door leaf mesh and the shaft fittings (guide rails, pit buffer) drawn into a recording builder class.
     leafWith(MB) { return mk(512, leafFn(CAB.doorW / 2, CAB.doorH, 0xd8dbde), MB); },
     shaftWith(MB) { return shaftMesh(MB); },
+    pitBuffer: PIT_BUFFER,
     poseNow() { for (const q of cars) { readMachine(q, 0); snap(q); const L = liftOf(q.k); if (L) { q.evDoor = L.m.cmd.door; q.evRun = L.m.brake < 0.999; q.evAt = q.at; q.lastAt = q.at; } } },
   };
 

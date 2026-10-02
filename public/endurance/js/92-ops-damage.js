@@ -3162,9 +3162,9 @@ window.__halcyonFile = "92-ops-damage.js";
     O.types.define('GLS_REPLACE', { title: 'Glazing cell replacement', doc: 'Operation handle of a vault gantry cell replacement.', owner: 'damage' });
     O.types.define('ISOLATION', { title: 'Isolation', doc: 'Operation handle of an isolation or restore.', owner: 'damage' });
     O.types.define('VENT', { title: 'Vent', doc: 'Operation handle of a manual vessel vent.', owner: 'damage' });
-    O.catalog.define({ code: 'STR_MON', version: 1, title: 'Structural monitoring interface', manual: 'IF-STR-MON-001', manualRev: 1, doc: 'Zone structural monitor: acoustic impact network, glazing crack detection and ultrasonic leak microphones.', members: {
+    O.catalog.define({ code: 'STR_MON', version: 1, title: 'Structural monitoring interface', manual: 'IF-STR-MON-001', manualRev: 2, doc: 'Zone structural monitor: acoustic impact network, glazing crack detection and ultrasonic leak microphones.', members: {
       impacts: obs('INT', null, 'Impacts registered in the last 24 h.'), last_impact: obs('TEXT', null, 'Time, place and energy estimate of the last registered impact.'),
-      crack_alarms: obs('INT', null, 'Glazing cells with a detected pressure-ply crack (capped cells excluded).'), open_leaks: obs('INT', null, 'Leaks currently detected (glazing cells and hull panels).'),
+      crack_alarms: obs('INT', null, 'Glazing cells with a detected pressure-ply crack (capped cells excluded).'), open_leaks: obs('INT', null, 'Leaks detected (glazing cells and hull panels).'),
       leak_area: obs('NUM', 'cm2', 'Estimated total detected leak area.'), worst_cell: obs('TEXT', null, 'Cell id of the worst detected damage.'), status: obs('ENUM', null, 'normal or unpowered.', { values: ['normal', 'unpowered'] }),
     } });
     O.catalog.define({ code: 'GLS_PANE', version: 1, title: 'Glazing group interface', manual: 'IF-GLS-PANE-001', manualRev: 1, doc: 'A glazing group (sector vault, garden cap, spoke tube) as seen by its structural monitor.', members: {
@@ -3240,7 +3240,7 @@ window.__halcyonFile = "92-ops-damage.js";
       const errors = Object.values(decl.members || {}).flatMap((m) => m.errors || []);
       const noteIsExample = /(?:^|\n)\s*\d{3}\s+(?:LET|READ|WAIT|SET|RUN)\b/.test(lines);
       return O.docs.add({
-        id: 'IF-' + code.replace(/_/g, '-') + '-001', rev: 1, title: code + ' v1 · ' + decl.title, kind: 'interface', terminal,
+        id: 'IF-' + code.replace(/_/g, '-') + '-001', rev: 2, title: code + ' v1 · ' + decl.title, kind: 'interface', terminal,
         covers: { interfaces: [code + '@1'], errors },
         sections: [
           S_(1, 'Overview', decl.doc),

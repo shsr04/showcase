@@ -1,12 +1,16 @@
 'use strict';
 // Note: G18/H15/A59: every wall-attached label (H.ring.signs) is intersected with the built prop geometry and with other labels; zero overlaps, zero hidden labels.
-// Note: evidence class: Source/geometry (real builders via lib/ship-headless.cjs, mesh capture of every near-LOD static item and instanced prop); not a walkthrough. Usage: node scripts/guided-wall-label-check.cjs [--json] [--all] [--ring-only] [--no-hidden] [--explain=TEXT] [--mutant=resolver-off|hidden-blind|near-all|wallclear-false|console-fallback|no-door-gap]   (default loads ring + ops modules so stations, terminals and control cabinets count as props; --ring-only is faster)   (exit 1 on FAIL)
+// Note: evidence class: Source/geometry (real builders via lib/ship-headless.cjs, mesh capture of every near-LOD static item and instanced prop); not a walkthrough. Usage: node scripts/guided-wall-label-check.cjs [--json] [--all] [--ring-only] [--no-hidden] [--explain=TEXT] [--mutant=resolver-off|hidden-blind|near-all|wallclear-false|console-fallback|no-door-gap|partial-blind|dp-font-12]   (default loads ring + ops modules so stations, terminals and control cabinets count as props; --ring-only is faster)   (exit 1 on FAIL)
 const { loadRing } = require('./lib/ring-headless.cjs');
 const { loadShip, DEFAULT_MODULES } = require('./lib/ship-headless.cjs');
 const JSON_OUT = process.argv.includes('--json');
 const ALL = process.argv.includes('--all');
 const RING_ONLY = process.argv.includes('--ring-only');
 const MUTANT = (process.argv.find((a) => a.startsWith('--mutant=')) || '').slice(9);
+const { killed, survived, broken, unknown } = require('./lib/mutate.cjs');
+// Note: a mutant is killed by its own finding: the self-test mutants by their P0 line, the resolver, placement and door mutants by the finding class they provoke (P1 covered, P4 placement, P2 hidden).
+const MUTANT_KILL = { 'resolver-off': /^P1 /, 'hidden-blind': /^P0 self test: a slab/, 'near-all': /^P0 self test: near eyes/, 'wallclear-false': /^P4 /, 'console-fallback': /^P1 /, 'no-door-gap': /^P2 /, 'dp-font-12': /^P6 /, 'partial-blind': /^P0 self test: a rod/ };
+if (MUTANT && !MUTANT_KILL[MUTANT]) unknown(MUTANT, Object.keys(MUTANT_KILL));
 const EXPLAIN = (process.argv.find((a) => a.startsWith('--explain=')) || '').slice(10);
 // Note: --explain accepts several label fragments separated by '|'.
 const explains = (sg) => EXPLAIN && EXPLAIN.split('|').some((x) => x && sg.label.includes(x));
@@ -28,6 +32,24 @@ const CAPTURE = `
     for (const fr of frames) { const sb = new H.MeshBuilder(256); try { H.props.add(kind, sb, fr, o2); cap.meshes.push(grab(sb.nv, sb.ni, sb.f32, sb.idx)); } catch (e) {} }
     return ai.apply(this, arguments);
   };
+  // Note: panel capture (RC16-stillsjudge-4): every H.panel.create draw is run once against a recording context (fonts and texts), every H.panel.place records its centre and physical width.
+  const pl = globalThis.__panels = { created: [], placed: [] };
+  const recCtx = (rec) => {
+    const st = { font: '10px sans-serif' };
+    const mk = () => new Proxy(function () {}, {
+      get: (t, k) => { if (k === Symbol.toPrimitive) return () => 0; if (k === 'font') return st.font; if (k === 'measureText') return (s) => ({ width: String(s).length * 6 }); if (k === 'fillText' || k === 'strokeText') return (s) => { rec.push({ text: String(s), font: st.font }); }; return mk(); },
+      set: (t, k, v) => { if (k === 'font') st.font = String(v); return true; },
+      apply: () => mk(),
+    });
+    return mk();
+  };
+  const pc = H.panel.create;
+  H.panel.create = function (w, h, draw, opts) {
+    const rec = [], d2 = function (ctx, ww, hh, S, pn) { rec.length = 0; return draw.call(this, recCtx(rec), ww, hh, S, pn); };
+    const pn = pc.call(this, w, h, d2, opts); pl.created.push({ pn, w, h, rec }); return pn;
+  };
+  const pp = H.panel.place;
+  H.panel.place = function (pn, o) { pl.placed.push({ pn, pos: o.pos.slice(), width: o.width, height: o.height }); return pp.apply(this, arguments); };
 })();`;
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -156,6 +178,31 @@ function labelClashes(signs) {
 }
 
 const WALL = new Set(['wall', 'board', 'beam']);
+
+// Note: RC16-stillsjudge-4 partial-visibility tier (P5): a panel is legible only if every one of 9 sample points (3 x 3 grid at -0.9, 0, 0.9 of the half sizes, edges included) is seen from a frontal standing eye (1.65 m above the floor, on the panel normal, no lateral offset) at 1.5 m and at 3 m; the P2 rule ("at most 2 of 5 seen from every eye") lets a half-covered plate pass.
+// Note: scope = PARTIAL_NAMES (always, plus a coverage failure when one is missing) and, generically, every wall/board/beam panel with site 'panel' (the mountPanel default) at least PARTIAL_MIN_W wide.
+const PARTIAL_NAMES = ['CONTAINMENT DP'], PARTIAL_MIN_W = 1.5, PARTIAL_EYES = [1.5, 3], PARTIAL_GRID = [-0.9, 0, 0.9];
+const partialScope = (sg) => WALL.has(sg.mount) && (PARTIAL_NAMES.includes(sg.label) || (sg.site === 'panel' && sg.w >= PARTIAL_MIN_W));
+function partialSee(store, sg) {
+  const F = frame(sg), rad = Math.hypot(sg.pos[0], sg.pos[2]), dz = (sg.base - rad) - EYE_H;
+  const samples = []; for (const sy of PARTIAL_GRID) for (const sx of PARTIAL_GRID) samples.push([0, 1, 2].map((a) => F.c[a] + F.r[a] * sx * F.hw + F.u[a] * sy * F.hh + F.n[a] * 0.03));
+  return PARTIAL_EYES.map((d) => {
+    const eye = [0, 1, 2].map((a) => F.c[a] + F.n[a] * d - F.u[a] * dz);
+    let vis = 0, why = null; for (const sm of samples) { const b = MUTANT === 'partial-blind' ? false : blocked(store, eye, sm, F, 0.04); if (!b) vis++; else why = why || b; }
+    return { d, vis, total: samples.length, why };
+  });
+}
+// Note: caption rule: the smallest font on the panel canvas, in physical em height (px x width / canvas width), must be at least MIN_EM (0.06 m: about 20 screen px at 3 m on a 1080 p, 60 degree view) and at least 20 canvas px.
+const MIN_EM = 0.06, MIN_PX = 20;
+function captionOf(pls, sg) {
+  const pl = pls.placed.find((q) => Math.hypot(q.pos[0] - sg.pos[0], q.pos[1] - sg.pos[1], q.pos[2] - sg.pos[2]) < 1e-3 && Math.abs(q.width - sg.w) < 1e-6);
+  const cr = pl && pls.created.find((c) => c.pn === pl.pn);
+  if (!cr) return null;
+  const px = cr.rec.map((r) => +((/(\d+(?:\.\d+)?)px/.exec(r.font) || [0, 0])[1])).filter((x) => x > 0);
+  if (!px.length) return { n: 0 };
+  const m = Math.min(...px);
+  return { n: px.length, minPx: m, em: m * pl.width / cr.w };
+}
 function audit(store, signs, only) {
   const rows = [];
   for (const sg of signs) {
@@ -282,9 +329,16 @@ async function main() {
     if (MUTANT === 'console-fallback' && f === '87-ops-ui.js') { const a = 'const fits = (c) => '; if (!src.includes(a)) throw new Error('mutant anchor missing in 87-ops-ui.js'); src = src.replace(a, 'const fits = (c) => false && '); }
     // Note: --mutant=no-door-gap puts the cabinet rows back in front of the room doors (the E-032 repair in fCabs), so the room-inside plates are hidden again.
     if (MUTANT === 'no-door-gap' && f === '30-ring.js') { const a = '(bayOf(rm) === null && t >= rm.depth / 2)'; if (!src.includes(a)) throw new Error('mutant anchor missing in 30-ring.js'); src = src.replace(a, '(bayOf(rm) === null && t >= 0)'); }
+    // Note: --mutant=dp-font-12 puts the dP gauge captions back to 12 px (RC16-stillsjudge-4): the P6 caption rule must fail.
+    if (MUTANT === 'dp-font-12' && f === '30-ring.js') { const a = "ctx.fillStyle = S.dim; ctx.font = `20px ${S.mono}`"; if (!src.includes(a)) throw new Error('mutant anchor missing in 30-ring.js'); src = src.replace(a, "ctx.fillStyle = S.dim; ctx.font = `12px ${S.mono}`"); }
     return f === '37-routes.js' ? src + CAPTURE : src;
   } });
   const cap = sandbox.__cap;
+  if (process.argv.includes('--list-panels')) {
+    const pls = sandbox.__panels;
+    for (const pl of pls.placed) { const cr = pls.created.find((c) => c.pn === pl.pn); const px = cr ? cr.rec.map((r) => +((/(\d+(?:\.\d+)?)px/.exec(r.font) || [0, 0])[1])) : []; console.log(JSON.stringify({ pos: pl.pos.map((x) => +x.toFixed(1)), w: pl.width, cw: cr && cr.w, minpx: px.length ? Math.min(...px) : null, n: px.length, em: px.length ? +(Math.min(...px) * pl.width / cr.w).toFixed(4) : null })); }
+    process.exit(0);
+  }
   if (!cap || cap.meshes.length < 10) throw new Error('mesh capture failed: ' + (cap && cap.meshes.length));
   const T0 = Date.now(), lap = (m) => { if (!JSON_OUT) console.error('[t+' + ((Date.now() - T0) / 1000).toFixed(1) + ' s] ' + m); };
   // Note: dynamic items (door leaves, lamps) enter with their model matrix as of load time (doors closed).
@@ -343,6 +397,30 @@ async function main() {
     if (!hf.slab || !hf.slab.ok) fails.push('P0 self test: a slab between the eyes and a visible plate did not hide it (hidden channel blind)');
     if (!hf.near || !hf.near.ok) fails.push('P0 self test: near eyes must clear a station plate but never a door or room-inside plate');
   }
+  // Note: P5 partial-visibility tier and caption rule (RC16-stillsjudge-4).
+  {
+    const pls = sandbox.__panels, scope = signs.filter(partialScope), rep = [];
+    for (const nm of PARTIAL_NAMES) if (!scope.some((s) => s.label === nm)) fails.push('P0 coverage: partial-tier panel "' + nm + '" is not registered');
+    for (const sg of scope) {
+      const eyes = partialSee(viewStore, sg), cp = PARTIAL_NAMES.includes(sg.label) ? captionOf(pls, sg) : null;
+      rep.push(sg.label + ' [' + sg.site + '] ' + eyes.map((e) => e.d + ' m ' + e.vis + '/' + e.total).join(', ') + (cp ? ', caption min ' + cp.minPx + ' px = ' + (cp.em * 100).toFixed(1) + ' cm em' : ''));
+      for (const e of eyes) if (e.vis < e.total) fails.push('P5 panel "' + sg.label + '" [' + sg.site + ', wing ' + (sg.wing || '-') + '] only ' + e.vis + ' of ' + e.total + ' sample points visible from a frontal eye at ' + e.d + ' m' + (e.why && e.why.at ? ' (first blocker at r,u,n ' + JSON.stringify(e.why.at) + ')' : '') + ' at ' + sg.pos.map((x) => x.toFixed(1)).join(','));
+      if (PARTIAL_NAMES.includes(sg.label)) {
+        if (!cp || !cp.n) fails.push('P0 coverage: no captions recorded for panel "' + sg.label + '" (H.panel.create capture)');
+        else if (cp.em < MIN_EM || cp.minPx < MIN_PX) fails.push('P6 panel "' + sg.label + '" captions too small: smallest font ' + cp.minPx + ' px = ' + (cp.em * 100).toFixed(1) + ' cm em (rule: at least ' + MIN_PX + ' px and ' + (MIN_EM * 100) + ' cm)');
+      }
+    }
+    notes.push('partial tier (frontal eye ' + PARTIAL_EYES.join('/') + ' m, all 9 samples) over ' + scope.length + ' panels: ' + (rep.join('; ') || 'none'));
+    // Note: self test: a 6 cm wide rod 0.3 m in front of the first scoped panel (through its centre line) must drop the 9-sample count while the 5-sample P2 rule stays silent.
+    const t0 = scope.find((sg) => partialSee(viewStore, sg).every((e) => e.vis === e.total));
+    if (!t0) fails.push('P0 self test: no fully visible panel to run the partial-tier fixture on');
+    else {
+      const F0 = frame(t0), rod = buildStore(cap.meshes.concat(dynBase, [boxMesh(F0, [-0.03, 0.03], [-F0.hh - 0.2, F0.hh + 0.2], [0.3, 0.36])])), seen = partialSee(rod, t0);
+      const ok = seen.every((e) => e.vis < e.total) && !hiddenLabel(rod, t0);
+      notes.push('partial-tier fixture: "' + t0.label + '" ' + seen.map((e) => e.d + ' m ' + e.vis + '/' + e.total).join(', ') + ' behind a rod (P2 hidden: ' + hiddenLabel(rod, t0) + ')' + (ok ? ' (detected)' : ' (NOT detected)'));
+      if (!ok) fails.push('P0 self test: a rod in front of a panel was not detected by the partial tier');
+    }
+  }
   // Note: rm-F4/rm-P1: the placement records of cabinets and consoles are audited in every run except --ring-only; --all only widens the overlap audit to their post-mounted plates.
   const pa = RING_ONLY ? { stations: 'n/a (--ring-only)', consoles: 'n/a', fails: [] } : placementAudit(H);
   notes.push('stations ' + JSON.stringify(pa.stations) + ' consoles ' + JSON.stringify(pa.consoles));
@@ -353,6 +431,11 @@ async function main() {
   const rep = { notes, fails };
   if (JSON_OUT) console.log(JSON.stringify(rep, null, 1));
   else { console.log(notes.join('\n')); for (const f of fails) console.log('FAIL ' + f); console.log(fails.length ? 'FAIL (' + fails.length + ')' : 'PASS'); }
+  if (MUTANT) { const hit = fails.find((x) => MUTANT_KILL[MUTANT].test(x)); if (hit) killed('wall-label ' + MUTANT, hit); survived('wall-label ' + MUTANT, fails.length + ' unrelated finding(s)'); }
   process.exit(fails.length ? 1 : 0);
 }
-main().catch((e) => { console.error(e); process.exit(2); });
+main().catch((e) => {
+  // Warning: a crash is never a kill; under a mutant it is a broken mutant (exit 2).
+  if (MUTANT) broken('wall-label ' + MUTANT, e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : e);
+  console.error(e); process.exit(2);
+});

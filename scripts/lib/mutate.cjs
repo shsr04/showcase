@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const SRC = path.join(__dirname, '../../public/endurance/js');
 
+const LIST_NAME = '__list__';
 class MutantAnchorError extends Error {}
 
 // Warning: an anchor that is missing or appears twice is a broken mutant, never a kill.
@@ -15,12 +16,6 @@ function replaceOnce(text, from, to, label) {
   if (n !== 1) throw new MutantAnchorError('mutant anchor ' + (n ? 'found ' + n + ' times' : 'missing') + ' in ' + label + ': ' + String(from).slice(0, 80));
   return text.replace(from, () => to);
 }
-// Note: edits = [[from, to], ...] applied in order to one text.
-function applyEdits(text, edits, label) {
-  for (const [from, to] of edits) text = replaceOnce(text, from, to, label);
-  return text;
-}
-
 // Note: every live temp dir is removed on normal exit, exit(), SIGINT and SIGTERM; only SIGKILL can leak one.
 const live = new Set();
 let hooked = false;
@@ -44,7 +39,7 @@ function mutantDir(opts = {}) {
     byFile.set(file, replaceOnce(byFile.get(file), from, to, file));
   }
   hook();
-  const dir = fs.mkdtempSync(path.join(opts.tmpBase || process.env.TMPDIR || os.tmpdir(), (opts.prefix || 'mutant') + '-'));
+  const dir = fs.mkdtempSync(path.join(opts.tmpBase || os.tmpdir(), (opts.prefix || 'mutant') + '-'));
   live.add(dir);
   try {
     for (const f of fs.readdirSync(src)) fs.copyFileSync(path.join(src, f), path.join(dir, f));
@@ -66,6 +61,8 @@ function broken(name, why) { console.error('MUTANT-ERROR ' + name + ': ' + (why 
 function unknown(name, known) { broken(name, 'unknown mutant "' + name + '"; known: ' + known.join(', ')); }
 // Note: single-mutant driver. fn() returns {failed: number of failed properties, detail}; an ERR_ASSERTION throw counts as a failed property; anything else (anchor, crash) is exit 2.
 async function runMutant(name, known, fn) {
+  // Note: the name `__list__` prints the known names and exits 0 (guided-mutant-contract-check.cjs compares them with the manifest).
+  if (name === LIST_NAME) { console.log('MUTANTS ' + JSON.stringify(known)); process.exit(0); }
   if (!known.includes(name)) unknown(name, known);
   let r;
   try { r = await fn(); } catch (e) {
@@ -76,4 +73,4 @@ async function runMutant(name, known, fn) {
   survived(name, r && r.detail);
 }
 
-module.exports = { SRC, MutantAnchorError, replaceOnce, applyEdits, mutantDir, withMutantDir, killed, survived, broken, unknown, runMutant };
+module.exports = { SRC, LIST_NAME, MutantAnchorError, replaceOnce, mutantDir, withMutantDir, killed, survived, broken, unknown, runMutant };

@@ -2009,7 +2009,7 @@ window.__halcyonFile = "85-ops-flight.js";
   function installPrograms() {
     if (!O.prog || typeof O.prog.install !== 'function') return;
     for (const d of PROGRAMS) {
-      if (O.prog.get(d.id)) continue;
+      if (O.prog.get(d.id)) { if (typeof O.prog.upgradeFactory === 'function') O.prog.upgradeFactory(Object.assign({ by: 'installation record' }, d)); continue; }
       try { const r = O.prog.install(Object.assign({ rev: 1, by: 'installation record' }, d)); if (r && r.ok === false) H.warn('ops-flight: install ' + d.id + ' refused'); } catch (e) { H.warn('ops-flight: install ' + d.id + ' threw ' + e.message); }
     }
   }
@@ -2152,7 +2152,7 @@ window.__halcyonFile = "85-ops-flight.js";
       attachAll();
       linkHosts();
       // Note: registered so a restore that lacks installed programs installs the missing ones again.
-      O.prog.installer(installPrograms);
+      if (O.prog && typeof O.prog.installer === 'function') O.prog.installer(installPrograms);
     },
   });
 })();

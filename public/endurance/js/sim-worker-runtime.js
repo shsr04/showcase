@@ -80,10 +80,11 @@
     H.app.paused = false;
     const mods = H.modules.filter((x) => x.headless).sort((a, b) => a.order - b.order);
     const ctx = { gl: null, Q: H.Q, progress() {}, headless: true };
+    // Note: RC17-boot-2: attached before init so events raised while restoring (ops-save-compat) reach the host.
+    for (const name of forwarded) H.events.on(name, (payload) => { if (!bulk) send('event', { name, payload }); });
     for (const mod of mods) if (mod.init) await mod.init(ctx);
     for (const mod of mods) if (mod.lateInit) await mod.lateInit(ctx);
     H.events.on('ops-tick', () => { if (!bulk) send('snapshot', state()); });
-    for (const name of forwarded) H.events.on(name, (payload) => { if (!bulk) send('event', { name, payload }); });
     initialized = true;
     send('ready', state(), m.requestId);
   }

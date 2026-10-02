@@ -580,7 +580,7 @@ window.__halcyonFile = "94-ops-campaign.js";
     if (!O.prog || typeof O.prog.install !== 'function') return;
     for (const r of ROUTINES) {
       if (installed.has(r.id)) continue;
-      if (O.prog.get(r.id)) { installed.add(r.id); continue; }
+      if (O.prog.get(r.id)) { installed.add(r.id); if (typeof O.prog.upgradeFactory === 'function') { const { _needs, ...def } = r; O.prog.upgradeFactory(Object.assign({ by: 'installation record' }, def)); } continue; }
       if (r.host && !O.entity.has(r.host)) continue;
       if (r._needs && !(O.controls && O.controls.get && O.controls.get(r._needs))) continue;
       const { _needs, ...def } = r;

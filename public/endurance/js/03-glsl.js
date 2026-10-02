@@ -35,6 +35,7 @@ layout(std140) uniform Frame {
   vec4 uAreaLight[4];
   vec4 uBeltPh[${Math.max(1, Math.ceil(C.BELTS.length / 4))}];
   vec4 uBeltAmt[${Math.max(1, Math.ceil(C.BELTS.length / 4))}];
+  vec4 uBeltFd[${Math.max(1, Math.ceil(C.BELTS.length / 4))}];
 };
 // Note: never set, so always 0; loops starting at LOOP_ZERO have a bound FXC cannot fold, so they stay real loops.
 // Note: keep derivatives and implicit-LOD texture() out of such loops (FXC would have to unroll them).
@@ -120,7 +121,8 @@ int areaIndex(vec3 p) {
 float areaLight(vec3 p) {
   int i = areaIndex(p);
   if (i < 0) return 1.0;
-  vec4 q = uAreaLight[i >> 2];
+  // Note: constant-index select, not a runtime uniform-array index (ANGLE/D3D11); equivalent to uAreaLight[i >> 2], see guided-shader-equiv-check.cjs.
+  vec4 q = i < 4 ? uAreaLight[0] : i < 8 ? uAreaLight[1] : i < 12 ? uAreaLight[2] : uAreaLight[3];
   int c = i & 3;
   return c == 0 ? q.x : c == 1 ? q.y : c == 2 ? q.z : q.w;
 }

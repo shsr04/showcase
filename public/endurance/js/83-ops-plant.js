@@ -36,8 +36,10 @@ window.__halcyonFile = "83-ops-plant.js";
   const par = (type, required, doc, x) => Object.assign({ type, required, doc }, x || {});
   // Note: folded interfaces are documented under a canonical service page (A55); they carry no IF- manual id.
   const FOLDED = new Set(['THM_CTL', 'THM_LOOP', 'PUMP_CTL', 'PWR_CB', 'PWR_BUS', 'PWR_STORE', 'PWR_CABLE', 'GATE_REL']);
+  // Note: manual revision of a plant interface page when its text changed after rev 1 (the ifMan rev in 86-ops-content.js must equal it).
+  const MAN_REV = { HAB_CTL: 2 };
   function iface(code, title, doc, members, refs) {
-    return ops.catalog.define({ code, version: 1, title, doc, manual: FOLDED.has(code) ? null : MAN(code), manualRev: 1, owner: 'plant', refs: refs || [], members });
+    return ops.catalog.define({ code, version: 1, title, doc, manual: FOLDED.has(code) ? null : MAN(code), manualRev: MAN_REV[code] || 1, owner: 'plant', refs: refs || [], members });
   }
 
   // ================================================================ diagnostics (PLANT codes: observed conditions, not causes)
@@ -1755,7 +1757,7 @@ window.__halcyonFile = "83-ops-plant.js";
   }
   function relView(i) {
     const g = S.grel[i], t = ops.clock.t, cy = relCycles(i), pw = bndPowered(BNDS[BIDX[relLeafId(i)]]);
-    return { charge: 100 * g.ch, cycles: cy, capacity: REL.cycles, state: g.cyc ? 'released' : cy < 1 ? 'depleted' : g.ch < 1 - 1e-6 && pw ? 'charging' : 'ready', holdLeft: relHeld(g, t) ? Math.max(0, g.hold - t) : 0, holdS: REL.holdS, dpKPa: REL.dpKPa, uses: g.n, last: g.last ? Object.assign({}, g.last) : null, refusal: relRefusal(i, relHeld(g, t)), leaf: relLeafId(i) };
+    return { supplied: !!pw, charge: 100 * g.ch, cycles: cy, capacity: REL.cycles, state: g.cyc ? 'released' : cy < 1 ? 'depleted' : g.ch < 1 - 1e-6 && pw ? 'charging' : 'ready', holdLeft: relHeld(g, t) ? Math.max(0, g.hold - t) : 0, holdS: REL.holdS, dpKPa: REL.dpKPa, uses: g.n, last: g.last ? Object.assign({}, g.last) : null, refusal: relRefusal(i, relHeld(g, t)), leaf: relLeafId(i) };
   }
   // Note: recharge from the gate circuit (one cycle per rechargeS) while the leaf drive is supplied.
   function releaseTick(dt) {
@@ -3213,7 +3215,7 @@ window.__halcyonFile = "83-ops-plant.js";
     for (const d of aPrograms()) {
       let have = null;
       try { have = P.get(d.id); } catch (e) { have = null; }
-      if (have) continue;
+      if (have) { if (typeof P.upgradeFactory === 'function') P.upgradeFactory(Object.assign({ by: 'installation record' }, d)); continue; }
       try { const r = P.install(Object.assign({ terminals: [], rev: 1, by: 'installation record' }, d)); if (r && r.ok === false) H.warn('plant: install ' + d.id + ' refused'); else out.push(d.id); } catch (e) { H.warn('plant: install ' + d.id + ' threw ' + e.message); }
     }
     A_LIVE.tick = -1;
@@ -5996,7 +5998,7 @@ window.__halcyonFile = "83-ops-plant.js";
     for (const d of PLANT_PROGRAMS.concat(controlPrograms())) {
       let have = null;
       try { have = ops.prog.get(d.id); } catch (e) { have = null; }
-      if (have) continue;
+      if (have) { if (typeof ops.prog.upgradeFactory === 'function') ops.prog.upgradeFactory(Object.assign({ by: 'installation record' }, d)); continue; }
       try { const r = ops.prog.install(Object.assign({ terminals: [], by: 'installation record' }, d)); if (r && r.ok === false) H.warn('plant: install ' + d.id + ' refused'); else out.push(d.id); } catch (e) { H.warn('plant: install ' + d.id + ' threw ' + e.message); }
     }
     return out;

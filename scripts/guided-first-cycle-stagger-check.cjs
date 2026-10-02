@@ -92,11 +92,14 @@ async function evaluate(dir, only) {
   return res;
 }
 
+// Note: reasons name the property a mutant targets: a door sample time that moved (key, old t, new t), never the generic 'N differ' count line that every failure carries (rm17-Y8).
+const SHIFT_POSITION = /\bbnd\.gate_\w+_door_\d+\.position -?[\d.]+ -> -?[\d.]+/;
+const SHIFT_DOOR = /\bbnd\.gate_\w+_door_\d+\.\w+ -?[\d.]+ -> -?[\d.]+/;
 // Note: each mutant names the checks (by number) that must fail, and a pattern the failing check's detail must match (rm16-M4: killed by the named reason, not by a broken simulation).
 const MUTANTS = [
-  ['belt sense refreshes a gate door sample (reads the leaf position)', '89a-ops-belts.js', 'b = O.atmo.boundary(row.gateDown); }', "b = O.atmo.boundary(row.gateDown); O.equip.get(row.gateDown).impl.read('position'); }", [2], /\bdiffer\b/],
-  ['controller install ignores the late flag', '82-ops-lang.js', 'ctlProgs.sort((a, b) => ((a.late ? 1 : 0) - (b.late ? 1 : 0)) || (a.id < b.id ? -1 : 1));', 'ctlProgs.sort((a, b) => (a.id < b.id ? -1 : 1));', [1, 3], /\bdiffer\b/],
-  ['belts install their controllers as ordinary ones', '89a-ops-belts.js', "by, late: true, text }); if (r && r.ok === false)", "by, late: false, text }); if (r && r.ok === false)", [1], /\bdiffer\b/],
+  ['belt sense refreshes a gate door sample (reads the leaf position)', '89a-ops-belts.js', 'b = O.atmo.boundary(row.gateDown); }', "b = O.atmo.boundary(row.gateDown); O.equip.get(row.gateDown).impl.read('position'); }", [2], SHIFT_POSITION],
+  ['controller install ignores the late flag', '82-ops-lang.js', 'ctlProgs.sort((a, b) => ((a.late ? 1 : 0) - (b.late ? 1 : 0)) || (a.id < b.id ? -1 : 1));', 'ctlProgs.sort((a, b) => (a.id < b.id ? -1 : 1));', [1, 3], SHIFT_DOOR],
+  ['belts install their controllers as ordinary ones', '89a-ops-belts.js', "by, late: true, text }); if (r && r.ok === false)", "by, late: false, text }); if (r && r.ok === false)", [1], SHIFT_DOOR],
   ['stopped belts keep a standby demand of 0.02 kW', '89a-ops-belts.js', 'U.kW * m.load : 0)', 'U.kW * m.load : 0.02)', [4], /bus\/\S+\/kW/],
   ['the shed demand sample is removed (X3: a removed load must fail, not be skipped)', '83-ops-plant.js', ' demand_p4: () => (S.power.dem ? S.power.dem[4] : 0),', '', [1, 4], /MISSING/],
 ];

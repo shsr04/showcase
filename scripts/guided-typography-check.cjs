@@ -1,9 +1,10 @@
 'use strict';
 // Note: G20 typography ratchet (static): every CSS literal and inline style of the terminal sources must use the token vocabulary in lib/typography-rules.cjs ALLOWED.
 // Note: usage: node scripts/guided-typography-check.cjs [--src=<js dir>] [--mutate=<name> | --self-test [--expect-clean]] [--json] [--list]; env TYPO_MUTANT=<name> equals --mutate.
-// Note: --mutate exits 1 only when the mutant is caught for its own reason (stderr line "MUTANT <name> CAUGHT"), else 0, so manifest entries use expect: 'fail'.
+// Note: --mutate follows the mutant contract (lib/mutate.cjs): exit 1 + MUTANT-KILLED only when a new finding of the mutant's own kind appears, crash or unknown name exit 2, survivor exit 3.
 const path = require('node:path');
 const T = require('./lib/typography-rules.cjs');
+const M = require('./lib/mutate.cjs');
 
 const argv = process.argv.slice(2);
 const opt = (n) => { const a = argv.find((x) => x.startsWith('--' + n + '=')); return a ? a.slice(n.length + 3) : null; };
@@ -20,7 +21,7 @@ const fresh = (base, mut) => {
   for (const f of base) left.set(key(f), (left.get(key(f)) || 0) + 1);
   return mut.filter((f) => { const n = left.get(key(f)) || 0; if (n) { left.set(key(f), n - 1); return false; } return true; });
 };
-const runMutant = (files, base, name) => {
+const applyMutant = (files, base, name) => {
   const m = T.mutate(files, name);
   const got = fresh(base.fails, T.evaluate(m.files).fails);
   const own = got.filter((f) => f.kind === T.MUTANTS[name].kind);
@@ -33,7 +34,7 @@ const base = T.evaluate(files);
 if (argv.includes('--list')) { console.log(Object.entries(T.MUTANTS).map(([n, m]) => n + ' -> ' + m.kind).join('\n')); process.exit(0); }
 
 if (argv.includes('--self-test')) {
-  const rows = Object.keys(T.MUTANTS).map((n) => { try { return runMutant(files, base, n); } catch (e) { return { name: n, kind: T.MUTANTS[n].kind, caught: false, err: e.message, own: [], other: [] }; } });
+  const rows = Object.keys(T.MUTANTS).map((n) => { try { return applyMutant(files, base, n); } catch (e) { return { name: n, kind: T.MUTANTS[n].kind, caught: false, err: e.message, own: [], other: [] }; } });
   console.log(`guided-typography-check self-test on ${src}`);
   console.log(`baseline: ${base.fails.length ? 'FAIL (' + base.fails.length + ' findings)' : 'PASS'}; ${summary(base.counts)}`);
   for (const r of rows) console.log(`  ${r.caught ? 'CAUGHT  ' : 'SURVIVED'} ${r.name.padEnd(13)} ${r.kind.padEnd(9)} ${r.err ? 'error: ' + r.err : (r.own[0] ? fmt(r.own[0]) : 'no new ' + r.kind + ' finding') + ' @ ' + r.where}`);
@@ -44,15 +45,11 @@ if (argv.includes('--self-test')) {
 }
 
 if (mutant) {
-  let r;
-  try { r = runMutant(files, base, mutant); } catch (e) { console.log(`MUTANT ${mutant} NOT APPLIED: ${e.message}`); process.exit(0); }
-  if (r.caught) {
-    console.error(`MUTANT ${mutant} CAUGHT (${r.kind}): ${r.own.map(fmt).join(' ; ')}`);
-    console.error(`guided-typography-check FAILED under mutant ${mutant} @ ${r.where}`);
-    process.exit(1);
-  }
-  console.log(`MUTANT ${mutant} SURVIVED: no new ${r.kind} finding @ ${r.where}${r.other.length ? '; other new findings: ' + r.other.map(fmt).join(' ; ') : ''}`);
-  process.exit(0);
+  M.runMutant(mutant, Object.keys(T.MUTANTS), async () => {
+    const r = applyMutant(files, base, mutant);
+    return { failed: r.own.length, detail: r.own.map(fmt).join(' ; ') + ' @ ' + r.where };
+  });
+  return;
 }
 
 if (json) console.log(JSON.stringify({ ok: !base.fails.length, counts: base.counts, fails: base.fails }, null, 1));
