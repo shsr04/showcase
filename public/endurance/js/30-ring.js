@@ -17,7 +17,34 @@ window.__halcyonFile = "30-ring.js";
   // Note: deck buildings stand on service lanes set back from the walkway: facade at |y| = YF facing the walkway, depth D away from it.
   const YF = 15.5;
   // Note: A58 right-hand traffic in the 6 m middle lane: the y<0 half carries +s, the y>0 half carries -s; shader chevrons and painted stencils both derive from this table.
-  const LANE_HALVES = [{ y: -1.5, dir: 1, plate: 'floor+' }, { y: 1.5, dir: -1, plate: 'floor-' }];
+  const LANE_HALVES = C.LANE.halves;
+  // Note: lane cross-section from C.LANE: belt half-width, amber edge, lamp dashes shifted 0.15 m inward (E-037) so they end just inside the route-line bundle.
+  const LANE_HW = C.LANE.half, LANE_EDGE = C.LANE.edge, LAMP_Y = [C.LANE.edge[1], C.LANE.bundle.inner - 0.03];
+  // Note: belt unit index in the shader = ((span * NP + part) * NH + half), the row order of C.BELTS; part bounds are the span-0 free-run starts (units are identical modulo the spoke pitch).
+  const BELT_U = (() => {
+    const rows = C.BELTS, span0 = rows.filter((r) => r.span === 0 && r.half === 0), hs = LANE_HALVES;
+    return {
+      n: rows.length, nq: Math.ceil(rows.length / 4), np: span0.length, nh: hs.length, spans: C.N_SPOKES,
+      bounds: span0.slice(1).map((r) => r.s0), lo: span0[0].s0, hi: span0[span0.length - 1].s1,
+      mids: hs.slice(1).map((h, i) => (hs[i].y + h.y) / 2),
+    };
+  })();
+  // Note: JS mirror of the shader unit lookup (arc s, lateral y) -> index into C.BELTS or -1 outside every unit; checks compare it with the rows.
+  const beltIndexAt = (s, y) => {
+    if (Math.abs(y) >= LANE_HW) return -1;
+    const w = wrapS(s), span = Math.floor(w / SP), ms = w - span * SP;
+    if (ms < BELT_U.lo || ms > BELT_U.hi) return -1;
+    let part = 0, half = 0;
+    for (const b of BELT_U.bounds) if (ms >= b) part++;
+    for (const m of BELT_U.mids) if (y >= m) half++;
+    return (span * BELT_U.np + part) * BELT_U.nh + half;
+  };
+  // Note: the same lookup as GLSL, unrolled (no loops, ANGLE D3D11); ms is the arc modulo the spoke pitch, bu clamps to a valid slot.
+  const BELT_IDX_GLSL = `int bspan = int(floor(sa / RING_SPK));
+  int bu = clamp((bspan * ${BELT_U.np} + int(${BELT_U.bounds.map((b) => `step(${b.toFixed(4)}, ms)`).join(' + ') || '0.0'})) * ${BELT_U.nh} + int(${BELT_U.mids.map((m) => `step(${m.toFixed(4)}, y)`).join(' + ') || '0.0'}), 0, ${BELT_U.n - 1});
+  float bin = step(${BELT_U.lo.toFixed(4)}, ms) * step(ms, ${BELT_U.hi.toFixed(4)});
+  float bph = ring_pick(uBeltPh[bu >> 2], bu & 3);
+  float bam = ring_pick(uBeltAmt[bu >> 2], bu & 3) * bin;`;
   // Note: a chevron's apex lies ahead in the travel direction; a is the 30 m periodic arc coordinate, so the apex sits at larger a for dir +1.
   const CHEV_TERMS = LANE_HALVES.map((h) => `ring_bnd(${(-h.dir).toFixed(1)} * a - abs(y - (${h.y.toFixed(1)})) * 0.8, 0.0, 0.45, w) * step(abs(y - (${h.y.toFixed(1)})), 1.1)`);
   const CHEV_GLSL = CHEV_TERMS.join('\n             + ');
@@ -73,9 +100,10 @@ vec2 ring_uv(vec3 wp, vec3 n) {
   if (ay >= at) return vec2(sa, -rho);
   return vec2(wp.y, -rho);
 }
+float ring_pick(vec4 q, int c) { return c == 0 ? q.x : c == 1 ? q.y : c == 2 ? q.z : q.w; }
 float ring_hatch(vec2 q, float w) { float d = abs(fract((q.x + q.y) / 0.9) - 0.5) - 0.25; return mix(0.5, saturate(d / max(w, 1e-3) + 0.5), saturate(1.0 - w * 3.0)); }
 `;
-  H.mat.addPattern(40, `
+  const LANE_PATTERN = `
   float y = wp.y, ay = abs(y);
   float sa = thetaOf(wp) * R_FLOOR;
   float w = max(length(dFdx(wp)), length(dFdy(wp))) + 1e-4;
@@ -102,17 +130,22 @@ float ring_hatch(vec2 q, float w) { float d = abs(fract((q.x + q.y) / 0.9) - 0.5
   vec3 rub = vec3(0.075, 0.08, 0.085) * (0.9 + 0.2 * ring_line(y, 0.12, 0.03, w));
   col = mix(col, rub, cx); rough = mix(rough, 0.85, cx);
   col = mix(col, vec3(0.80, 0.52, 0.02), ring_bnd(bd, 1.1, 1.25, w) * ring_bnd(ay, 3.2, 41.9, w));
-  float ww = ring_bnd(ay, -1.0, 3.0, w);
+  ${BELT_IDX_GLSL}
+  float ww = ring_bnd(ay, -1.0, ${LANE_HW.toFixed(1)}, w);
   vec3 wcol = vec3(0.19, 0.205, 0.22) * (0.92 + 0.08 * ring_line(y, 0.1, 0.02, w));
   wcol *= 1.0 - 0.35 * ring_line(sa, 1.5, 0.008, w);
   wcol *= 0.9 + 0.1 * smoothstep(0.4, 1.6, abs(abs(y) - 1.5) + vnoise2(vec2(sa * 0.2, y * 2.0)) * 0.6);
   col = mix(col, wcol, ww); rough = mix(rough, 0.75, ww);
-  float a = mod(sa, 30.0) - 15.0;
+  float bgv = ring_line(sa - bph, 0.5, 0.025, w), bhl = ring_line(sa - bph + 0.12, 0.5, 0.01, w);
+  vec3 bcol = vec3(0.105, 0.11, 0.12) * (1.0 - 0.55 * bgv) + vec3(0.09) * bhl;
+  float bsk = bam * ww;
+  col = mix(col, bcol, bsk); rough = mix(rough, 0.45, bsk); metal = mix(metal, 0.35, bsk);
+  float a = mod(sa - bph, 30.0) - 15.0;
   float chev = ${CHEV_GLSL};
   chev *= step(8.0, dg) * (0.75 + 0.25 * vnoise2(vec2(sa, y) * 3.0));
   col = mix(col, vec3(0.62, 0.62, 0.58), saturate(chev) * ww);
-  col = mix(col, vec3(0.80, 0.52, 0.02), ring_bnd(ay, 3.0, 3.2, w));
-  float lamp = ring_bnd(ay, 3.35, 3.5, w) * ring_bnd(mr, -1.0, 0.6, w);
+  col = mix(col, vec3(0.80, 0.52, 0.02), ring_bnd(ay, ${LANE_EDGE[0].toFixed(2)}, ${LANE_EDGE[1].toFixed(2)}, w));
+  float lamp = ring_bnd(ay, ${LAMP_Y[0].toFixed(2)}, ${LAMP_Y[1].toFixed(2)}, w) * ring_bnd(mr, -1.0, 0.6, w);
   col = mix(col, vec3(0.85), lamp);
   vec3 em = lampColor() * lampLevel(wp) * 7.0 * lamp;
   float hz = ring_bnd(dg, 4.0, 5.2, w) * step(ay, 48.5);
@@ -128,9 +161,12 @@ float ring_hatch(vec2 q, float w) { float d = abs(fract((q.x + q.y) / 0.9) - 0.5
   float pa = ring_bnd(-(sl - 11.0) - abs(y) * 0.8, 0.0, 0.5, w) * step(abs(y), 1.2) + ring_bnd(-(sl - 14.0) - abs(y) * 0.8, 0.0, 0.5, w) * step(abs(y), 1.2);
   pcol = mix(pcol, vec3(0.62, 0.62, 0.58), saturate(pa));
   col = mix(col, pcol, pl); rough = mix(rough, 0.5, pl); metal = mix(metal, 0.0, pl);
+  float bpl = bsk * pl;
+  col = mix(col, bcol, bpl); rough = mix(rough, 0.45, bpl); metal = mix(metal, 0.35, bpl);
   s.albedo = col; s.rough = rough; s.metal = metal;
   s.emissive += em;
-`, RING_GLSL);
+`;
+  H.mat.addPattern(40, LANE_PATTERN, RING_GLSL);
   // Note: 41 hazard hatch, 42 grating, 43 rubber, 44 module panels, 45 screen, 46 grow LEDs, 47 bubbling water,
   // Note: 48 pulse rings, 49 status LEDs, 50 beacon blink, 51 melt flicker, 52 water-tank wall panels.
   H.mat.addPattern(41, `
@@ -455,6 +491,41 @@ bool ring_inBuilding(float s, float y, float hgt) {
   }
   // Note: G18/A59 placement rule for wall plates: nominal spot, then smaller type, then lifted/lowered, then shifted along the wall; the first rectangle that clears every registered label/panel and every triangle already built into its own builder wins. No per-label data.
   const WALL_FIT = { scales: [1, 0.9, 0.8], lifts: [0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3], shifts: [0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45], z0: 0.02, depth: 0.5, inset: 0.02, area: 0.003 };
+  // Note: E-032 sight-line rule (o.sight): eyes 1.65 m above the floor, 1.5 to 20 m out from the plate and 1.5 m (from 20 m also 4 and 8 m) to either side; a spot passes when one eye sees 3 of 5 sample points, the wall-label audit's far-eye model.
+  const SIGHT_FIT = { d: [1.5, 3, 5, 8, 12, 20], lat: [0, -1.5, 1.5], latWide: [0, -1.5, 1.5, -4, 4, -8, 8], eyeH: 1.65, seen: 3, stop: 0.04, lifts: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, -0.1, -0.2, -0.3], shiftStep: 0.3, shiftMax: 3, liftCost: 2 };
+  // Note: wider candidates tried only when no WALL_FIT spot is seen: cheapest first, a lift costing liftCost times a shift of the same length.
+  const SIGHT_CANDS = (() => {
+    const S = SIGHT_FIT, out = [];
+    for (const sc of WALL_FIT.scales) for (const du of S.lifts) for (let k = -S.shiftMax / S.shiftStep; k <= S.shiftMax / S.shiftStep; k++) out.push({ sc, du, dr: +(k * S.shiftStep).toFixed(3) });
+    return out.sort((a, b) => Math.abs(a.dr) + S.liftCost * Math.abs(a.du) - Math.abs(b.dr) - S.liftCost * Math.abs(b.du) || b.sc - a.sc);
+  })();
+  // Note: does the segment p->q (local frame r, u, n) cross triangle t ({a, e1, e2}) at least SIGHT_FIT.stop in front of the wall plane?
+  function segHits(p, q, t) {
+    const d0 = q[0] - p[0], d1 = q[1] - p[1], d2 = q[2] - p[2], A = t.a, e1 = t.e1, e2 = t.e2;
+    const h0 = d1 * e2[2] - d2 * e2[1], h1 = d2 * e2[0] - d0 * e2[2], h2 = d0 * e2[1] - d1 * e2[0], det = e1[0] * h0 + e1[1] * h1 + e1[2] * h2;
+    if (Math.abs(det) < 1e-9) return false;
+    const s0 = p[0] - A[0], s1 = p[1] - A[1], s2 = p[2] - A[2], uu = (s0 * h0 + s1 * h1 + s2 * h2) / det;
+    if (uu < 0 || uu > 1) return false;
+    const q0 = s1 * e1[2] - s2 * e1[1], q1 = s2 * e1[0] - s0 * e1[2], q2 = s0 * e1[1] - s1 * e1[0], vv = (d0 * q0 + d1 * q1 + d2 * q2) / det;
+    if (vv < 0 || uu + vv > 1) return false;
+    const tt = (e2[0] * q0 + e2[1] * q1 + e2[2] * q2) / det;
+    return tt > 0.001 && tt < 1 && p[2] + d2 * tt >= SIGHT_FIT.stop;
+  }
+  // Note: most samples one eye sees of the plate hw x hh centred at (dr, du) of the nominal frame; T = local triangles with boxes, sg = {eyeU, span, depth}; eyes outside the room box are skipped (its walls hide them).
+  function sightSeen(T, dr, du, hw, hh, sg) {
+    const S = SIGHT_FIT, eyeU = sg.eyeU, smp = [[0, 0], [-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]].map(([a, b]) => [dr + a * hw, du + b * hh, 0.03]);
+    let best = 0;
+    for (const d of S.d) for (const lat of d >= 20 ? S.latWide : S.lat) {
+      if (d > sg.depth - 0.3 || dr + lat < sg.span[0] || dr + lat > sg.span[1]) continue;
+      const e = [dr + lat, eyeU, d], lo = [Math.min(e[0], dr - hw), Math.min(eyeU, du - hh)], hi = [Math.max(e[0], dr + hw), Math.max(eyeU, du + hh)];
+      const C = T.filter((t) => t.lo[0] <= hi[0] && t.hi[0] >= lo[0] && t.lo[1] <= hi[1] && t.hi[1] >= lo[1] && t.lo[2] <= d && t.hi[2] >= S.stop);
+      let vis = 0;
+      for (const q of smp) if (!C.some((t) => segHits(e, q, t))) vis++;
+      if (vis > best) best = vis;
+      if (best >= S.seen) break;
+    }
+    return best;
+  }
   // Note: clipped area of the builder triangles listed in tris (local frame r, u, n at c) inside the rectangle hw x hh in front of the plate (z from z0 to depth).
   function wallGeomArea(tris, c, r, u, n, hw, hh) {
     const W = WALL_FIT, cut = (poly, ax, lim, below) => {
@@ -480,31 +551,48 @@ bool ring_inBuilding(float s, float y, float hgt) {
     }
     return area;
   }
-  // Note: returns {px, M} for the first clear candidate, or null when none of the candidates clears (the plate then keeps its nominal spot and is flagged).
+  // Note: returns {px, M} for the first clear candidate, or null when none of the candidates clears (the plate then keeps its nominal spot and is flagged); sight = {eyeU, span, depth} adds the sight-line rule (unseen: true when only an unseen spot clears).
   const kitTriCache = new WeakMap();
-  function wallSpot(mb, M0, str, px0, headroom) {
-    const W = WALL_FIT, c0 = [M0[12], M0[13], M0[14]], r = [M0[0], M0[1], M0[2]], u = [M0[4], M0[5], M0[6]], n = [M0[8], M0[9], M0[10]];
-    const w0 = textW(str, px0) + px0 * 6, reach = w0 / 2 + 0.6;
+  function wallSpot(mb, M0, str, px0, headroom, sight) {
+    const W = WALL_FIT, S = SIGHT_FIT, c0 = [M0[12], M0[13], M0[14]], r = [M0[0], M0[1], M0[2]], u = [M0[4], M0[5], M0[6]], n = [M0[8], M0[9], M0[10]];
+    const w0 = textW(str, px0) + px0 * 6, reach = sight ? Math.min(w0 / 2 + 0.6 + S.shiftMax, Math.max(-sight.span[0], sight.span[1]) + 0.1) : w0 / 2 + 0.6, uUp = 0.6 + (sight ? Math.max(...S.lifts) : 0), uDn = 0.6 - (sight ? Math.min(...S.lifts) : 0);
     const regs = [];
-    for (const g of signList) if (Math.hypot(g.pos[0] - c0[0], g.pos[1] - c0[1], g.pos[2] - c0[2]) < reach + g.w / 2 + g.h / 2 + 0.6) regs.push({ c: g.pos, r: v3.cross([0, 0, 0], g.up, g.n), u: g.up, n: g.n, hw: g.w / 2, hh: g.h / 2 });
-    // Note: builder triangles whose box meets the region any candidate can cover.
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const z of [0, W.depth]) for (let a = 0; a < 3; a++) { const q = c0[a] + r[a] * sx * reach + u[a] * sy * 0.6 + n[a] * z; if (q < lo[a]) lo[a] = q; if (q > hi[a]) hi[a] = q; }
-    const tris = [];
+    for (const g of signList) if (Math.hypot(g.pos[0] - c0[0], g.pos[1] - c0[1], g.pos[2] - c0[2]) < reach + uUp - 0.6 + g.w / 2 + g.h / 2 + 0.6) regs.push({ c: g.pos, r: v3.cross([0, 0, 0], g.up, g.n), u: g.up, n: g.n, hw: g.w / 2, hh: g.h / 2 });
+    // Note: builder triangles whose box meets the region any candidate can cover; with sight also the room in front of the plate between eye height and the highest candidate.
+    const box = (r0, r1, u0, u1, z1) => {
+      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (const rr of [r0, r1]) for (const uu of [u0, u1]) for (const z of [0, z1]) for (let a = 0; a < 3; a++) { const q = c0[a] + r[a] * rr + u[a] * uu + n[a] * z; if (q < lo[a]) lo[a] = q; if (q > hi[a]) hi[a] = q; }
+      return { lo, hi };
+    };
+    // Note: L2 = the room box in the plate frame (wall span, eye height to the highest candidate, wall to the far wall); B2 its world box.
+    const L2 = sight ? { lo: [sight.span[0] - 0.2, Math.min(sight.eyeU, -uDn) - 0.1, 0], hi: [sight.span[1] + 0.2, uUp, sight.depth] } : null;
+    const B1 = box(-reach, reach, -uDn, uUp, W.depth), B2 = sight ? box(L2.lo[0], L2.hi[0], L2.lo[1], L2.hi[1], L2.hi[2]) : null;
+    const tris = [], T2 = [];
+    const meets = (B, t0, t1, t2, k) => !(Math.min(t0[k], t1[k], t2[k]) > B.hi[k] || Math.max(t0[k], t1[k], t2[k]) < B.lo[k]);
+    const loc = (v) => { const d0 = v[0] - c0[0], d1 = v[1] - c0[1], d2 = v[2] - c0[2]; return [d0 * r[0] + d1 * r[1] + d2 * r[2], d0 * u[0] + d1 * u[1] + d2 * u[2], d0 * n[0] + d1 * n[1] + d2 * n[2]]; };
+    const take = (t0, t1, t2) => {
+      if (meets(B1, t0, t1, t2, 0) && meets(B1, t0, t1, t2, 1) && meets(B1, t0, t1, t2, 2)) tris.push([t0, t1, t2]);
+      if (B2 && meets(B2, t0, t1, t2, 0) && meets(B2, t0, t1, t2, 1) && meets(B2, t0, t1, t2, 2)) {
+        const a = loc(t0), b = loc(t1), d = loc(t2);
+        for (let k = 0; k < 3; k++) if (Math.min(a[k], b[k], d[k]) > L2.hi[k] || Math.max(a[k], b[k], d[k]) < L2.lo[k]) return;
+        T2.push({ a, e1: [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2: [d[0] - a[0], d[1] - a[1], d[2] - a[2]], lo: [0, 1, 2].map((k) => Math.min(a[k], b[k], d[k])), hi: [0, 1, 2].map((k) => Math.max(a[k], b[k], d[k])) });
+      }
+    };
     // Note: G18: the plate's own builder plus every kit builder (merged props) and every pending instanced kit frame near the plate count as built geometry.
+    const U = B2 ? { lo: B1.lo.map((x, k) => Math.min(x, B2.lo[k])), hi: B1.hi.map((x, k) => Math.max(x, B2.hi[k])) } : B1;
     const scan = (m4b) => {
       const f = m4b.f32, ix = m4b.idx;
       if (f && ix) for (let i = 0; i < m4b.ni; i += 3) {
         const a = ix[i] * 8, b = ix[i + 1] * 8, d = ix[i + 2] * 8;
         let out = false;
-        for (let k = 0; k < 3 && !out; k++) { const x = f[a + k], y = f[b + k], z = f[d + k]; if (Math.min(x, y, z) > hi[k] || Math.max(x, y, z) < lo[k]) out = true; }
-        if (!out) tris.push([[f[a], f[a + 1], f[a + 2]], [f[b], f[b + 1], f[b + 2]], [f[d], f[d + 1], f[d + 2]]]);
+        for (let k = 0; k < 3 && !out; k++) { const x = f[a + k], y = f[b + k], z = f[d + k]; if (Math.min(x, y, z) > U.hi[k] || Math.max(x, y, z) < U.lo[k]) out = true; }
+        if (!out) take([f[a], f[a + 1], f[a + 2]], [f[b], f[b + 1], f[b + 2]], [f[d], f[d + 1], f[d + 2]]);
       }
     };
     scan(mb);
     for (const kb of kitMBs.values()) if (kb !== mb) scan(kb);
     if (KIT) for (const b of kitInst.values()) for (const fr of b.frames) {
-      if (Math.hypot(fr.pos[0] - c0[0], fr.pos[1] - c0[1], fr.pos[2] - c0[2]) > reach + 3) continue;
+      if (Math.hypot(fr.pos[0] - c0[0], fr.pos[1] - c0[1], fr.pos[2] - c0[2]) > reach + 3 && !(L2 && (() => { const q = loc(fr.pos); return [0, 1, 2].every((k) => q[k] > L2.lo[k] - 3 && q[k] < L2.hi[k] + 3); })())) continue;
       let T = kitTriCache.get(fr);
       if (!T) {
         T = [];
@@ -513,27 +601,40 @@ bool ring_inBuilding(float s, float y, float hgt) {
         for (let i = 0; i < sb.ni; i += 3) { const a0 = sb.idx[i] * 8, b0 = sb.idx[i + 1] * 8, d0 = sb.idx[i + 2] * 8, f = sb.f32; T.push([[f[a0], f[a0 + 1], f[a0 + 2]], [f[b0], f[b0 + 1], f[b0 + 2]], [f[d0], f[d0 + 1], f[d0 + 2]]]); }
         kitTriCache.set(fr, T);
       }
-      for (const t of T) { let out = false; for (let k = 0; k < 3 && !out; k++) if (Math.min(t[0][k], t[1][k], t[2][k]) > hi[k] || Math.max(t[0][k], t[1][k], t[2][k]) < lo[k]) out = true; if (!out) tris.push(t); }
+      for (const t of T) take(t[0], t[1], t[2]);
     }
-    for (const sc of W.scales) for (const du of W.lifts) for (const dr of W.shifts) {
+    const clear = (sc, du, dr) => {
       const px = px0 * sc, w = textW(str, px) + px * 6, hh = px * 11, c = [0, 1, 2].map((a) => c0[a] + r[a] * dr + u[a] * du);
-      if (du + hh / 2 > headroom) continue;
+      if (du + hh / 2 > headroom) return null;
+      if (sight && sight.span && (dr - w / 2 < sight.span[0] || dr + w / 2 > sight.span[1])) return null;
       const R = { c, r, u, n, hw: w / 2, hh: hh / 2 };
-      if (regs.some((g) => plateClash(R, g, 0.02))) continue;
-      if (tris.length && wallGeomArea(tris, c, r, u, n, w / 2, hh / 2) >= W.area) continue;
+      if (regs.some((g) => plateClash(R, g, 0.02))) return null;
+      if (tris.length && wallGeomArea(tris, c, r, u, n, w / 2, hh / 2) >= W.area) return null;
       const M = new Float32Array(M0); M[12] = c[0]; M[13] = c[1]; M[14] = c[2];
-      return { px, M };
+      return { px, M, hw: w / 2, hh: hh / 2 };
+    };
+    const seen = (f, du, dr) => sightSeen(T2, dr, du, f.hw, f.hh, sight) >= S.seen;
+    let unseen = null;
+    for (const sc of W.scales) for (const du of W.lifts) for (const dr of W.shifts) {
+      const f = clear(sc, du, dr);
+      if (!f) continue;
+      if (!sight || seen(f, du, dr)) return { px: f.px, M: f.M };
+      if (!unseen) unseen = f;
     }
-    return null;
+    if (sight) for (const k of SIGHT_CANDS) { const f = clear(k.sc, k.du, k.dr); if (f && seen(f, k.du, k.dr)) return { px: f.px, M: f.M }; }
+    return unseen ? { px: unseen.px, M: unseen.M, unseen: true } : null;
   }
   // Note: o.depth = board depth behind the face (0.13 bridges the usual 2-6 cm stand-off into the wall; free-standing plates pass 0.05), o.site labels the gallery; o.fixed keeps the nominal spot.
   function sign(mb, s, y, h, face, str, px, board = 0xf4f6f7, ink = 0x1b2127, base, accent, o = {}) {
     const dz = o.depth || 0.13, mount = o.mount || (dz > 0.1 ? 'wall' : 'free');
     // Note: G18: a wall plate in a room fill never reaches into the ceiling slab (top at most 8 cm below the ceiling).
-    const headroom = mount === 'wall' && CUR_CEIL ? CUR_CEIL - 0.08 - h : Infinity;
-    if (headroom < px * 5.5) h = CUR_CEIL - 0.08 - px * 5.5;
-    let M = plateM(s, y, h, face, base), blocked = false;
-    if (mount === 'wall' && !o.fixed) { const sp = wallSpot(mb, M, str.toUpperCase(), px, mount === 'wall' && CUR_CEIL ? CUR_CEIL - 0.08 - h : Infinity); if (sp) { M = sp.M; px = sp.px; } else blocked = true; }
+    const ceil = o.ceil || CUR_CEIL, headroom = mount === 'wall' && ceil ? ceil - 0.08 - h : Infinity;
+    if (headroom < px * 5.5) h = ceil - 0.08 - px * 5.5;
+    let M = plateM(s, y, h, face, base), blocked = false, unseen = false;
+    // Note: o.sight = [s0, s1, depth] (the room's wall span and depth) asks for the sight-line rule; the span becomes a shift range in the plate frame.
+    let sight = null;
+    if (o.sight) { const M1 = plateM(s + 1, y, h, face, base), k = (M1[12] - M[12]) * M[0] + (M1[13] - M[13]) * M[1] + (M1[14] - M[14]) * M[2], a = (o.sight[0] - s) * k, b = (o.sight[1] - s) * k; sight = { eyeU: SIGHT_FIT.eyeH - h, span: [Math.min(a, b) + 0.15, Math.max(a, b) - 0.15], depth: o.sight[2] }; }
+    if (mount === 'wall' && !o.fixed) { const sp = wallSpot(mb, M, str.toUpperCase(), px, mount === 'wall' && ceil ? ceil - 0.08 - h : Infinity, sight); if (sp) { M = sp.M; px = sp.px; unseen = !!sp.unseen; } else blocked = true; }
     const w = textW(str.toUpperCase(), px) + px * 6, hh = px * 11;
     mb.pushTransform(M);
     mtRaw(mb, board, 0.5, 0, 0, 0);
@@ -545,6 +646,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     text(mb, str, M2, px);
     regSign(o.site || 'sign', str, M, w, hh, mount, o.route, base);
     if (blocked) signList[signList.length - 1].blocked = true;
+    if (unseen) signList[signList.length - 1].unseen = true;
     return w;
   }
   // Note: role plates for service groups (F4), drawn in ring coordinates; n = [along t, along y] is the direction the operator stands in.
@@ -1162,6 +1264,9 @@ bool ring_inBuilding(float s, float y, float hgt) {
       });
     });
     const W = { o, S, Y, hA, hB, hc, h, dir, deck, rooms, hallY: (Y(hA) + Y(hB)) / 2, entryS: S(e), faceOut, room: (lbl) => rooms.find((r) => r.label === lbl) };
+    // Note: free s-ranges of the hall floor (routes lay their hall line there): the whole hall, minus the stairwell of a two-storey wing with a margin.
+    const hole0 = o.upper && o.upper.hole, stairS = hole0 ? [Math.min(S(hole0[0] - 0.5), S(hole0[1] + 2)) - 1, Math.max(S(hole0[0] - 0.5), S(hole0[1] + 2)) + 1] : null;
+    W.hallSegs = stairS ? [[S(hallU[0]), stairS[0]], [stairS[1], S(hallU[1])]] : [[S(hallU[0]), S(hallU[1])]];
     const [ya, yb] = yr(0, Dd);
     wingRects.push({ s0: S(U0), s1: S(U1), y0: ya, y1: yb, base: BASE, label: o.label });
     // Note: facade with the entrance airlock door and front-room windows, back wall, end walls.
@@ -1305,7 +1410,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
       if (r.glass === 'glass') { const n = r.label.length, span = hasDoor ? (r.dw || (r.slide ? 1.8 : 1.2)) + 1.9 : 1.2; px = Math.min(px, span / (n * 6 + 5)); }
       sign(mb, S(du), yw, 2.62, r.band === 'f' ? faceHallF : faceOut, r.label, px, 0xf4f6f7, 0x1b2127, undefined, fnCol, { site: r.glass === 'glass' ? 'room-glass' : 'room' });
       // Note: RC-S3: the same name plate on the room side of the doorway (generic: every room with a door and a ceiling over 2.9 m), so the way out is named from inside.
-      if (hasDoor && (r.h || hc) >= 2.9) sign(mb, S(du), r.band === 'f' ? Y(hA) - dir * 0.13 : Y(hB) + dir * 0.13, 2.62, r.band === 'f' ? faceOut : faceHallF, r.label, px, 0xf4f6f7, 0x1b2127, undefined, fnCol, { site: 'room-inside' });
+      if (hasDoor && (r.h || hc) >= 2.9) sign(mb, S(du), r.band === 'f' ? Y(hA) - dir * 0.13 : Y(hB) + dir * 0.13, 2.62, r.band === 'f' ? faceOut : faceHallF, r.label, px, 0xf4f6f7, 0x1b2127, undefined, fnCol, { site: 'room-inside', ceil: r.h, sight: [r.s0, r.s1, r.depth] });
     }
     if (deck) wingExterior(o, W, U0, U1, e, dw, ya, yb);
     else wingPortalFace(o, W, e, dw);
@@ -1768,15 +1873,17 @@ bool ring_inBuilding(float s, float y, float hgt) {
     const srv = KIT && isServerRoom(), pitch = srv ? 0.62 : 0.82, n = Math.max(1, Math.floor((rm.hs * 2 - 1.6) / pitch));
     // Note: 1 m deep kit racks start 1.75 m in from the door wall so the entry stays open.
     if (srv) t0 = Math.max(t0, 2.3);
+    const hasDoor = rm.door !== null && rm.door !== undefined && rm.S, cut = bayOf(rm) !== null ? [bayOf(rm), bayHalf(rm)] : hasDoor ? [rm.S(rm.door), (rm.dw || (rm.slide ? 1.8 : 1.2)) / 2 + 0.3] : null;
     for (let k = 0; k < rows; k++) {
       // Note: kit racks are 1 m deep, so their rows keep 0.55 m clear of the back wall.
       const t = rows === 1 ? rm.depth - (srv ? 0.7 : 0.5) : t0 + ((rm.depth - t0 - (srv ? 0.7 : 0.5)) * k) / (rows - 1), y = rm.at(t);
       if (srv) { for (let q = 0; q < n; q++) kitPut('serverRack', rm.sc + (q - (n - 1) / 2) * pitch, y, 0, rm.face, {}); ob(rm.sc, y, n * pitch / 2 + 0.05, 0.55, 2.2); }
-      else if (bayOf(rm) === null) { cabinets(mb, rm.sc, y, n, rm.face, h); ob(rm.sc, y, n * 0.41 + 0.05, 0.35, h); }
+      else if (cut === null || (bayOf(rm) === null && t >= rm.depth / 2)) { cabinets(mb, rm.sc, y, n, rm.face, h); ob(rm.sc, y, n * 0.41 + 0.05, 0.35, h); }
       else {
         // Note: the row is cut by the service bay (6 m, SWITCHGEAR 8.8 m) on the door axis: a cabinet group on each side.
-        const bay = bayOf(rm), W = n * 0.82;
-        for (const [a, b] of [[rm.sc - W / 2, bay - bayHalf(rm)], [bay + bayHalf(rm), rm.sc + W / 2]]) {
+        // Note: E-032: without a bay, a row in the front half of the room still leaves the doorway open (door width + 0.6 m), so the entry and the inside door plate stay in view from the room.
+        const W = n * 0.82, L = rm.sc - W / 2, R = rm.sc + W / 2;
+        for (const [a, b] of [[L, Math.min(R, cut[0] - cut[1])], [Math.max(L, cut[0] + cut[1]), R]]) {
           const m = Math.floor((b - a) / 0.82);
           if (m >= 1) { cabinets(mb, (a + b) / 2, y, m, rm.face, h); ob((a + b) / 2, y, m * 0.41 + 0.05, 0.35, h); }
         }
@@ -2115,7 +2222,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
 
   // ------------------------------------------------------------------ programs: one cluster per segment (SPEC 1.5 + 11.4, placements per research/GAPS.md; see notes/ring.md)
   const dyn = [], grounds = [], placeAt = {}, wingInfo = {};
-  const infoOf = (W, extra) => Object.assign({ entryS: W.entryS, exitS: W.exitS, hallY: W.hallY, y0: W.Y(0), dir: W.dir, hA: W.hA, hB: W.hB, hallH: W.hallH, hc: W.hc,
+  const infoOf = (W, extra) => Object.assign({ entryS: W.entryS, exitS: W.exitS, hallY: W.hallY, hallSegs: W.hallSegs, y0: W.Y(0), dir: W.dir, hA: W.hA, hB: W.hB, hallH: W.hallH, hc: W.hc,
     rooms: W.rooms.map((r) => ({ label: r.label, band: r.band, arch: !!r.arch, u1: r.u1, s0: r.s0, s1: r.s1, sc: r.sc, yc: r.yc, door: r.door === null || r.door === undefined || r.band === 'x' ? null : W.S(r.door), inw: r.inw, y1: r.at(1.5) })) }, extra);
   function deckWing(key, o) {
     const b = DECKB[key];
@@ -3792,6 +3899,29 @@ void main() {
   }
 
   // ------------------------------------------------------------------ module
+  // Note: belt skin (G15.10): per unit a phase (m of travel along +s, mod 30 = the chevron period; the slat period divides it) and a skin amount that fades in with speed; unpowered, tripped, jammed or stopped units stay plain floor.
+  // Note: lane data for checks and stills: halves, shader chevron expression, painted stencils, shader unit lookup mirror, live skin state, optional force(row) -> {v, on}.
+  const lane = { halves: LANE_HALVES, chevGlsl: CHEV_GLSL, chevTerms: CHEV_TERMS, stencils: LANE_STENCILS, units: BELT_U, unitAt: beltIndexAt, idxGlsl: BELT_IDX_GLSL, lamp: LAMP_Y, edge: LANE_EDGE, pattern: LANE_PATTERN, step: (dt) => updateBeltSkin(dt), phase: null, amount: null, force: null };
+  const beltPh = new Float32Array(4 * BELT_U.nq), beltAmt = new Float32Array(4 * BELT_U.nq), beltLive = [];
+  // Note: speed source: the lane.force hook (stills, checks) first, then the ops mirror H.opsBind.belt.get(id).m {v, supply, jam, estop, trips} (4 Hz snapshot, extrapolated by its owner).
+  function beltView(row) {
+    const f = lane.force;
+    if (f) return f(row) || null;
+    const b = H.opsBind && H.opsBind.belt && H.opsBind.belt.get ? H.opsBind.belt.get(row.id) : null, m = b && b.m;
+    if (!m) return null;
+    // Note: the skin follows the mirrored speed also while a tripped, jammed or unpowered unit brakes, so it is plain floor exactly when the floor stops carrying.
+    return { v: Math.max(0, +m.v || 0), on: true };
+  }
+  function updateBeltSkin(dt) {
+    const rows = C.BELTS, full = 0.25 * C.BELT.speed;
+    for (let i = 0; i < rows.length; i++) {
+      const st = beltView(rows[i]), v = st && st.on ? st.v : 0;
+      if (v > 0) beltPh[i] = (((beltPh[i] + rows[i].dir * v * dt) % 30) + 30) % 30;
+      beltAmt[i] = Math.min(1, v / full);
+      beltLive[i] = v;
+    }
+    H.env.beltPhase = beltPh; H.env.beltAmt = beltAmt; lane.phase = beltPh; lane.amount = beltAmt; lane.live = beltLive;
+  }
   H.addModule({
     name: 'ring',
     order: 30,
@@ -3858,7 +3988,7 @@ void main() {
       buildDoorLeaves();
       // Note: toolkit for js/37-routes.js (floor lines, labels); palettes and route colours stay the single source in this file.
       H.ringKit = { text, textW, plateM, signArrow, withArrow, wrapS, mix3, ROUTE_COL, WING_FUNC, SECTOR_PAL, palOfS, SP, SPORT, ROUTE_OPS, REGISTER, sign, consolePlate, stationPlate, wallLabelCut };
-      H.ring = { stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, shafts, signs: signList, ops2, seats: seatList, lane: { halves: LANE_HALVES, chevGlsl: CHEV_GLSL, chevTerms: CHEV_TERMS, stencils: LANE_STENCILS }, robots, jog, get dimLevel() { return dimLevel; } };
+      H.ring = { stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, shafts, signs: signList, ops2, seats: seatList, lane, obstacles, reserved, robots, jog, get dimLevel() { return dimLevel; } };
       // Note: X28 seat API for other modules: add({pos (floor point under the seat), Y (facing), h (seat height), w?, both?, front?, label?}) → seat (static seats only; moving cabs need their own attach-based seating).
       H.seats = {
         list: seatList,
@@ -3871,6 +4001,7 @@ void main() {
       updateSeat(dt);
       updateRobots(dt);
       updateJog(dt);
+      updateBeltSkin(dt);
       dimLevel = Math.max(0, Math.min(3, Math.floor((H.env.eclipsePrep || 0) * 3.999)));
       const rate = 2.8 * dt, pp = H.player.pos, fw = H.player.forward;
       for (let i = 0; i < doorList.length; i++) {

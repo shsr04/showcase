@@ -1,6 +1,6 @@
 'use strict';
 // Note: G18/H15/A59: every wall-attached label (H.ring.signs) is intersected with the built prop geometry and with other labels; zero overlaps, zero hidden labels.
-// Note: evidence class: Source/geometry (real builders via lib/ship-headless.cjs, mesh capture of every near-LOD static item and instanced prop); not a walkthrough. Usage: node scripts/guided-wall-label-check.cjs [--json] [--all] [--ring-only] [--no-hidden] [--explain=TEXT]   (default loads ring + ops modules so stations, terminals and control cabinets count as props; --ring-only is faster)   (exit 1 on FAIL)
+// Note: evidence class: Source/geometry (real builders via lib/ship-headless.cjs, mesh capture of every near-LOD static item and instanced prop); not a walkthrough. Usage: node scripts/guided-wall-label-check.cjs [--json] [--all] [--ring-only] [--no-hidden] [--explain=TEXT] [--mutant=resolver-off|hidden-blind|near-all|wallclear-false|console-fallback|no-door-gap]   (default loads ring + ops modules so stations, terminals and control cabinets count as props; --ring-only is faster)   (exit 1 on FAIL)
 const { loadRing } = require('./lib/ring-headless.cjs');
 const { loadShip, DEFAULT_MODULES } = require('./lib/ship-headless.cjs');
 const JSON_OUT = process.argv.includes('--json');
@@ -99,6 +99,8 @@ function propsOverLabel(store, sg) {
 
 // Note: ray (segment p->q) against the triangles near it, ignoring everything closer than STOP to the label plane; true when blocked.
 function blocked(store, p, q, F, stop) {
+  // Note: --mutant=hidden-blind makes every ray free, to prove the hidden-channel self test notices.
+  if (MUTANT === 'hidden-blind') return false;
   const d = sub(q, p), L = Math.hypot(...d), cand = new Set();
   // Note: collect triangles from the grid cells along the segment (cell size 4 m, sampled every 1.5 m so no cell is skipped).
   const steps = Math.max(1, Math.ceil(L / 1.5));
@@ -120,23 +122,25 @@ function blocked(store, p, q, F, stop) {
 }
 
 // Note: eye positions straight in front of the label centre at several distances (facade plates are read from afar) and 1.5 m to either side, 1.65 m above the floor the label stands on; hidden = every eye sees at most 2 of 5 sample points.
-// Note: door name plates are read at the door, so they also get the near eye distances 0.8 and 1.2 m (steep look-up, free of room furniture a metre or more from the wall).
-// Note: station and console header plates are read from the operator spot in front of the cabinet (placement proves that spot is reachable), so they get the near eyes too.
-const NEAR_SITES = new Set(['room', 'room-glass', 'room-inside', 'station-role', 'console-role']);
-const EYE_D = [1.5, 3, 5, 8, 12, 20], EYE_NEAR = [0.8, 1.2], EYE_FAR = [30, 45], EYE_LAT = [0, -1.5, 1.5], EYE_LAT_WIDE = [0, -1.5, 1.5, -4, 4, -8, 8], EYE_H = 1.65;
-function hiddenLabel(store, sg) {
+// Note: E-032: the near eyes 0.8 and 1.2 m count only for station and console plates (read from the operator spot in front of the cabinet); door, room-glass and room-inside plates need a far eye.
+const NEAR_SITES = new Set(MUTANT === 'near-all' ? ['room', 'room-glass', 'room-inside', 'station-role', 'console-role'] : ['station-role', 'console-role']);
+const EYE_D = [1.5, 3, 5, 8, 12, 20], EYE_NEAR = [0.8, 1.2], EYE_FAR = [30, 45], EYE_LAT = [0, -1.5, 1.5], EYE_LAT_WIDE = [0, -1.5, 1.5, -4, 4, -8, 8], EYE_H = 1.65, SEEN_MAX = 2;
+// Note: returns the best sample count seen from the far eyes and from the near eyes (0 when the site gets none); a plate is hidden when the best of both is at most SEEN_MAX, near-only when only the near eyes see it.
+function eyesSee(store, sg) {
   const F = frame(sg), rad = Math.hypot(sg.pos[0], sg.pos[2]), hLab = sg.base - rad, dz = hLab - EYE_H;
   const samples = [[0, 0], [-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]].map(([sx, sy]) => [0, 1, 2].map((a) => F.c[a] + F.r[a] * sx * F.hw + F.u[a] * sy * F.hh + F.n[a] * 0.03));
-  let best = 0;
+  const best = { far: 0, near: 0 };
   // Note: from 20 m on the eye also moves 4 and 8 m to either side, so a single bench or tree on the line does not decide it. Boards at least 3 m wide are facade-scale and read from afar, so they also get the far eye distances 30 and 45 m.
-  for (const d of (NEAR_SITES.has(sg.site) ? EYE_NEAR : []).concat(EYE_D, sg.w >= 3 ? EYE_FAR : [])) for (const lat of d >= 20 ? EYE_LAT_WIDE : EYE_LAT) {
+  const near = NEAR_SITES.has(sg.site);
+  for (const d of (near ? EYE_NEAR : []).concat(EYE_D, sg.w >= 3 ? EYE_FAR : [])) for (const lat of d >= 20 ? EYE_LAT_WIDE : EYE_LAT) {
     const eye = [0, 1, 2].map((a) => F.c[a] + F.n[a] * d - F.u[a] * dz + F.r[a] * lat);
     let vis = 0, why = null; for (const s of samples) { const b = blocked(store, eye, s, F, 0.04); if (!b) vis++; else why = b; }
-    if (EXPLAIN && explains(sg) && why && vis <= 2) console.error('HIDDEN ' + sg.label + ' [' + sg.site + '] eye d=' + d + ' vis ' + vis + ' blocker at (r,u,n) ' + JSON.stringify(why.at) + ' tri ' + JSON.stringify(why.tri));
-    best = Math.max(best, vis);
+    if (EXPLAIN && explains(sg) && why && vis <= SEEN_MAX) console.error('HIDDEN ' + sg.label + ' [' + sg.site + '] eye d=' + d + ' vis ' + vis + ' blocker at (r,u,n) ' + JSON.stringify(why.at) + ' tri ' + JSON.stringify(why.tri));
+    const k = EYE_NEAR.includes(d) ? 'near' : 'far'; best[k] = Math.max(best[k], vis);
   }
-  return best <= 2;
+  return best;
 }
+const hiddenLabel = (store, sg) => { const b = eyesSee(store, sg); return Math.max(b.far, b.near) <= SEEN_MAX; };
 
 // Note: label-vs-label: two labels facing the same way within 30 cm depth whose rectangles intersect.
 function labelClashes(signs) {
@@ -177,6 +181,64 @@ function fixtureProof(store, signs, extraMeshes) {
   return { label: sg.label, before: before.area, after: after.area, ok: before.area < MIN_AREA && after.area > 0.01 };
 }
 
+// Note: axis-aligned box in the label frame (r, u, n ranges) as a closed mesh.
+function boxMesh(F, [x0, x1], [y0, y1], [z0, z1]) {
+  const at = (x, y, z) => [0, 1, 2].map((a) => F.c[a] + F.r[a] * x + F.u[a] * y + F.n[a] * z);
+  const corners = []; for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) corners.push(at(x, y, z));
+  const pos = new Float32Array(corners.length * 3); corners.forEach((c, i) => pos.set(c, i * 3));
+  const quads = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]], idx = [];
+  for (const q of quads) idx.push(q[0], q[1], q[2], q[0], q[2], q[3]);
+  return { pos, idx: Uint32Array.from(idx), nv: 8, ni: idx.length };
+}
+
+// Note: self tests of the hidden channel (rm-F5, E-032) against the load-time scene: (1) a wide slab 0.1 m in front of a visible plate must hide it; (2) a wide slab 0.9 m in front leaves only the 0.8 m eye free: a station plate then passes by the near eye alone, the same plate as a room-inside plate is hidden.
+function hiddenFixtures(viewMeshes, signs, viewStore) {
+  const out = { slab: null, near: null };
+  const cand = signs.filter((s) => WALL.has(s.mount) && s.w > 0.5 && s.w < 3);
+  const wide = (F, z0, z1) => boxMesh(F, [-4, 4], [-4, 4], [z0, z1]);
+  for (const sg of cand) {
+    const F = frame(sg), b0 = eyesSee(viewStore, sg);
+    if (Math.max(b0.far, b0.near) <= SEEN_MAX) continue;
+    const s1 = buildStore(viewMeshes.concat([wide(F, 0.1, 0.2)]));
+    out.slab = { label: sg.label, before: Math.max(b0.far, b0.near), after: Math.max(...Object.values(eyesSee(s1, sg))), ok: hiddenLabel(s1, sg) && !hiddenLabel(viewStore, sg) };
+    break;
+  }
+  // Note: at most 8 candidates (each builds a store); a healthy scene succeeds on the first.
+  for (const sg of cand.slice(0, 8)) {
+    const F = frame(sg), s2 = buildStore(viewMeshes.concat([wide(F, 0.9, 1.0)]));
+    const asStation = eyesSee(s2, Object.assign({}, sg, { site: 'station-role' }));
+    if (!(asStation.near > SEEN_MAX && asStation.far <= SEEN_MAX)) continue;
+    const asDoor = hiddenLabel(s2, Object.assign({}, sg, { site: 'room-inside' })), asDoorPlate = hiddenLabel(s2, Object.assign({}, sg, { site: 'room' })), stationHidden = hiddenLabel(s2, Object.assign({}, sg, { site: 'station-role' }));
+    out.near = { label: sg.label, station: !stationHidden, nearOnly: asStation.near > SEEN_MAX && asStation.far <= SEEN_MAX, roomInside: asDoor, room: asDoorPlate, ok: !stationHidden && asDoor && asDoorPlate };
+    break;
+  }
+  return out;
+}
+
+// Note: rm-F4/rm-P1: the placement records of cabinets (OPS.panelControls.stations) and consoles (OPS.ui.terminals) carry wallClear; false (relaxed pass or fallback spot), unknown on a searched placement or no position at all fail.
+function placementAudit(H) {
+  const rep = { stations: { total: 0, clear: 0, relaxed: 0, fixed: 0, unknown: 0, unplaced: 0 }, consoles: { total: 0, clear: 0, fallback: 0, unknown: 0, unplaced: 0 }, fails: [] };
+  const O = H.ops, st = O && O.panelControls && O.panelControls.stations ? O.panelControls.stations() : [], tm = O && O.ui && O.ui.terminals ? O.ui.terminals() : [];
+  if (!st.length) rep.fails.push('P0 coverage: no station records (H.ops.panelControls.stations)');
+  if (!tm.length) rep.fails.push('P0 coverage: no console records (H.ops.ui.terminals)');
+  for (const x of st) {
+    const b = rep.stations; b.total++;
+    if (!x.placed) { b.unplaced++; rep.fails.push('P4 station ' + x.id + ' is not placed'); }
+    else if (x.fixed) b.fixed++;
+    else if (x.wallClear === true) b.clear++;
+    else if (x.wallClear === false) { b.relaxed++; rep.fails.push('P4 station ' + x.id + ' was placed by the relaxed pass (wallClear false): its cabinet may stand over a wall label'); }
+    else { b.unknown++; rep.fails.push('P4 station ' + x.id + ' has no wallClear record'); }
+  }
+  for (const x of tm) {
+    const b = rep.consoles; b.total++;
+    if (!x.pos) { b.unplaced++; rep.fails.push('P4 console ' + x.id + ' is not placed'); }
+    else if (x.wallClear === true) b.clear++;
+    else if (x.wallClear === false) { b.fallback++; rep.fails.push('P4 console ' + x.id + ' stands on the fallback spot (wallClear false): no spot cleared the wall-label rule'); }
+    else { b.unknown++; rep.fails.push('P4 console ' + x.id + ' has no wallClear record'); }
+  }
+  return rep;
+}
+
 
 // Note: labels that are not in H.ring.signs: lift call plates (probe H.levelLifts.signage()) and, per gate and face, the status panel (square, GATE_KIT.panelW) and the gauge dial (diameter 2 x gaugeR); base = ring radius of the floor so the eye height works.
 function extraLabels(H) {
@@ -211,6 +273,15 @@ async function main() {
       if (f === '95-ops-controls.js') { if (!src.includes('(strict && wallLabelWhy(')) throw new Error('mutant anchor missing in 95-ops-controls.js'); src = src.replace('(strict && wallLabelWhy(', '(false && wallLabelWhy('); }
       if (f === '87-ops-ui.js') { const a = ' && !(small ? wallLabelHit(c, base, 0.42, 0.18, 2.1) : wallLabelHit(c, base, 0.62, 0.3, 2.5))'; if (!src.includes(a)) throw new Error('mutant anchor missing in 87-ops-ui.js'); src = src.replace(a, ''); }
     }
+    // Note: --mutant=wallclear-false records the relaxed pass on every searched station (and the fallback on every console): the placement audit must fail.
+    if (MUTANT === 'wallclear-false') {
+      if (f === '95-ops-controls.js') { if (!src.includes('wallClear: strict')) throw new Error('mutant anchor missing in 95-ops-controls.js'); src = src.replace('wallClear: strict', 'wallClear: false'); }
+      if (f === '87-ops-ui.js') { const a = 'wallClear: c.wallClear'; if (!src.includes(a)) throw new Error('mutant anchor missing in 87-ops-ui.js'); src = src.replace(a, 'wallClear: false'); }
+    }
+    // Note: --mutant=console-fallback makes no console candidate fit, so every console takes the fallback spot of choose(): the audit must fail on it.
+    if (MUTANT === 'console-fallback' && f === '87-ops-ui.js') { const a = 'const fits = (c) => '; if (!src.includes(a)) throw new Error('mutant anchor missing in 87-ops-ui.js'); src = src.replace(a, 'const fits = (c) => false && '); }
+    // Note: --mutant=no-door-gap puts the cabinet rows back in front of the room doors (the E-032 repair in fCabs), so the room-inside plates are hidden again.
+    if (MUTANT === 'no-door-gap' && f === '30-ring.js') { const a = '(bayOf(rm) === null && t >= rm.depth / 2)'; if (!src.includes(a)) throw new Error('mutant anchor missing in 30-ring.js'); src = src.replace(a, '(bayOf(rm) === null && t >= 0)'); }
     return f === '37-routes.js' ? src + CAPTURE : src;
   } });
   const cap = sandbox.__cap;
@@ -244,7 +315,11 @@ async function main() {
   if ((!RING_ONLY && !extra.lifts) || !extra.gates) fails.push('P0 coverage: lift call plates ' + extra.lifts + ', gate panels/gauges ' + extra.gates + ' (both must be audited; lifts only in the full load)');
   notes.push(cap.meshes.length + ' captured static + ' + dynMeshes.length + ' dynamic meshes (' + swept + ' travelling items swept, ' + poses + ' extra poses), ' + store.nt + ' triangles (' + store.bigCount + ' oversize), ' + signs.length + ' registered labels (' + signs.filter((s) => WALL.has(s.mount)).length + ' wall/board/beam)');
   const rows = audit(store, signs, ALL ? null : (s) => WALL.has(s.mount)); lap('overlap audit');
-  if (!process.argv.includes('--no-hidden')) { for (const r of rows) r.hidden = hiddenLabel(viewStore, r.sg); lap('hidden audit'); }
+  const noHidden = process.argv.includes('--no-hidden');
+  if (!noHidden) {
+    for (const r of rows) { const b = eyesSee(viewStore, r.sg); r.hidden = Math.max(b.far, b.near) <= SEEN_MAX; r.nearOnly = !r.hidden && b.far <= SEEN_MAX; }
+    lap('hidden audit');
+  }
   const byWing = {};
   for (const r of rows) {
     const w = r.sg.wing || '(outside wings)', b = byWing[w] || (byWing[w] = { labels: 0, overlaps: 0, hidden: 0, labelClash: 0 });
@@ -257,6 +332,21 @@ async function main() {
   for (const r of bad) fails.push('P1 label "' + r.sg.label + '" [' + r.sg.site + '/' + r.sg.mount + ', wing ' + (r.sg.wing || '-') + '] covered by props: ' + r.hits + ' triangles, area ' + r.area.toFixed(3) + ' m2, nearest z ' + r.zmin.toFixed(2) + ' m at ' + r.sg.pos.map((x) => x.toFixed(1)).join(','));
   for (const r of rows.filter((q) => q.hidden)) fails.push('P2 label "' + r.sg.label + '" [' + r.sg.site + ', wing ' + (r.sg.wing || '-') + '] hidden from every eye position at ' + r.sg.pos.map((x) => x.toFixed(1)).join(','));
   for (const c of clashes) fails.push('P3 labels overlap: "' + c.a.label + '" x "' + c.b.label + '" area ' + c.area.toFixed(3) + ' m2 at ' + c.a.pos.map((x) => x.toFixed(1)).join(','));
+  // Note: E-032: plates that pass only through the near eyes (station and console plates at their operator spot; every other class is judged by far eyes alone).
+  const nearOnly = rows.filter((r) => r.nearOnly);
+  if (!noHidden) {
+    const bySite = {}; for (const r of nearOnly) bySite[r.sg.site] = (bySite[r.sg.site] || 0) + 1;
+    notes.push('near-eye-only plates: ' + nearOnly.length + ' of ' + rows.length + ' audited (' + (Object.entries(bySite).map(([k, v]) => k + ' ' + v).join(', ') || 'none') + ')' + (nearOnly.length ? ': ' + nearOnly.map((r) => r.sg.label).join(', ') : ''));
+    const hf = hiddenFixtures(cap.meshes.concat(dynBase), signs, viewStore);
+    notes.push('hidden-channel fixture: ' + (hf.slab ? '"' + hf.slab.label + '" seen ' + hf.slab.before + ' -> behind slab ' + hf.slab.after + (hf.slab.ok ? ' (hidden, detected)' : ' (NOT detected)') : 'no candidate plate'));
+    notes.push('near-eye rule fixture: ' + (hf.near ? '"' + hf.near.label + '" station plate ' + (hf.near.station ? 'visible by the near eye' : 'hidden') + ', room-inside copy ' + (hf.near.roomInside ? 'hidden' : 'VISIBLE') + ', room copy ' + (hf.near.room ? 'hidden' : 'VISIBLE') + (hf.near.ok ? ' (rule holds)' : ' (rule BROKEN)') : 'no candidate plate'));
+    if (!hf.slab || !hf.slab.ok) fails.push('P0 self test: a slab between the eyes and a visible plate did not hide it (hidden channel blind)');
+    if (!hf.near || !hf.near.ok) fails.push('P0 self test: near eyes must clear a station plate but never a door or room-inside plate');
+  }
+  // Note: rm-F4/rm-P1: placement records; only the full audit (--all) covers cabinets and consoles, whose plates are post-mounted.
+  const pa = RING_ONLY ? { stations: 'n/a (--ring-only)', consoles: 'n/a', fails: [] } : placementAudit(H);
+  notes.push('stations ' + JSON.stringify(pa.stations) + ' consoles ' + JSON.stringify(pa.consoles));
+  for (const f of pa.fails) fails.push(f);
   const fx = fixtureProof(store, signs, allMeshes);
   notes.push('fixture: "' + fx.label + '" clear ' + fx.before.toFixed(4) + ' m2 -> with box ' + fx.after.toFixed(3) + ' m2 ' + (fx.ok ? '(detected)' : '(NOT detected)'));
   if (!fx.ok) fails.push('P0 self test: the deliberately overlapping fixture was not detected');

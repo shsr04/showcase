@@ -15,6 +15,11 @@ window.__halcyonFile = "87d-ops-docview.js";
       const one = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
       const txt = (s) => refNodes(String(s == null ? '' : s));
       const plain = (v) => (v && typeof v === 'object' && v.q && OPS.qtyFormat ? OPS.qtyFormat(v) : fmtVal(v));
+      // Note: G20 grid pieces built with ctx.el (the docs check renders with a minimal fake DOM); class names match OPS.grid in 87c.
+      const cell = (c, v) => el('div', { class: c }, v === null || v === undefined || v === false ? '' : v);
+      const row = (lead, body, trail, o) => el('div', { class: 'og-row' + (o && o.cls ? ' ' + o.cls : '') + (o && o.bold ? ' bold' : '') }, cell('lead', lead), cell('body', body), cell('trail', trail));
+      const note = (text, o) => el('div', { class: 'og-row full muted' + (o && o.bold ? ' bold' : '') + (o && o.cls ? ' ' + o.cls : '') }, text);
+      const page = (cls, attrs) => el('section', Object.assign({ class: 'og-pn doc-page' + (cls ? ' ' + cls : '') }, attrs || {}));
 
       // ---------------------------------------------------------- typed catalogue pieces
       function typeText(p) {
@@ -92,12 +97,9 @@ window.__halcyonFile = "87d-ops-docview.js";
           fig.appendChild(list({ items: labels }, 'ul'));
           return fig;
         }
-        const groups = el('div', { class: 'fig-groups' });
-        for (const g of b.groups || []) {
-          const gx = el('div', { class: 'fig-group' }, el('div', { class: 'fig-label' }, g.label));
-          for (const n of g.nodes || []) gx.appendChild(el('div', { class: 'fig-node' }, el('strong', null, n.label || n.id), n.id && n.label ? el('div', { class: 'meta' }, n.id) : null, n.note ? el('div', { class: 'meta' }, txt(n.note)) : null));
-          groups.appendChild(gx);
-        }
+        // Note: groups read top to bottom as rows: lead = group label (first node only), body = node label and note, trail = node id.
+        const groups = el('div', { class: 'fig-rows' });
+        for (const g of b.groups || []) (g.nodes && g.nodes.length ? g.nodes : [{}]).forEach((n, i) => groups.appendChild(row(i ? '' : g.label, n.label || n.id ? [el('strong', null, n.label || n.id), n.note ? ' · ' : null, n.note ? txt(n.note) : null] : '', n.id && n.label ? n.id : '', { cls: 'fig-node' })));
         fig.appendChild(groups);
         if (b.links && b.links.length) fig.appendChild(table({ columns: ['From', 'Via', 'To'], rows: b.links.map((l) => [l.from, l.via, l.to]) }));
         if (b.note) fig.appendChild(el('div', { class: 'body meta' }, txt(b.note)));
@@ -111,7 +113,7 @@ window.__halcyonFile = "87d-ops-docview.js";
       }
       function methodBlock(m) {
         const mx = el('div', { class: 'doc-method' });
-        mx.appendChild(el('h4', { class: 'method-name' }, m.name, m.cap ? el('span', { class: 'tag' }, 'capability ' + m.cap) : null));
+        mx.appendChild(el('h4', { class: 'method-name' }, m.name, m.cap ? ' · capability ' + m.cap : null));
         if (m.doc || m.title) mx.appendChild(el('div', { class: 'body' }, txt(one(m.doc || m.title))));
         const params = Object.entries(m.params || {});
         if (params.length) mx.appendChild(table({ columns: ['Parameter', 'Type / unit', 'Meaning', 'Default / limits'], rows: params.map(([n, p]) => [n, typeText(p), one(p.doc) || '—', limitsText(p)]) }));
@@ -124,7 +126,7 @@ window.__halcyonFile = "87d-ops-docview.js";
       function reference(code, focus, bare) {
         const c = OPS.catalog.get(code);
         const anchor = 'reference.' + code;
-        if (!c) return el('div', { class: 'sec doc-ref', 'data-sec': anchor }, el('h3', null, code), el('div', { class: 'body' }, 'Reference unavailable.'));
+        if (!c) return el('div', { class: 'sec doc-ref', 'data-sec': anchor }, el('h3', null, code), note('Reference unavailable.'));
         const box = el('div', { class: 'sec doc-ref', 'data-sec': anchor });
         if (focus === anchor) { box.id = 'ops-focus-sec'; box.classList.add('focus'); }
         if (!bare) box.appendChild(el('h3', null, `${c.code} v${c.version} · ${c.title || ''}`));
@@ -191,20 +193,21 @@ window.__halcyonFile = "87d-ops-docview.js";
       // Note: entry heading is "[code] · [registered title]"; an unregistered code shows only "Definition unavailable".
       function renderDiagDef(value, headingTag) {
         const code = typeof value === 'string' ? value : value && value.code;
-        if (!code) return el('div', { class: 'card man' }, el('h2', null, 'Definition unavailable'));
+        if (!code) return el('section', { class: 'og-pn error-entry' }, el('h2', null, 'Definition unavailable'), note('No error code was given.'));
         const g = typeof value === 'string' ? OPS.diag.get(code) : value;
-        const box = el('div', { class: 'card man error-entry', 'data-code': code });
+        const box = el('section', { class: 'og-pn error-entry', 'data-code': code });
         if (!g) {
           box.appendChild(el(headingTag || 'h1', null, `${code} · Definition unavailable`));
-          box.appendChild(el('div', { class: 'body' }, 'Definition unavailable.'));
+          box.appendChild(note('Definition unavailable.'));
           return box;
         }
         box.appendChild(el(headingTag || 'h1', null, `${code} · ${g.title && g.title !== code ? g.title : 'Definition unavailable'}`));
         const meta = [g.reporter ? 'Reported by ' + g.reporter : null, g.owner ? 'owner ' + g.owner : null].filter(Boolean).join(' · ');
-        if (meta) box.appendChild(el('div', { class: 'meta' }, meta));
+        if (meta) box.appendChild(note(meta));
         const checks = checksFor(g);
         const causes = Array.isArray(g.causes) ? g.causes.map(one).filter(Boolean) : [];
-        const field = (label, content) => el('div', { class: 'error-field' }, el('h4', null, label), content);
+        // Note: each field is one grid row: muted label as lead, content as body.
+        const field = (label, content) => el('div', { class: 'og-row error-field' }, cell('lead', el('h4', null, label)), cell('body', content), cell('trail', ''));
         box.appendChild(field('Meaning', el('div', { class: 'body' }, txt(one(g.semantics) || 'Meaning is not registered.'))));
         box.appendChild(field('Possible causes', causes.length ? list({ items: causes }, 'ul') : el('div', { class: 'body' }, 'No possible causes are registered.')));
         box.appendChild(field('Checks', checks.length ? list({ items: checks }, 'ul') : el('div', { class: 'body' }, 'No specific checks are registered.')));
@@ -241,13 +244,13 @@ window.__halcyonFile = "87d-ops-docview.js";
         return sec;
       }
       function renderManual(d, focus, via) {
-        const box = el('div', { class: 'card man doc-page' });
+        const box = page();
         box.appendChild(el('h1', null, d.title || d.id));
-        box.appendChild(el('div', { class: 'meta' }, `${d.ref || d.id} · revision ${d.rev}${d.kind ? ' · ' + d.kind : ''}${via ? ' · includes ' + via : ''}`));
-        if (!OPS.docs.readable(d)) { box.appendChild(el('div', { class: 'bad', style: 'margin-top:10px' }, `Manual store ${d.store} not responding · contents unreadable`)); return box; }
+        box.appendChild(note(`${d.ref || d.id} · revision ${d.rev}${d.kind ? ' · ' + d.kind : ''}${via ? ' · includes ' + via : ''}`));
+        if (!OPS.docs.readable(d)) { box.appendChild(note(`Manual store ${d.store} not responding · contents unreadable`, { bold: true })); return box; }
         const cv = d.covers || {};
         const cl = [cv.equipment && cv.equipment.length ? 'Equipment ' + cv.equipment.join(', ') : null].filter(Boolean);
-        if (cl.length) box.appendChild(el('div', { class: 'meta' }, cl.join(' · ')));
+        if (cl.length) box.appendChild(note(cl.join(' · ')));
         const st = { errorsPrinted: false, allErrors: D.pageErrors(d) };
         const hasList = (d.sections || []).some((s) => (s.errors && s.errors.length));
         const visible = (d.sections || []).filter((s) => !s.collapsed), more = (d.sections || []).filter((s) => s.collapsed);
@@ -266,7 +269,7 @@ window.__halcyonFile = "87d-ops-docview.js";
         return box;
       }
       function renderEquip(e) {
-        const box = el('div', { class: 'card man' });
+        const box = page();
         box.appendChild(el('h1', null, e.id));
         const rows = [['Designation', e.label || '—'], ['Kind', e.kind || '—'], ['Subsystem', e.subsystem || '—'], ['Location', [e.location && e.location.area, e.location && e.location.room].filter(Boolean).join(' · ') || '—'], ['Host controller', e.host || '—'], ['Groups', (e.groups || []).join(', ') || '—']];
         for (const i of e.interfaces || []) {
@@ -277,17 +280,17 @@ window.__halcyonFile = "87d-ops-docview.js";
         }
         if (e.manual) rows.push(['Equipment manual', e.manual]);
         if (e.record) rows.push(['Installation record', typeof e.record === 'string' ? e.record : safe(() => JSON.stringify(e.record), '')]);
-        box.appendChild(table({ rows: rows.map(([k, v]) => [k, String(v)]) }));
-        box.appendChild(el('div', { class: 'meta' }, 'Installation register entry. Present condition and reachability are not established by this record.'));
+        for (const [k, v] of rows) box.appendChild(row(k, String(v), ''));
+        box.appendChild(note('Installation register entry. Present condition and reachability are not established by this record.'));
         return box;
       }
       // Note: an interface page is the generated reference of one catalogue entry; its documented home (canonical page and anchor) is shown, never a second copy of the prose.
       function renderIface(c) {
-        const box = el('div', { class: 'card man doc-page' });
+        const box = page();
         box.appendChild(el('h1', null, `${c.code} v${c.version} · ${c.title || ''}`));
         const home = D.interfaceHome(c.code);
         const bits = ['Interface reference', home ? 'documented under ' + home.manual + (home.section ? ' §' + home.section : '') : null, 'versions aboard: ' + OPS.catalog.versions(c.code).map((v) => 'v' + v).join(', ')].filter(Boolean);
-        box.appendChild(el('div', { class: 'meta' }, txt(bits.join(' · '))));
+        box.appendChild(note(txt(bits.join(' · '))));
         box.appendChild(reference(c.code, null, true));
         const codes = Object.values(c.members || {}).flatMap((m) => m.errors || []).concat(c.errors || []);
         const rel = renderErrorCodes(codes);
@@ -295,9 +298,9 @@ window.__halcyonFile = "87d-ops-docview.js";
         return box;
       }
       function renderMember(c, m) {
-        const box = el('div', { class: 'card man doc-page' });
+        const box = page();
         box.appendChild(el('h1', null, `${c.code} v${c.version} · ${m.name}`));
-        box.appendChild(el('div', { class: 'meta' }, `${m.kind}${m.cap ? ' · capability ' + m.cap : ''}${c.manual ? ' · ' + c.manual : ''}`));
+        box.appendChild(note(`${m.kind}${m.cap ? ' · capability ' + m.cap : ''}${c.manual ? ' · ' + c.manual : ''}`));
         if (m.kind === 'op') box.appendChild(methodBlock(m));
         else {
           if (m.doc || m.title) box.appendChild(el('div', { class: 'body' }, txt(one(m.doc || m.title))));
@@ -309,15 +312,15 @@ window.__halcyonFile = "87d-ops-docview.js";
       // Note: records and drawings opened from DOC: identity and provenance as a table, the content as paragraphs.
       function renderRecord(r) {
         const pv = r.provenance || {};
-        const box = el('div', { class: 'card man doc-page' });
+        const box = page();
         box.appendChild(el('h1', null, r.title && r.title !== r.id ? r.title : r.id));
-        box.appendChild(el('div', { class: 'meta' }, [r.id, r.type, r.category].filter(Boolean).join(' · ')));
-        box.appendChild(table({ rows: [['Source', pv.source || '—'], ['Recorded', ctx.fmtT ? ctx.fmtT(pv.t) : String(pv.t == null ? '—' : pv.t)], ['Note', pv.note || '—']] }));
+        box.appendChild(note([r.id, r.type, r.category].filter(Boolean).join(' · ')));
+        for (const [k, v] of [['Source', pv.source || '—'], ['Recorded', ctx.fmtT ? ctx.fmtT(pv.t) : String(pv.t == null ? '—' : pv.t)], ['Note', pv.note || '—']]) box.appendChild(row(k, v, ''));
         const text = String(ctx.recText ? ctx.recText(r) : '');
         for (const b of D.blocks({ body: text })) { const node = renderBlock(b, { n: 'record' }, null, { errorsPrinted: true, allErrors: [] }); if (node) box.appendChild(node); }
         return box;
       }
-      return { renderIface, renderMember, renderRecord, renderManual, renderEquip, renderDiagDef, renderErrorCodes, renderReference: (code, focus) => reference(code, focus), renderBlock, checksFor, table, example, figure };
+      return { renderIface, renderMember, renderRecord, renderManual, renderEquip, renderDiagDef, renderErrorCodes, renderReference: (code, focus) => reference(code, focus), renderBlock, checksFor, table, example, figure, row, note, page };
     },
   };
 })();

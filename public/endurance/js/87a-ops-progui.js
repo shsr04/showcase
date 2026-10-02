@@ -276,32 +276,32 @@ window.__halcyonFile = "87a-ops-progui.js";
     if (!r) return null;
     const nodes = [];
     const auto = r.starts.find((s) => s.type !== 'control' && s.type !== 'program');
-    if (r.control) nodes.push({ id: 'control', kind: 'control', title: r.control.human, sub: r.control.place || '', target: { control: r.control.id } });
-    else if (auto) nodes.push({ id: 'trigger', kind: 'trigger', title: auto.text, sub: 'Automatic trigger', target: null });
-    else if (r.program.kind === 'binding' && r.bindingView) nodes.push({ id: 'trigger', kind: 'trigger', title: (equipLabel(r.bindingView.source) || r.bindingView.source) + ' ' + r.bindingView.event, sub: 'Event source', target: null });
+    if (r.control) nodes.push({ id: 'control', kind: 'control', title: r.control.human, sub: r.control.place || '', name: r.control.human, trail: '', target: { control: r.control.id } });
+    else if (auto) nodes.push({ id: 'trigger', kind: 'trigger', title: auto.text, sub: 'Automatic trigger', name: auto.text, trail: '', target: null });
+    else if (r.program.kind === 'binding' && r.bindingView) { const nm = (equipLabel(r.bindingView.source) || r.bindingView.source) + ' ' + r.bindingView.event; nodes.push({ id: 'trigger', kind: 'trigger', title: nm, sub: 'Event source', name: nm, trail: '', target: null }); }
     if (r.binding) {
       const ops = r.bindingView && r.bindingView.operands ? r.bindingView.operands : [];
-      nodes.push({ id: 'binding', kind: 'binding', title: 'Binding r' + (r.binding.active ? r.binding.active.rev : '—'), sub: r.binding.id + (ops.length ? ' · ' + ops.map((o) => o.name + '=' + o.value).join(', ') : ''), target: { program: r.binding.id } });
+      nodes.push({ id: 'binding', kind: 'binding', title: 'Binding r' + (r.binding.active ? r.binding.active.rev : '—'), sub: r.binding.id + (ops.length ? ' · ' + ops.map((o) => o.name + '=' + o.value).join(', ') : ''), name: r.binding.id, trail: 'r' + (r.binding.active ? r.binding.active.rev : '—'), target: { program: r.binding.id } });
     }
     if (r.proc) {
       const defs = parseSettings(r.proc.active ? r.proc.active.text : '').filter((s) => s.default !== null).slice(0, 3);
       const others = r.proc === r.program ? r.callers.length : 0;
-      nodes.push({ id: 'procedure', kind: 'procedure', title: humanName(r.proc.name) + ' r' + (r.proc.active ? r.proc.active.rev : '—'), sub: r.proc.id + (defs.length ? ' · defaults ' + defs.map((s) => s.name).join(', ') : '') + (others > 1 ? ' · ' + others + ' callers' : ''), target: { program: r.proc.id } });
+      nodes.push({ id: 'procedure', kind: 'procedure', title: humanName(r.proc.name) + ' r' + (r.proc.active ? r.proc.active.rev : '—'), sub: r.proc.id + (defs.length ? ' · defaults ' + defs.map((s) => s.name).join(', ') : '') + (others > 1 ? ' · ' + others + ' callers' : ''), name: humanName(r.proc.name), trail: 'r' + (r.proc.active ? r.proc.active.rev : '—'), target: { program: r.proc.id } });
     } else if (r.program.kind !== 'binding') {
-      nodes.push({ id: 'procedure', kind: 'procedure', title: humanName(r.program.name) + ' r' + (r.program.active ? r.program.active.rev : '—'), sub: r.program.id + ' · ' + r.program.kind, target: { program: r.program.id } });
+      nodes.push({ id: 'procedure', kind: 'procedure', title: humanName(r.program.name) + ' r' + (r.program.active ? r.program.active.rev : '—'), sub: r.program.id + ' · ' + r.program.kind, name: humanName(r.program.name), trail: 'r' + (r.program.active ? r.program.active.rev : '—'), target: { program: r.program.id } });
     }
     const subject = r.proc || r.program;
     const run = subject ? latestRun(subject.id, r.binding ? r.binding.id : null) : null;
     nodes.push(run
-      ? { id: 'run', kind: 'run', title: 'Run ' + run.id, sub: run.status + (Number.isFinite(run.started) ? ' · ' + OPS.clock.fmt(run.started) : ''), target: { run: run.id } }
-      : { id: 'run', kind: 'run', title: 'No run yet', sub: 'Nothing started from this path', target: null, pending: true });
+      ? { id: 'run', kind: 'run', title: 'Run ' + run.id, sub: run.status + (Number.isFinite(run.started) ? ' · ' + OPS.clock.fmt(run.started) : ''), name: run.id + (Number.isFinite(run.started) ? ' · ' + OPS.clock.fmt(run.started) : ''), trail: String(run.status || ''), target: { run: run.id } }
+      : { id: 'run', kind: 'run', title: 'No run yet', sub: 'Nothing started from this path', name: 'No run yet', trail: '', target: null, pending: true });
     if (run) {
       const ids = (run.ops || []).slice();
       const ops = ids.map((id) => safe(() => OPS.op.get(id), null)).filter(Boolean);
       nodes.push(ids.length
-        ? { id: 'order', kind: 'order', title: 'Work ' + ids[0], sub: ops.length ? ops[0].status + (ops[0].member ? ' · ' + ops[0].member : '') : 'recorded', target: { view: 'work' } }
-        : { id: 'order', kind: 'order', title: 'No physical work', sub: 'This run issued no equipment operation', target: null, pending: true });
-      if (ids.length) nodes.push({ id: 'jobs', kind: 'jobs', title: ids.length + (ids.length > 1 ? ' execution jobs' : ' execution job'), sub: ops.map((o) => o.id + ' ' + o.status).slice(0, 3).join(', '), target: { view: 'work' } });
+        ? { id: 'order', kind: 'order', title: 'Work ' + ids[0], sub: ops.length ? ops[0].status + (ops[0].member ? ' · ' + ops[0].member : '') : 'recorded', name: ids[0] + (ops.length && ops[0].member ? ' · ' + ops[0].member : ''), trail: ops.length ? String(ops[0].status || '') : 'recorded', target: { view: 'work' } }
+        : { id: 'order', kind: 'order', title: 'No physical work', sub: 'This run issued no equipment operation', name: 'No physical work', trail: '', target: null, pending: true });
+      if (ids.length) nodes.push({ id: 'jobs', kind: 'jobs', title: ids.length + (ids.length > 1 ? ' execution jobs' : ' execution job'), sub: ops.map((o) => o.id + ' ' + o.status).slice(0, 3).join(', '), name: ops.map((o) => o.id + ' ' + o.status).slice(0, 3).join(', ') || ids.length + ' recorded', trail: String(ids.length), target: { view: 'work' } });
     }
     return { nodes, resolved: r };
   }
@@ -323,41 +323,14 @@ window.__halcyonFile = "87a-ops-progui.js";
     for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.appendChild(typeof k === 'string' || typeof k === 'number' ? document.createTextNode(String(k)) : k);
     return e;
   }
+  // Note: G20 tokens only (OPS.grid supplies rows and panels); this template only sizes the Pick list and the read-only source.
   const CSS = `
-  #ops-ws .pg-search { width: 100%; margin-bottom: 6px; }
-  #ops-ws .pg-grp { margin: 10px 0 2px; padding: 0 9px; font-weight: 600; font-size: var(--t-meta, 13px); color: #69737c; }
-  #ops-ws .pglist .lst .it { padding: 6px 9px; }
-  #ops-ws .pg-name { font-size: var(--t-body, 16px); line-height: 1.3; overflow-wrap: anywhere; }
-  #ops-ws .pg-meta { font-size: var(--t-meta, 13px); color: #69737c; overflow-wrap: anywhere; }
-  #ops-ws .pg-new { display: flex; gap: 6px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
-  #ops-ws .pg-new input { flex: 1 1 100px; min-width: 0; }
-  #ops-ws .pg-start { margin: 0 0 6px; font-size: var(--t-body, 16px); line-height: 1.4; overflow-wrap: anywhere; }
-  #ops-ws .pg-chain { display: flex; flex-wrap: wrap; gap: 6px 2px; align-items: stretch; margin: 4px 0 6px; }
-  #ops-ws .pg-arrow { align-self: center; color: #69737c; padding: 0 2px; }
-  #ops-ws button.pg-node { text-align: left; font: inherit; font-size: var(--t-meta, 13px); line-height: 1.3; padding: 4px 8px; background: #fff; color: #1b2127; border: 1px solid rgba(27,33,39,0.22); border-radius: 2px; cursor: pointer; min-width: 0; max-width: 100%; overflow-wrap: anywhere; letter-spacing: normal; text-transform: none; }
-  #ops-ws button.pg-node b { display: block; font-weight: 600; font-size: var(--t-meta, 13px); }
-  #ops-ws button.pg-node span { display: block; color: #69737c; }
-  #ops-ws button.pg-node.on { box-shadow: inset 0 -3px 0 #ff7a1a; border-color: rgba(255,122,26,0.6); }
-  #ops-ws button.pg-node.pend { border-style: dashed; color: #69737c; }
-  #ops-ws .pg-node.k-control { border-left: 4px solid #2b62b8; } #ops-ws .pg-node.k-binding { border-left: 4px solid #ff7a1a; } #ops-ws .pg-node.k-procedure { border-left: 4px solid #2e6b3a; }
-  #ops-ws .pg-detail { margin: 4px 0 8px; padding: 6px 10px; border: 1px solid rgba(27,33,39,0.12); background: #fff; font-size: var(--t-body, 16px); line-height: 1.4; overflow-wrap: anywhere; }
-  #ops-ws .pg-detail .act { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; align-items: center; }
-  #ops-ws .pg-params { width: 100%; table-layout: auto; }
-  #ops-ws .pg-params td, #ops-ws .pg-params th { overflow-wrap: anywhere; }
-  #ops-ws .pg-params tr.over td:first-child { box-shadow: inset 3px 0 0 #ff7a1a; padding-left: 6px; }
-  #ops-ws .pg-params .draftv { color: #d45f00; }
-  #ops-ws .pg-savebar { position: sticky; top: 0; z-index: 2; background: rgba(240,243,245,0.98); padding: 4px 0 2px; border-bottom: 1px solid rgba(27,33,39,0.12); margin-bottom: 4px; }
-  #ops-ws .pg-savemsg { margin: 4px 0; font-size: var(--t-body, 16px); line-height: 1.4; overflow-wrap: anywhere; }
-  #ops-ws .pg-savemsg.ok { color: #2e6b3a; } #ops-ws .pg-savemsg.invalid, #ops-ws .pg-savemsg.failed { color: #b3261e; }
-  #ops-ws .pg-savemsg b { font-weight: 600; }
-  #ops-ws .pg-savemsg .dim { font-size: var(--t-meta, 13px); }
-  #ops-ws details.pg-others { margin: 2px 0 6px; font-size: var(--t-meta, 13px); }
-  #ops-ws details.pg-others summary { cursor: pointer; }
-  @media (max-width: 800px) {
-    #ops-ws .pg-chain { flex-direction: column; flex-wrap: nowrap; }
-    #ops-ws .pg-arrow { transform: rotate(90deg); align-self: flex-start; padding-left: 12px; }
-    #ops-ws button.pg-node { width: 100%; }
-  }
+  #ops-ws .pg-pick .og-list { max-height: 240px; }
+  #ops-ws .pg-search { width: 100%; }
+  #ops-ws .pg-new { display: flex; gap: 8px; align-items: center; }
+  #ops-ws .pg-new input { flex: 1 1 160px; min-width: 0; }
+  #ops-ws .pg-nodes, #ops-ws .pg-detail, #ops-ws .pg-diags, #ops-ws .pg-cons { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+  #ops-ws .pg-src .code.ro { height: 150px; }
   `;
   function ensureCss() {
     if (document.getElementById('ops-progui-css')) return;
@@ -367,84 +340,89 @@ window.__halcyonFile = "87a-ops-progui.js";
     document.head.appendChild(st);
   }
   const GROUP_NAME = Object.fromEntries(PG.groups);
+  const KIND_LABEL = { control: 'Control', trigger: 'Trigger', binding: 'Binding', procedure: 'Procedure', run: 'Run', order: 'Work order', jobs: 'Jobs' };
+  const btn = (label, fn, a) => el('button', Object.assign({ class: 'b', type: 'button', onclick: fn }, a || {}), label);
+  const chainSig = (ch) => JSON.stringify(ch.nodes.map((n) => [n.id, n.name, n.trail]));
+  // Note: one panel of the vertical stack; returns null when it has no rows (OPS.grid rule) and tags it for checks and styles.
+  const panel = (title, rows, cls, o) => OPS.grid.panel(title, rows, Object.assign({ cls }, o || {}));
 
-  // ------------------------------------------------------------ chain nodes and detail
-  function chainEl(ch, selNode, onNode) {
-    const box = el('div', { class: 'pg-chain', 'data-list': 'h', 'data-region': '', role: 'group', 'aria-label': 'Control, binding, procedure, run and work chain', 'data-keep': 'pg-chain' });
-    ch.nodes.forEach((n, i) => {
-      if (i) box.appendChild(el('span', { class: 'pg-arrow', 'aria-hidden': 'true' }, '→'));
-      box.appendChild(el('button', { type: 'button', class: 'pg-node k-' + n.kind + (n.id === selNode ? ' on' : '') + (n.pending ? ' pend' : ''), 'data-item': '', 'data-k': 'node:' + n.id, tabindex: '-1', 'aria-pressed': n.id === selNode ? 'true' : 'false', title: n.title, onclick: () => onNode(n) },
-        el('b', null, n.title), n.sub ? el('span', null, n.sub) : null));
-    });
-    return box;
-  }
-  const chainSig = (ch) => JSON.stringify(ch.nodes.map((n) => [n.id, n.title, n.sub]));
-  function paramEl(pt, ctxLabel) {
-    const wrap = el('div', { 'data-fk': 'params' });
-    if (!pt) return wrap;
-    wrap.appendChild(el('h4', null, 'Effective operands'));
-    wrap.appendChild(el('div', { class: 'dim', style: 'margin-bottom:3px' }, ctxLabel));
-    const head = ['Operand', 'Effective value', 'Source', 'Procedure default'];
-    if (pt.draft) head.push('Unsaved draft');
-    const tbl = el('table', { class: 'pg-params' }, el('tr', null, head.map((h) => el('th', null, h))));
+  // Note: effective operands as rows: lead operand, body value, trail source; override note and unsaved draft values are indented rows below.
+  function paramPanel(pt, ctxLabel) {
+    const G = OPS.grid;
+    if (!pt) return null;
+    const rows = [G.note(ctxLabel)];
     for (const r of pt.rows) {
-      const src = r.source + (r.note ? ' — ' + r.note : '');
-      const tr = el('tr', { class: r.overridden ? 'over' : '' }, el('td', null, r.name), el('td', null, r.value === null ? '—' : r.value), el('td', null, src), el('td', null, r.procDefault === null ? '—' : r.procDefault));
-      if (pt.draft) tr.appendChild(el('td', { class: 'draftv' }, r.draft !== undefined ? 'would be ' + r.draft : r.draftDefault !== undefined ? 'default would be ' + r.draftDefault : ''));
-      tbl.appendChild(tr);
+      rows.push(G.row(r.name, r.value === null ? '—' : r.value, r.source, { bold: r.overridden ? 'trail' : null }));
+      const sub = [r.note, r.procDefault === null ? null : 'procedure default ' + r.procDefault].filter(Boolean).join(' · ');
+      if (sub) rows.push(G.row('', sub, '', { indent: 1, muted: true }));
+      if (r.draft !== undefined || r.draftDefault !== undefined) rows.push(G.row('Unsaved draft', r.draft !== undefined ? 'would be ' + r.draft : 'default would be ' + r.draftDefault, '', { indent: 1, bold: 'lead' }));
     }
-    wrap.appendChild(tbl);
     for (const a of pt.accepted) {
       const keys = pt.rows.filter((r) => a.args[r.name] !== undefined).map((r) => r.name + ' = ' + a.args[r.name]);
-      if (keys.length) wrap.appendChild(el('div', { class: 'dim' }, 'Accepted by active ' + a.run + ' (' + a.status + '): ' + keys.join(', ') + '. Saving does not change it.'));
+      if (keys.length) rows.push(G.note('Accepted by active ' + a.run + ' (' + a.status + '): ' + keys.join(', ') + '. Saving does not change it.'));
     }
-    return wrap;
+    return panel('Effective operands', rows, 'pg-ops');
   }
-  function saveEl(sv) {
-    const box = el('div', { class: 'pg-savemsg' + (sv ? ' ' + sv.kind : ''), role: 'status', 'data-fk': 'save-msg' });
-    if (!sv) return box;
-    box.appendChild(el('b', null, sv.text));
-    if (sv.detail) box.appendChild(el('div', { class: 'dim' }, sv.detail));
-    if (sv.others && sv.others.length) box.appendChild(el('details', { class: 'pg-others' }, el('summary', null, 'Other starts (' + sv.others.length + ')'), sv.others.map((o) => el('div', null, o.text))));
-    return box;
+  // Note: the Save result rows: exact message (bold), the kept revision, then other starts, one row each.
+  function savePanel(sv, msg) {
+    const G = OPS.grid;
+    const rows = [];
+    if (sv) {
+      rows.push(G.row('Save', sv.text, sv.rev !== null && sv.rev !== undefined ? 'r' + sv.rev : '', { bold: 'body' }));
+      if (sv.detail) rows.push(G.row('', sv.detail, '', { muted: true }));
+      (sv.others || []).forEach((o, i) => rows.push(G.row(i ? '' : 'Other starts', o.text, '')));
+    } else if (msg) rows.push(G.row('Result', msg, '', { bold: 'body' }));
+    const p = panel('Save result', rows, 'pg-save');
+    if (p) { p.setAttribute('data-fk', 'save-msg'); p.setAttribute('role', 'status'); }
+    return p;
+  }
+  // Note: the newest run of a program: a Latest run panel with the trace jump, then the console's trace panels (traceBlock).
+  function runPanels(X, t, r, n, openRun) {
+    const G = OPS.grid;
+    const head = panel('Latest run', [G.row('Run', r.id + (Number.isFinite(r.started) ? ' · started ' + fmtT(r.started) : ''), String(r.status || ''), { bold: 'trail' }), n > 1 ? G.note('Newest of ' + n + ' recent runs.') : null, openRun ? G.buttons(btn('Open run trace', () => openRun(r.id))) : null], 'pg-run');
+    return [head, X.traceBlock(r, t.id)];
   }
 
-  // Note: search + grouped vertical program list shared by the Programs views; selKey names the selected row in the terminal's selection state.
-  function railList(X, t, sel, selKey, onPick) {
-    const rail = el('div', { class: 'pglist', 'data-keep': 'pg-rail' });
+  // Note: Pick panel shared by the Programs views: search, then a grouped vertical list (human name first, id and revision second); selKey names the selected row.
+  function railList(X, t, sel, selKey, onPick, opts) {
+    const G = OPS.grid;
+    opts = opts || {};
     const q = el('input', { type: 'text', class: 'pg-search', placeholder: 'Search name, equipment, control or ID', spellcheck: 'false', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'data-region': '', 'data-fk': 'pg-search', 'aria-label': 'Search programs', value: sel.pq || '' });
-    const lst = el('div', { class: 'lst', 'data-list': '', 'data-region': '', role: 'listbox', 'aria-label': 'Programs' });
+    const lst = G.list([], { keep: 'pg-rail', label: 'Programs' });
     const drawList = () => {
       sel.pq = q.value;
       const rs = PG.rows(t.id, q.value);
       lst.innerHTML = '';
       let g = null;
       for (const r of rs) {
-        if (r.group !== g) { g = r.group; lst.appendChild(el('div', { class: 'pg-grp', role: 'presentation' }, GROUP_NAME[g])); }
+        if (r.group !== g) { g = r.group; lst.appendChild(G.title(GROUP_NAME[g])); }
         const on = r.id === sel[selKey];
-        lst.appendChild(el('div', { class: 'it' + (on ? ' on' : ''), 'data-item': '', 'data-opens': '', 'data-k': 'pg:' + r.id, 'data-autofocus': on ? '' : null, tabindex: '-1', role: 'option', 'aria-selected': on ? 'true' : 'false', onclick: () => onPick(r.id) },
-          el('div', { class: 'pg-name' }, r.name, r.running ? el('span', { class: 'tag' }, 'running') : null),
-          el('div', { class: 'pg-meta' }, r.id + ' \u00b7 r' + (r.rev || '\u2014') + (X.ui.buffers.has(r.id) ? ' \u00b7 unsaved' : r.hasDraft ? ' \u00b7 not installed' : ''))));
+        const state = r.running ? 'Running' : X.ui.buffers.has(r.id) ? 'Unsaved' : r.hasDraft ? 'Not installed' : '';
+        const it = G.row(state, el('div', null, el('div', null, r.name), el('div', { class: 'muted' }, r.id)), 'r' + (r.rev || '—'), { item: 'pg:' + r.id, on, opens: true, bold: state ? 'lead' : null, onclick: () => onPick(r.id) });
+        if (on) it.setAttribute('data-autofocus', '');
+        lst.appendChild(it);
       }
-      if (!rs.length) lst.appendChild(el('div', { class: 'dim', style: 'padding:6px 9px' }, q.value ? 'No program matches.' : 'None listed for this console.'));
+      if (!rs.length) lst.appendChild(G.note(q.value ? 'No program matches.' : 'None listed for this console.'));
       X.roveAll();
     };
     q.addEventListener('input', drawList);
-    rail.appendChild(q);
-    rail.appendChild(lst);
     drawList();
-    return { rail, drawList };
+    const rail = panel(opts.title || 'Programs', [q, lst, ...(opts.rows || [])], 'pglist pg-pick');
+    return { rail, drawList, list: lst };
   }
 
   // ------------------------------------------------------------ the Programs view (programming terminals)
   // Note: X = the host console's internals (87-ops-ui.js passes them per call): S, ui, stashEditor, codeView, traceBlock, busy, prog, lang, runs, unavailable, fmtDiag, switchView, roveAll, focusEl, K.
+  // Note: one vertical stack, top to bottom (G20): Pick, Starts from, Effective operands, Source, Actions, Save result, Latest run.
   function editor(main, t, full, X) {
     const P = X.prog();
+    const G = OPS.grid;
     if (!full) { if (X.ui.editor && X.ui.editor.side && !X.busy()) X.ui.editor.side(); return; }
+    if (!G) return X.unavailable(main, 'terminal grid not loaded');
     ensureCss();
     const keepTop = main.scrollTop;
-    const prevRail = main.querySelector('.pglist');
-    const railTop = prevRail ? prevRail.scrollTop : 0;
+    const prevList = main.querySelector('.pg-pick [data-list]');
+    const listTop = prevList ? prevList.scrollTop : 0;
     main.innerHTML = '';
     if (!P) return X.unavailable(main, 'controller unavailable · procedure store not responding');
     const sel = X.S(t.id);
@@ -463,8 +441,7 @@ window.__halcyonFile = "87a-ops-progui.js";
       refocus(had);
     };
 
-    // -- left rail: search + grouped vertical list + new procedure
-    const { rail } = railList(X, t, sel, 'prog', (id) => pick(id));
+    // -- Pick: search, grouped list, new procedure
     const nn = el('input', { type: 'text', placeholder: 'new_procedure_name', spellcheck: 'false', autocomplete: 'off', 'data-fk': 'newproc', 'data-sk': 'n', 'data-sl': 'NEW PROC', 'aria-label': 'New procedure name' });
     const create = () => {
       const name = nn.value.trim();
@@ -474,17 +451,14 @@ window.__halcyonFile = "87a-ops-progui.js";
       redraw();
     };
     nn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
-    rail.appendChild(el('div', { class: 'pg-new' }, nn, el('button', { class: 'b', type: 'button', onclick: create }, 'New')));
-
-    // -- right pane
-    const pane = el('div', { class: 'pgmain', 'data-detail': '', 'data-scroll': '', tabindex: '0', 'data-fk': 'pg-pane', 'aria-label': 'Program editor' });
-    const layout = el('div', { class: 'pgsplit' }, rail, pane);
-    main.appendChild(layout);
-    rail.scrollTop = railTop;
+    const { rail, list: railScroller } = railList(X, t, sel, 'prog', (id) => pick(id), { rows: [el('div', { class: 'pg-new' }, nn, btn('New', create))] });
+    const pane = el('div', { class: 'og-stack pg-pane', 'data-detail': '', 'data-scroll': '', tabindex: '0', 'data-fk': 'pg-pane', 'aria-label': 'Program editor' });
+    main.appendChild(G.stack(rail, pane));
+    railScroller.scrollTop = listTop;
     X.ui.editor = { progId: null, view: null, side: null };
-    if (!sel.prog) { pane.appendChild(el('div', { class: 'card dim' }, 'Select a program.')); return; }
+    if (!sel.prog) { pane.appendChild(panel(null, G.note('Select a program.'), 'pg-none')); return; }
     const pg = safe(() => P.get(sel.prog), null);
-    if (!pg) { pane.appendChild(el('div', { class: 'card dim' }, 'Procedure record unavailable.')); return; }
+    if (!pg) { pane.appendChild(panel(null, G.note('Procedure record unavailable.'), 'pg-none')); return; }
     const activeText = pg.active ? pg.active.text || '' : '';
     // Note: three editor states (spec G2): installed source, unsaved edits, and a kept draft that Save refused.
     const kept = pg.draft && pg.draft.text !== activeText ? pg.draft : null;
@@ -500,9 +474,9 @@ window.__halcyonFile = "87a-ops-progui.js";
     const res = () => PG.resolve(pg.id, { bindingId: sel.bind, controlId: sel.pgctl });
     const chainNow = () => PG.chain(pg.id, { bindingId: sel.bind, controlId: sel.pgctl });
 
-    // -- start control line
-    const r0 = res();
-    const startLine = el('div', { class: 'pg-start', 'data-fk': 'start-control' });
+    // -- Starts from: start control line, one row per node (control, binding, procedure, run, work order), node detail rows
+    const startLine = G.note('');
+    startLine.setAttribute('data-fk', 'start-control');
     const drawStart = () => {
       const r = res();
       const txt = r && r.control ? PG.startControlText(r.control.id, t.id) : null;
@@ -510,117 +484,125 @@ window.__halcyonFile = "87a-ops-progui.js";
       startLine.textContent = txt || (auto ? 'Starts from: ' + auto.text : r && r.starts.length ? 'Started by another program' : 'No start configured');
     };
     drawStart();
-    pane.appendChild(startLine);
-    // Note: Save, status and its message stay at the top of the pane while the pane scrolls (spec G2).
-    const saveBar = el('div', { class: 'pg-savebar' });
-    pane.appendChild(saveBar);
-
-    // -- chain, node detail, parameter table
     const ch0 = chainNow();
     // Note: a program opened from elsewhere (Work, Controls) lands on its default node unless the opener named one.
     if (sel.nodeFor !== sel.prog) { sel.node = sel.nodeSet === sel.prog ? sel.node : null; sel.nodeFor = sel.prog; }
     const nodeIds = ch0 ? ch0.nodes.map((n) => n.id) : [];
     const defaultNode = () => (pg.kind === 'binding' ? (nodeIds.includes('control') ? 'control' : 'binding') : nodeIds.includes('control') ? 'control' : nodeIds.includes('procedure') ? 'procedure' : nodeIds[0]);
     if (!sel.node || !nodeIds.includes(sel.node)) sel.node = defaultNode();
-    const chainBox = el('div');
+    const nodesBox = el('div', { class: 'pg-nodes', 'data-list': '', 'data-region': '', role: 'listbox', 'aria-label': 'Starts from: control, binding, procedure, run and work', 'data-keep': 'pg-starts' });
     const detail = el('div', { class: 'pg-detail', 'data-fk': 'node-detail' });
-    const paramBox = el('div');
     const openRun = (id) => { sel.run = id; X.switchView('runs', { detail: true }); };
-    const drawChain = () => {
-      const ch = chainNow();
-      chainBox.innerHTML = '';
-      if (ch) chainBox.appendChild(chainEl(ch, sel.node, (n) => {
-        if ((n.kind === 'binding' || n.kind === 'procedure') && n.target && n.target.program && n.target.program !== pg.id) { pick(n.target.program, n.kind); return; }
-        sel.node = n.id; drawChain(); drawDetail();
-      }));
-      chainBox.dataset.sig = ch ? chainSig(ch) : '';
-      X.roveAll();
+    const onNode = (n) => {
+      if ((n.kind === 'binding' || n.kind === 'procedure') && n.target && n.target.program && n.target.program !== pg.id) { pick(n.target.program, n.kind); return; }
+      sel.node = n.id; drawChain(); drawDetail();
     };
-    const btn = (label, fn) => el('button', { class: 'b', type: 'button', onclick: fn }, label);
+    function drawChain() {
+      const ch = chainNow();
+      nodesBox.innerHTML = '';
+      if (ch) for (const n of ch.nodes) nodesBox.appendChild(G.row(KIND_LABEL[n.kind] || n.kind, n.name || n.title, n.trail || '', { item: 'node:' + n.id, on: n.id === sel.node, bold: n.id === sel.node ? 'body' : null, muted: n.pending ? 'body' : null, tip: n.sub || null, onclick: () => onNode(n) }));
+      nodesBox.dataset.sig = ch ? chainSig(ch) : '';
+      X.roveAll();
+    }
+    const R = (lead, body, trail, o) => G.row(lead, body, trail || '', o);
     function drawDetail() {
       const ch = chainNow();
       const n = ch ? ch.nodes.find((x) => x.id === sel.node) : null;
       detail.innerHTML = '';
       if (!n) return;
       const r = ch.resolved;
+      const add = (...xs) => { for (const x of xs) if (x) detail.appendChild(x); };
       if (n.kind === 'control') {
         const c = r.control;
         const rec = c ? K.controlRecord(c.id) : null;
-        detail.appendChild(el('div', null, el('b', null, c ? c.human : n.title), c && c.place ? el('span', { class: 'dim' }, ' · ' + c.place + (c.area ? ' · ' + c.area : '')) : null));
+        if (c && c.place) add(R('Place', c.place + (c.area ? ' · ' + c.area : '')));
         const stt = c && OPS.panelControls && OPS.panelControls.status ? safe(() => OPS.panelControls.status(c.id), null) : null;
-        if (stt) detail.appendChild(el('div', { 'data-fk': 'ctl-status', role: 'status' }, 'Status: ' + stt.text));
-        detail.appendChild(el('div', { class: 'dim' }, 'Selecting a control does not press it.'));
-        if (stt && stt.state !== 'ready') detail.appendChild(el('div', { class: 'act' }, btn('Open Work', () => { if (OPS.panelControls.acknowledgeView) safe(() => OPS.panelControls.acknowledgeView(c.id)); X.switchView('work'); })));
+        if (stt) { const s = R('Status', stt.text, '', { bold: 'body' }); s.setAttribute('data-fk', 'ctl-status'); s.setAttribute('role', 'status'); add(s); }
+        add(G.note('Selecting a control does not press it.'));
+        if (stt && stt.state !== 'ready') add(G.buttons(btn('Open Work', () => { if (OPS.panelControls.acknowledgeView) safe(() => OPS.panelControls.acknowledgeView(c.id)); X.switchView('work'); })));
         const bs = rec ? rec.bindings.filter((b) => b.program) : [];
-        if (!bs.length) detail.appendChild(el('div', null, 'No binding installed · operating it starts nothing.'));
+        if (!bs.length) add(G.note('No binding installed · operating it starts nothing.'));
         for (const b of bs) {
           const tgt = b.entry || '';
-          detail.appendChild(el('div', null, b.program + ' r' + (b.rev || '—') + ' → ' + tgt + (b.repeat ? ' · repeat ' + b.repeat : '')));
-          detail.appendChild(el('div', { class: 'act' }, btn('Edit control binding', () => pick(b.program, 'binding', c ? c.id : null)), tgt ? btn('Inspect procedure', () => pick(tgt, 'procedure', c ? c.id : null)) : null));
+          add(R('Binding', b.program + (tgt ? ' runs ' + tgt : '') + (b.repeat ? ' · repeat ' + b.repeat : ''), 'r' + (b.rev || '—')));
+          add(G.buttons(btn('Edit control binding', () => pick(b.program, 'binding', c ? c.id : null)), tgt ? btn('Inspect procedure', () => pick(tgt, 'procedure', c ? c.id : null)) : null));
         }
       } else if (n.kind === 'binding') {
         const bv = r.bindingView;
-        detail.appendChild(el('div', null, el('b', null, r.binding.id + ' r' + (r.binding.active ? r.binding.active.rev : '—')), el('span', { class: 'dim' }, ' · ' + (bv ? (bv.source + ' ' + bv.event + ' → ' + (bv.targetName || bv.target || '?') + (bv.repeat ? ' · repeat ' + bv.repeat : '')) : ''))));
-        detail.appendChild(el('div', { class: 'dim' }, 'Picks the procedure and supplies its values.'));
+        add(R('Binding', r.binding.id, 'r' + (r.binding.active ? r.binding.active.rev : '—'), { bold: 'body' }));
+        if (bv) add(R('Event', bv.source + ' ' + bv.event, bv.repeat ? 'repeat ' + bv.repeat : ''), R('Runs', bv.targetName || bv.target || '?'));
+        add(G.note('Picks the procedure and supplies its values.'));
         if ((r.entries || []).length > 1) {
-          detail.appendChild(el('div', null, 'Controls handled by this program (' + r.entries.length + ')'));
-          for (const e of r.entries) { const ci = PG.controlInfo(e.source); detail.appendChild(el('div', { class: 'act' }, el('span', null, (ci ? ci.human : e.source + ' ' + e.event) + (e.operands && e.operands.length ? ' · ' + e.operands.map((o) => o.name + '=' + o.value).join(', ') : '')), btn(e.source === (bv && bv.source) ? 'Shown' : 'Show operands', () => { X.stashEditor(); sel.pgctl = e.source; sel.node = 'binding'; redraw(); }))); }
+          add(R('Controls', r.entries.length + ' handled by this program'));
+          for (const e of r.entries) { const ci = PG.controlInfo(e.source); add(R('', (ci ? ci.human : e.source + ' ' + e.event) + (e.operands && e.operands.length ? ' · ' + e.operands.map((o) => o.name + '=' + o.value).join(', ') : ''), btn(e.source === (bv && bv.source) ? 'Shown' : 'Show operands', () => { X.stashEditor(); sel.pgctl = e.source; sel.node = 'binding'; redraw(); }))); }
         }
-        if (r.proc) detail.appendChild(el('div', { class: 'act' }, btn('Inspect procedure', () => pick(r.proc.id, 'procedure'))));
+        if (r.proc) add(G.buttons(btn('Inspect procedure', () => pick(r.proc.id, 'procedure'))));
       } else if (n.kind === 'procedure') {
         const pr = r.proc || r.program;
-        detail.appendChild(el('div', null, el('b', null, pr.id + ' r' + (pr.active ? pr.active.rev : '—')), el('span', { class: 'dim' }, ' · ' + pr.kind + ' · host ' + (pr.host || '—'))));
-        detail.appendChild(el('div', { class: 'dim' }, pr.kind !== 'procedure' ? 'This program starts itself from its own trigger.' : 'Holds the steps and default values. A binding value wins.'));
+        add(R('Procedure', pr.id, 'r' + (pr.active ? pr.active.rev : '—'), { bold: 'body' }), R('Kind', pr.kind, ''), R('Host', pr.host || '—'));
+        add(G.note(pr.kind !== 'procedure' ? 'This program starts itself from its own trigger.' : 'Holds the steps and default values. A binding value wins.'));
         const cs = r.callers;
-        if (cs.length) {
-          detail.appendChild(el('div', null, cs.length > 1 ? 'Installed callers (' + cs.length + ')' : 'Installed caller'));
-          for (const c of cs) detail.appendChild(el('div', { class: 'act' }, el('span', null, (c.control ? c.control.human : c.source + ' ' + c.event) + ' via ' + c.id + ' r' + (c.rev || '—')),
-            btn(c.id === (r.binding && r.binding.id) && c.source === (r.bindingView && r.bindingView.source) ? 'Shown' : 'Show operands', () => { X.stashEditor(); sel.bind = c.id; sel.pgctl = c.source; sel.node = 'procedure'; redraw(); }), btn('Edit control binding', () => pick(c.id, 'binding', c.source))));
-        } else detail.appendChild(el('div', null, 'No binding names this procedure.'));
-        const rest = r.starts.filter((s) => s.type !== 'control');
-        if (rest.length) detail.appendChild(el('details', { class: 'pg-others' }, el('summary', null, 'Other starts (' + rest.length + ')'), rest.map((s) => el('div', null, s.text))));
+        if (!cs.length) add(G.note('No binding names this procedure.'));
+        cs.forEach((c, i) => {
+          const shown = c.id === (r.binding && r.binding.id) && c.source === (r.bindingView && r.bindingView.source);
+          add(R(i ? '' : cs.length > 1 ? 'Callers (' + cs.length + ')' : 'Caller', (c.control ? c.control.human : c.source + ' ' + c.event) + ' via ' + c.id, 'r' + (c.rev || '—'), { bold: shown ? 'body' : null }));
+          add(G.buttons(btn(shown ? 'Shown' : 'Show operands', () => { X.stashEditor(); sel.bind = c.id; sel.pgctl = c.source; sel.node = 'procedure'; redraw(); }), btn('Edit control binding', () => pick(c.id, 'binding', c.source))));
+        });
+        r.starts.filter((s) => s.type !== 'control').forEach((s, i) => add(R(i ? '' : 'Other starts', s.text)));
       } else if (n.kind === 'run' || n.kind === 'order' || n.kind === 'jobs') {
-        detail.appendChild(el('div', null, el('b', null, n.title), n.sub ? el('span', { class: 'dim' }, ' · ' + n.sub) : null));
-        if (n.pending) detail.appendChild(el('div', { class: 'dim' }, n.kind === 'run' ? 'Nothing has been started from this path yet.' : 'No physical work was issued.'));
-        if (n.kind === 'run' && n.target && n.target.run) detail.appendChild(el('div', { class: 'act' }, btn('Open run trace', () => openRun(n.target.run))));
-        if ((n.kind === 'order' || n.kind === 'jobs') && n.target) detail.appendChild(el('div', { class: 'act' }, btn('Open Work', () => X.switchView('work'))));
-      } else detail.appendChild(el('div', null, el('b', null, n.title), n.sub ? el('span', { class: 'dim' }, ' · ' + n.sub) : null));
+        add(R(KIND_LABEL[n.kind], n.name || n.title, n.trail || '', { bold: 'body' }));
+        if (n.pending) add(G.note(n.kind === 'run' ? 'Nothing has been started from this path yet.' : 'No physical work was issued.'));
+        if (n.kind === 'run' && n.target && n.target.run) add(G.buttons(btn('Open run trace', () => openRun(n.target.run))));
+        if ((n.kind === 'order' || n.kind === 'jobs') && n.target) add(G.buttons(btn('Open Work', () => X.switchView('work'))));
+      } else add(R(KIND_LABEL[n.kind] || n.kind, n.name || n.title, n.trail || '', { bold: 'body' }));
     }
+    drawChain(); drawDetail();
+    pane.appendChild(panel('Starts from', [startLine, nodesBox, detail], 'pg-starts'));
+
+    // -- Effective operands (rebuilt while the draft changes)
+    const opsHolder = el('div', { class: 'pg-opswrap', 'data-fk': 'params' });
     const drawParams = (text) => {
       const r = res();
-      paramBox.innerHTML = '';
+      opsHolder.innerHTML = '';
       if (!r || !r.proc) return;
       const bind = r.binding;
       const draftOf = (id) => (id === pg.id ? text : X.ui.buffers.has(id) ? X.ui.buffers.get(id) : null);
       const pt = PG.paramTable({ procId: r.proc.id, bindingId: bind ? bind.id : null, source: r.bindingView ? r.bindingView.source : null, draftProc: draftOf(r.proc.id), draftBinding: bind ? draftOf(bind.id) : null });
-      const lab = bind ? 'Binding ' + bind.id + ' r' + (bind.active ? bind.active.rev : '—') + ' → ' + r.proc.id + ' r' + (r.proc.active ? r.proc.active.rev : '—') : 'Procedure defaults only';
-      paramBox.appendChild(paramEl(pt, lab));
+      const lab = bind ? 'Binding ' + bind.id + ' r' + (bind.active ? bind.active.rev : '—') + ' runs ' + r.proc.id + ' r' + (r.proc.active ? r.proc.active.rev : '—') : 'Procedure defaults only';
+      const p = paramPanel(pt, lab);
+      if (p) opsHolder.appendChild(p);
     };
-    drawChain(); drawDetail();
-    pane.appendChild(chainBox);
-    pane.appendChild(detail);
-    pane.appendChild(paramBox);
+    pane.appendChild(opsHolder);
 
-    // -- editor with Save
-    const dirty = el('span', { class: 'dirty' });
+    // -- Source: state row, installed source on demand, draft editor, diagnostics beside it, what Save would do
     const bad = new Set((sel.diags || []).filter((d) => d.line).map((d) => d.line));
-    const cons = el('div', { class: 'cons', 'data-fk': 'consequence', role: 'note', 'aria-label': 'On Save' });
+    const cons = el('div', { class: 'pg-cons', 'data-fk': 'consequence', role: 'note', 'aria-label': 'On Save' });
     let consT = 0;
-    const drawCons = (text) => { cons.innerHTML = ''; cons.appendChild(el('b', null, 'On Save')); for (const l of safe(() => K.consequence(pg.id, text), []) || []) cons.appendChild(el('div', null, l)); };
+    const drawCons = (text) => { cons.innerHTML = ''; (safe(() => K.consequence(pg.id, text), []) || []).forEach((l, i) => cons.appendChild(R(i ? '' : 'On Save', l))); };
     const ed = X.codeView(draftText, { readonly: false, badLines: bad, fk: 'draft', onChange: (v) => { if (v !== savedText) X.ui.buffers.set(pg.id, v); else X.ui.buffers.delete(pg.id); setDirty(); clearTimeout(consT); consT = setTimeout(() => { drawCons(v); drawParams(v); }, 400); } });
-    const stateEl = el('span', { class: 'edstate', 'data-fk': 'edstate', role: 'status' });
+    const stateBody = el('span', { 'data-fk': 'edstate', role: 'status' });
+    const rv = pg.active ? 'r' + pg.active.rev : null;
+    let srcPanel = null;
+    // Note: state is words plus bold; the accent bar marks the Source panel while the draft differs from what is saved.
     function setDirty() {
       const unsaved = ed.ta.value !== savedText;
-      dirty.textContent = unsaved ? '· unsaved edits' : '';
-      const rv = pg.active ? 'r' + pg.active.rev : null;
-      stateEl.className = 'edstate ' + (unsaved ? 'st-unsaved' : kept ? 'st-invalid' : 'st-inst');
-      stateEl.textContent = unsaved ? 'Unsaved draft' + (rv ? ' · Installed ' + rv : '') : kept ? 'Save refused — ' + (rv ? rv + ' remains installed' : 'nothing installed') : 'Installed ' + (rv || '—');
+      stateBody.className = unsaved || kept ? 'bold' : '';
+      stateBody.textContent = unsaved ? 'Unsaved draft' + (rv ? ' · Installed ' + rv : '') : kept ? 'Save refused — ' + (rv ? rv + ' remains installed' : 'nothing installed') + (kept.savedAt !== undefined && kept.savedAt !== null ? ' · draft kept ' + fmtT(kept.savedAt) : '') : 'Installed ' + (rv || '—');
+      if (srcPanel) srcPanel.className = 'og-pn pg-src' + (unsaved ? ' acc' : '');
     }
     const aLbl = 'Installed r' + (pg.active ? pg.active.rev : '—') + ' · ' + (pg.host || 'host') + (pg.active && pg.active.appliedAt !== undefined && pg.active.appliedAt !== null ? ' · since ' + fmtT(pg.active.appliedAt) : '');
     X.ui.editor = { progId: pg.id, view: ed, side: null, base: savedText };
+    const showInst = !!sel.showInstalled;
+    const dl = el('div', { class: 'pg-diags', 'data-list': '', 'data-region': '' });
+    (sel.diags || []).forEach((d, i) => dl.appendChild(R(d.line ? 'Line ' + d.line : d.severity === 'warning' ? 'Warning' : 'Error', X.fmtDiag(d), d.severity === 'warning' ? 'warning' : 'error', { item: 'dg:' + i + ':' + d.code, bold: d.severity === 'warning' ? null : 'lead', onclick: () => { if (d.line) ed.gotoLine(d.line); } })));
+    const iv = showInst ? X.codeView(activeText, { readonly: true, fk: 'active' }) : null;
+    srcPanel = panel('Source', [R('State', stateBody, rv || '—'),
+      G.buttons(btn(showInst ? 'Hide installed source' : 'Show installed source', () => { X.stashEditor(); sel.showInstalled = !showInst; redraw(); }, { 'data-sk': 'f', 'data-sl': showInst ? 'HIDE INSTALLED' : 'SHOW INSTALLED', title: aLbl })),
+      showInst ? G.note(aLbl) : null, iv, ed, dl, cons], 'pg-src');
     setDirty();
     drawCons(draftText);
     drawParams(draftText);
+    pane.appendChild(srcPanel);
     const act = (what) => {
       ed.renumber();
       X.stashEditor();
@@ -637,50 +619,33 @@ window.__halcyonFile = "87a-ops-progui.js";
       redraw();
     };
     X.ui.editor.act = act;
-    saveBar.appendChild(el('div', { class: 'row', style: 'gap: 6px; flex-wrap: wrap; align-items: center', 'data-region': '' },
-      el('button', { class: 'b pri', 'data-act': 'save', 'data-sk': 's', 'data-sl': 'SAVE', onclick: () => act('save') }, 'Save revision'),
-      el('button', { class: 'b', 'data-act': 'copy', 'data-sk': 'c', 'data-sl': 'REVERT DRAFT', 'data-arm': '', onclick: () => act('copy') }, 'Revert draft to installed'),
-      stateEl, dirty));
-    saveBar.appendChild(saveEl(sel.save));
-    if (!sel.save && sel.msg) saveBar.appendChild(el('div', { class: 'pg-savemsg', role: 'status' }, sel.msg));
-    pane.appendChild(cons);
-    // Note: diagnostics sit between the Save row and the editor so a refused Save is visible without scrolling.
-    const dl = el('div', { 'data-list': '', 'data-region': '' });
-    (sel.diags || []).forEach((d, i) => dl.appendChild(el('div', { class: 'diag', 'data-item': '', 'data-k': 'dg:' + i + ':' + d.code, tabindex: '-1', role: 'button', onclick: () => { if (d.line) ed.gotoLine(d.line); } }, X.fmtDiag(d))));
-    pane.appendChild(dl);
-    // Note: installed source is collapsed by default and shown on demand above the draft.
-    const showInst = !!sel.showInstalled;
-    pane.appendChild(el('div', { class: 'row', style: 'gap: 6px; align-items: center; margin-top: 6px', 'data-region': '' },
-      el('b', { style: 'font-weight:600' }, 'Draft' + (kept && kept.savedAt !== undefined && kept.savedAt !== null ? ' · kept ' + fmtT(kept.savedAt) : '')),
-      el('button', { class: 'b', type: 'button', 'data-sk': 'f', 'data-sl': showInst ? 'HIDE INSTALLED' : 'SHOW INSTALLED', title: aLbl, onclick: () => { X.stashEditor(); sel.showInstalled = !showInst; redraw(); } }, showInst ? 'Hide installed source' : 'Show installed source')));
-    if (showInst) {
-      pane.appendChild(el('div', { class: 'dim', style: 'margin-top:4px' }, aLbl));
-      const iv = X.codeView(activeText, { readonly: true, fk: 'active' });
-      iv.style.height = '150px';
-      pane.appendChild(iv);
-    }
-    pane.appendChild(ed);
-    // Note: the latest run of this procedure, refreshed live under the editor.
-    const side = el('div', { tabindex: '0', 'data-scroll': '', 'data-region': '', 'data-fk': 'latest-run', 'aria-label': 'Latest run' });
+    // -- Actions directly under the source, the Save result directly under the actions (G20.2)
+    pane.appendChild(panel(null, el('div', { class: 'og-btns', 'data-region': '' },
+      btn('Save revision', () => act('save'), { class: 'b pri', 'data-act': 'save', 'data-sk': 's', 'data-sl': 'SAVE' }),
+      btn('Revert draft to installed', () => act('copy'), { 'data-act': 'copy', 'data-sk': 'c', 'data-sl': 'REVERT DRAFT', 'data-arm': '' })), 'pg-act'));
+    const sp = savePanel(sel.save, sel.msg);
+    if (sp) pane.appendChild(sp);
+
+    // -- Latest run of this program, refreshed live at the bottom (effect of the start)
+    const side = el('div', { class: 'og-stack pg-runwrap', tabindex: '0', 'data-scroll': '', 'data-region': '', 'data-fk': 'latest-run', 'aria-label': 'Latest run' });
     pane.appendChild(side);
     const drawSide = () => {
-      // Note: live patch: chain and list meta rebuild only when their facts changed and focus is not inside them.
+      // Note: live patch: the Starts-from rows rebuild only when their facts changed and focus is not inside them.
       const ch = chainNow();
-      if (ch && chainBox.dataset.sig !== chainSig(ch) && !chainBox.contains(document.activeElement)) { drawChain(); drawDetail(); }
-      const R = X.runs();
+      if (ch && nodesBox.dataset.sig !== chainSig(ch) && !nodesBox.contains(document.activeElement)) { drawChain(); drawDetail(); }
+      const RR = X.runs();
       side.innerHTML = '';
-      if (!R) return;
-      const rs = (safe(() => R.list({ program: pg.id, limit: 5 }), []) || []).slice().sort((a, b) => (b.started || 0) - (a.started || 0));
+      if (!RR) return;
+      const rs = (safe(() => RR.list({ program: pg.id, limit: 5 }), []) || []).slice().sort((a, b) => (b.started || 0) - (a.started || 0));
       if (!rs.length) return;
-      const cur = safe(() => R.get(rs[0].id), null) || rs[0];
-      side.appendChild(el('h3', { style: 'margin-top: 10px' }, 'Latest run'));
-      side.appendChild(X.traceBlock(cur, t.id));
+      const cur = safe(() => RR.get(rs[0].id), null) || rs[0];
+      for (const x of runPanels(X, t, cur, rs.length, openRun)) if (x) side.appendChild(x);
     };
     drawSide();
     X.ui.editor.side = drawSide;
     main.scrollTop = keepTop;
   }
 
-  OPS.progui.ui = { editor, railList };
+  OPS.progui.ui = { editor, railList, runPanels };
 })();
 } catch (e) { __halcyonFileError("87a-ops-progui.js", e); } }

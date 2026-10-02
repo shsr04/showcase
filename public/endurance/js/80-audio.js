@@ -912,6 +912,8 @@ H.audio = (() => {
       // Note: quiet doors (room doors that open only when approached head-on) sound on door-open, not on door-near.
       on('door-near', (e) => { if (!e.quiet) doorFx(e); });
       on('door-open', doorFx);
+      // Note: G15.4: a closed gate leaf stops a fast walker: a soft metal thud scaled by the cancelled speed.
+      on('door-blocked', (e) => fx('land', { impact: Math.min(4, 1.6 + (e.speed || 0) * 0.15), surface: 'metal' }));
       // Note: X9/X2 zero-g spaces: the glass node rings like a hall, the cupola like a small room, the pod like a cab (other modules may override the hook).
       if (!A.acousticHook) A.acousticHook = () => { const f = H.player && H.player.floating; return !f ? null : f === 'node' ? 'hall' : f === 'cupola' ? 'room' : 'cab'; };
       on('float', (e) => { if (e && !e.from) fx('float', { on: !!e.on }); });

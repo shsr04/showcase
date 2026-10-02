@@ -254,13 +254,14 @@
   <div><b>Shift + Ctrl</b>sprint (or double-tap W)</div>
   <div><b>Space</b>jump</div>
   <div><b>E</b>interact · use a terminal</div>
+  <div><b>Q</b>Ops tablet: list and operate controls (Esc or Q closes it)</div>
   <div><b>W</b>zero-g: push off from a handrail (hold W to climb)</div>
   <div><b>M</b>mute</div>
   <div><b>H</b>toggle this panel</div>
   <div><b>Esc</b>menu (pauses the station) · at a terminal: leave it</div>
   <div class="tracked" style="margin-top:8px">Operations</div>
   <div><b>Ops Centre</b>monitoring, traces, documentation index</div>
-  <div><b>Specialist terminals</b>live code, validate, apply, run</div>
+  <div><b>Specialist terminals</b>write programs and Save (a Save installs a revision; controls start work)</div>
   <div><b>Documentation</b>manuals at their own terminals</div>
   <div><b>Stores</b>stock catalogue, no code needed</div>
   <div><b>Time</b>one minute here is one minute aboard; the run saves itself</div>
@@ -289,6 +290,7 @@
   <button id="t-run" aria-label="Run">Run</button>
   <button id="t-jump" aria-label="Jump">Jump</button>
   <button id="t-use" aria-label="Interact" style="grid-column: 2">Use</button>
+  <button id="t-tablet" aria-label="Ops tablet">Tablet</button>
 </div>
 <button id="touch-menu">Menu</button>
 
@@ -326,6 +328,7 @@
 <script src="js/55-water.js"></script>
 <script src="js/60-elevators.js"></script>
 <script src="js/61-level-lifts.js"></script>
+<script src="js/62-belt-drive.js"></script>
 <script src="js/70-ui.js"></script>
 <script src="js/71-shipmap.js"></script>
 <script src="js/80-audio.js"></script>
@@ -336,6 +339,8 @@
 <script src="js/85-ops-flight.js"></script>
 <script src="js/86-ops-content.js"></script>
 <script src="js/86a-ops-docs.js"></script>
+<script src="js/87h-ops-deps.js"></script>
+<script src="js/87c-ops-grid.js"></script>
 <script src="js/87-ops-ui.js"></script>
 <script src="js/87d-ops-docview.js"></script>
 <script src="js/87w-ops-work.js"></script>
@@ -344,12 +349,15 @@
 <script src="js/87a-ops-progui.js"></script>
 <script src="js/88-ops-save.js"></script>
 <script src="js/89-ops-bind.js"></script>
+<script src="js/89a-ops-belts.js"></script>
 <script src="js/90-ops-cw.js"></script>
 <script src="js/91-ops-fx.js"></script>
 <script src="js/92-ops-damage.js"></script>
 <script src="js/93-ops-dmgfx.js"></script>
 <script src="js/94-ops-campaign.js"></script>
 <script src="js/95-ops-controls.js"></script>
+<script src="js/95a-ops-tablet.js"></script>
+<script src="js/87e-ops-tablet-ui.js"></script>
 <script src="js/96-ops-sim-host.js"></script>
 <script src="js/99-main.js"></script>
 <script src="js/app-finish.js"></script>

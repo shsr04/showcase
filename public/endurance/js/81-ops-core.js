@@ -744,7 +744,7 @@ H.ops = (() => {
     fire(src, event, payload, ctx) {
       const c = ctx || {};
       const ev = { id: 'EV-' + String(++evSeq).padStart(6, '0'), t: clock.t, source: src, event, payload: payload && typeof payload === 'object' ? Object.assign({}, payload) : payload === undefined ? {} : { value: payload }, parent: c.event || null, origin: {}, status: 'delivered', reason: null, delivered: [] };
-      for (const k of ['terminal', 'host', 'program', 'rev', 'run', 'step', 'binding', 'trigger', 'op', 'control', 'local', 'by']) if (c[k] !== undefined && c[k] !== null) ev.origin[k] = c[k];
+      for (const k of ['terminal', 'host', 'program', 'rev', 'run', 'step', 'binding', 'trigger', 'op', 'control', 'local', 'by', 'via', 'remote']) if (c[k] !== undefined && c[k] !== null) ev.origin[k] = c[k];
       const dev = equip.get(src);
       const ctl = dev && dev.control;
       // Note: a registered control only emits the events its interface declares.

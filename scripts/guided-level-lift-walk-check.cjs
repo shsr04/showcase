@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 'use strict';
-// Note: no-browser walk proof for the physical below-deck level lifts (61-level-lifts.js). Usage: node scripts/guided-level-lift-walk-check.cjs [--json] [--mutate=hole|opendoor]. Exit 0 = all PASS, 1 = any FAIL.
+// Note: no-browser walk proof for the physical below-deck level lifts (61-level-lifts.js). Usage: node scripts/guided-level-lift-walk-check.cjs [--json] [--mutate=hole|opendoor|norestore|nocall|nolabels|oldground]. Exit 0 = all PASS, 1 = any FAIL.
 // Note: the real geometry, ops plant and 08-physics capsule run headless (scripts/lib/walkgrid.cjs); cars are posed from the real lift machine, which this check sets directly (hold()) for deterministic stops.
 // Warning: evidence class is simulation + geometric; no render, no browser. The ride (A5) uses the real controller via the cab button.
-// Attention: --mutate=hole removes the 'level-lift-cars' ground and must FAIL; --mutate=opendoor forces the level door collider open and must FAIL A3; --mutate=norestore drops the car re-pose on load and must FAIL A7; --mutate=nocall drops the docked-landing call memory and must FAIL A8; --mutate=nolabels drops the cab stencil text and must FAIL A9.
+// Attention: --mutate=hole removes the 'level-lift-cars' ground and must FAIL; --mutate=opendoor forces the level door collider open and must FAIL A3; --mutate=norestore drops the car re-pose on load and must FAIL A7; --mutate=nocall drops the docked-landing call memory and must FAIL A8; --mutate=nolabels drops the cab stencil text and must FAIL A9; --mutate=oldground restores the old teleport (no attach id, the ring deck wins near the shaft) and must FAIL A7 within the first and last 0.6 m.
 const { boot } = require('./lib/walkgrid.cjs');
 
 const JSON_OUT = process.argv.includes('--json');
 const MUTATE = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
+// Note: an unknown mutant name must not run unmutated and pass (F-routes-9).
+if (MUTATE && !['hole', 'opendoor', 'norestore', 'nocall', 'nolabels', 'oldground'].includes(MUTATE)) { console.error('unknown --mutate=' + MUTATE); process.exit(2); }
 const T0 = Date.now();
 const results = [];
 const record = (id, title, pass, detail = []) => results.push({ id, title, pass: !!pass, detail });
@@ -24,6 +26,7 @@ async function main() {
   if (MUTATE === 'hole') H.phys.removeGround('level-lift-cars');
   if (MUTATE === 'nocall') for (const l of H.opsBind.lifts) if (l.level) Object.defineProperty(l, 'hereCall', { get: () => -Infinity, set() {} });
   if (MUTATE === 'nolabels') H.ringKit.text = () => {};
+  if (MUTATE === 'oldground') { const tp = P.teleport; P.teleport = (pos, look) => tp(pos, look); }
   if (MUTATE === 'opendoor') for (const d of H.phys.doors) if (/^level-lift-.*-level$/.test(d.id)) d.isOpen = () => true;
 
   // ---------------------------------------------------------------- machine fixtures
@@ -214,43 +217,60 @@ async function main() {
     record('A6.' + row.id, 'stairs from deck head (u -9.4) down to the landing (u 12), car doors closed', ok, ok ? [] : [r.why, 'end=' + JSON.stringify(c) + ' grounded=' + P.grounded]);
   }
 
-  // ---------------------------------------------------------------- A7 RR-1: save mid-ride, restore, rider resumes aboard the moving car
+  // ---------------------------------------------------------------- A7 RR-1: save at ride progress p (both directions, whole ride incl. first and last EDGE m), restore, rider resumes aboard the moving car
+  // Note: save points per ride as distance travelled: the first and last EDGE m (C-033 AC4, E-035) plus the middle; same table for all lifts and both directions.
+  const EDGE = 0.6, SAVE_P = [0.05, 0.2, 0.4, 0.55, null, D - 0.55, D - 0.4, D - 0.2, D - 0.05].map((p) => (p === null ? D / 2 : p));
   for (const { row, key, sh } of rows) {
     const bad = [], L = mach(key), aid = 'platform-level-' + row.id;
-    hold = park(key, 'deck'); hold();
-    W.place(cabPt(sh, R), 0);
-    hold = null;
-    for (let i = 0; i < 30; i++) W.frame(1 / 60, false);
-    H.opsBind.lift.press('transport.' + key + '.cab.button_level', { by: 'player' });
-    let moving = false;
-    for (let f = 0; f < 60 * 60 && !moving; f++) { W.frame(1 / 60, false); if (L.m.x > 4 && L.m.v > 0.8) moving = true; }
-    if (!moving) bad.push('car never reached mid-ride speed: x=' + f2(L.m.x) + ' v=' + f2(L.m.v));
-    const lsave = H.opsBind.lift.save(), pose = H.phys.poseState();
-    if (!pose.platform || pose.platform.id !== aid) bad.push('saved pose is not attached to ' + aid + ': ' + JSON.stringify(pose.platform));
-    const xSaved = L.m.x;
-    // Note: a fresh boot: machine docked at the deck with closed doors, the player elsewhere; then the save is loaded and the pose restored (as 99-main placeStart does).
-    Object.assign(L.m, { x: 0, v: 0, a: 0, tq: 0, brake: 1, door: 0, ring: 0, hub: 0 }); Object.assign(L.m.cmd, { door: 'close', brake: 'applied', torque: 0 }); L.target = 'none'; H.levelLifts.poseNow();
-    W.place({ s: sh.sCab - 30, y: sh.yc, rho: R }, 0);
-    for (let i = 0; i < 5; i++) W.frame(1 / 60, false);
-    // Note: the norestore mutant blinds the car re-pose only while the save loads (the other fixtures need poseNow).
-    const poseKeep = H.levelLifts.poseNow;
-    if (MUTATE === 'norestore') H.levelLifts.poseNow = () => {};
-    H.opsBind.lift.load(lsave);
-    H.levelLifts.poseNow = poseKeep;
-    const why = H.phys.restorePose(pose);
-    if (why) bad.push('restorePose: ' + why);
-    if (P.attached !== aid) bad.push('not attached to ' + aid + ' after restore (attached=' + P.attached + ')');
-    if (Math.abs(L.m.x - xSaved) > 0.05) bad.push('machine x ' + f2(L.m.x) + ' vs saved ' + f2(xSaved));
-    for (let i = 0; i < 120; i++) W.frame(1 / 60, false);
-    const g = H.levelLifts.get(key);
-    if (P.attached !== aid || !P.grounded || Math.abs(W.cur().rho - g.cabRho) > 0.05) bad.push('2 s after restore: attached=' + P.attached + ' grounded=' + P.grounded + ' rho ' + f2(W.cur().rho) + ' vs car ' + f2(g.cabRho));
-    // Note: the ride must still finish: the rider arrives at the level with the doors open.
-    let docked = false;
-    for (let f = 0; f < 60 * 150 && !docked; f++) { W.frame(1 / 60, false); const h = H.levelLifts.get(key); if (h.at === 'level' && h.state === 'docked' && h.door > 0.9) docked = true; }
-    // Note: a docked car no longer carries the rider (attach follows the riding state), so the rider must stand on the cab floor.
-    for (let i = 0; i < 30; i++) W.frame(1 / 60, false);
-    if (!docked || !P.grounded || !nearCab(sh, RL)) bad.push('ride after restore did not finish on the cab floor at the level: docked=' + docked + ' grounded=' + P.grounded + ' at ' + JSON.stringify(W.cur()));
-    record('A7.' + row.id, 'RR-1: save mid-ride, restore: restorePose is valid, rider aboard the moving car, ride finishes at the level', !bad.length, bad);
+    let n = 0;
+    for (const dir of ['down', 'up']) {
+      const startAt = dir === 'down' ? 'deck' : 'level', endAt = dir === 'down' ? 'level' : 'deck';
+      const rhoS = dir === 'down' ? R : RL, rhoE = dir === 'down' ? RL : R;
+      const prog = () => (dir === 'down' ? L.m.x : D - L.m.x);
+      hold = park(key, startAt); hold();
+      W.place(cabPt(sh, rhoS), 0);
+      hold = null;
+      for (let i = 0; i < 30; i++) W.frame(1 / 60, false);
+      H.opsBind.lift.press('transport.' + key + '.cab.button_' + (dir === 'down' ? 'level' : 'deck'), { by: 'player' });
+      // Note: one ride, a snapshot (machine save and pose) at the first frame at or past each save point.
+      const snaps = [];
+      for (let f = 0, k = 0; f < 60 * 80 && k < SAVE_P.length; f++) {
+        W.frame(1 / 60, false);
+        if (prog() >= SAVE_P[k]) snaps.push({ p: SAVE_P[k], lsave: H.opsBind.lift.save(), pose: H.phys.poseState(), x: L.m.x, v: L.m.v, st: H.levelLifts.get(key).state }), k++;
+      }
+      if (snaps.length !== SAVE_P.length) bad.push(dir + ': ride reached only ' + snaps.length + ' of ' + SAVE_P.length + ' save points (x=' + f2(L.m.x) + ')');
+      for (const sn of snaps) {
+        n++;
+        const tag = dir + ' p=' + f2(sn.p) + ' (x ' + f2(sn.x) + ' v ' + f2(sn.v) + '): ', mark = bad.length;
+        const riding = sn.st === 'riding';
+        if (riding && (!sn.pose.platform || sn.pose.platform.id !== aid)) bad.push(tag + 'saved pose is not attached to ' + aid + ': ' + JSON.stringify(sn.pose.platform));
+        // Note: a fresh boot: machine docked at the deck with closed doors, the player elsewhere; then the save is loaded and the pose restored (as 99-main placeStart does).
+        hold = null;
+        Object.assign(L.m, { x: 0, v: 0, a: 0, tq: 0, brake: 1, door: 0, ring: 0, hub: 0 }); Object.assign(L.m.cmd, { door: 'close', brake: 'applied', torque: 0 }); L.target = 'none'; H.levelLifts.poseNow();
+        W.place({ s: sh.sCab - 30, y: sh.yc, rho: R }, 0);
+        for (let i = 0; i < 5; i++) W.frame(1 / 60, false);
+        // Note: the norestore mutant blinds the car re-pose only while the save loads (the other fixtures need poseNow).
+        const poseKeep = H.levelLifts.poseNow;
+        if (MUTATE === 'norestore') H.levelLifts.poseNow = () => {};
+        H.opsBind.lift.load(sn.lsave);
+        H.levelLifts.poseNow = poseKeep;
+        const why = H.phys.restorePose(sn.pose);
+        if (why) bad.push(tag + 'restorePose: ' + why);
+        if (riding && P.attached !== aid) bad.push(tag + 'not attached to ' + aid + ' after restore (attached=' + P.attached + ')');
+        if (Math.abs(L.m.x - sn.x) > 0.05) bad.push(tag + 'machine x ' + f2(L.m.x) + ' vs saved ' + f2(sn.x));
+        const rhoNow = () => W.cur().rho, carRho = () => H.levelLifts.get(key).cabRho;
+        for (let i = 0; i < 120; i++) W.frame(1 / 60, false);
+        if ((H.levelLifts.get(key).state === 'riding' && P.attached !== aid) || !P.grounded || Math.abs(rhoNow() - carRho()) > 0.05) bad.push(tag + '2 s after restore: attached=' + P.attached + ' grounded=' + P.grounded + ' rho ' + f2(rhoNow()) + ' vs car ' + f2(carRho()));
+        // Note: the ride must still finish: the rider arrives at the far landing with the doors open.
+        let docked = false;
+        for (let f = 0; f < 60 * 150 && !docked; f++) { W.frame(1 / 60, false); const h = H.levelLifts.get(key); if (h.at === endAt && h.state === 'docked' && h.door > 0.9) docked = true; }
+        // Note: a docked car no longer carries the rider (attach follows the riding state), so the rider must stand on the cab floor.
+        for (let i = 0; i < 30; i++) W.frame(1 / 60, false);
+        if (!docked || !P.grounded || !nearCab(sh, rhoE)) bad.push(tag + 'ride after restore did not finish on the cab floor at the ' + endAt + ': docked=' + docked + ' grounded=' + P.grounded + ' at ' + JSON.stringify(W.cur()));
+        if (bad.length > mark && bad.length > 12) break;
+      }
+    }
+    record('A7.' + row.id, 'RR-1: save at ' + SAVE_P.length + ' points of the ride, down and up (first and last ' + EDGE + ' m included), restore: restorePose is valid, rider aboard the moving car, ride finishes', !bad.length, bad);
   }
 
   // ---------------------------------------------------------------- A8 RC-S8: a call at the docked landing opens the doors for a caller who is not yet in the presence zone

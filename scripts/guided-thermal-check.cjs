@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Note: THERM_RATIO bounds the summary cost as a ratio to a CPU reference loop (replaces the absolute 5 ms, flaky under load).
+const THERM_RATIO = 8;
 // Targeted RED/GREEN for the thermal agent: generic loop/link views (G1/G8), A/C/D links (G9), hull supply chain (H3), Robotics link targets (H4a data).
 // Evidence class: Simulation verified (Node, candidate worker files). Not a route walk and not a fresh-player result.
 const vm = require('node:vm');
@@ -74,6 +76,8 @@ async function main() {
       class N { constructor(t) { this.tag = t; this.kids = []; this.attrs = {}; this.isConnected = true; this.className = ''; } appendChild(c) { this.kids.push(c); return c; } replaceChildren(...c) { this.kids = c; } setAttribute(k, v) { this.attrs[k] = v; } addEventListener() {} get text() { return this.data !== undefined ? this.data : this.kids.map((k) => k.text).join(' '); } }
       w.sandbox.document = { createElement: (t) => new N(t), createTextNode: (d) => { const n = new N('#text'); n.data = d; return n; } };
       w.sandbox.setInterval = () => 0; w.sandbox.clearInterval = () => {};
+      // Note: the mounted blocks render through the G20 grid kit (87c), loaded first as in index.html.
+      vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/endurance/js/87c-ops-grid.js'), 'utf8'), w.sandbox);
       vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/endurance/js/87t-ops-thermal-view.js'), 'utf8'), w.sandbox);
       const box = ev(`H.opsThermalUi.mount('term.robotics.prog', { view: 'links' })`);
       const text = box.text;
@@ -108,11 +112,15 @@ async function main() {
     }
     // ---- timing: a watch on thermview.summary costs one summary plus two JSON passes per state publish
     {
-      for (let i = 0; i < 10; i++) ev(`H.ops.thermview.summary('term.thermal.prog')`);
-      const ms = [];
-      for (let i = 0; i < 31; i++) { const a = process.hrtime.bigint(); ev(`JSON.stringify(JSON.parse(JSON.stringify(H.ops.thermview.summary('term.thermal.prog'))))`); ms.push(Number(process.hrtime.bigint() - a) / 1e6); }
-      ms.sort((x, y) => x - y);
-      ok('watched thermview.summary median ' + ms[15].toFixed(1) + ' ms (< 5 ms)', ms[15] < 5, ms[15]);
+      // Note: load tolerant: each op sample is paired with a fixed CPU reference run right before it in the same process, so a busy machine slows both; the assertion is on the median ratio.
+      const op = (k) => { for (let r = 0; r < k; r++) ev(`JSON.stringify(JSON.parse(JSON.stringify(H.ops.thermview.summary('term.thermal.prog'))))`); };
+      const ref = () => ev('(() => { let a = 0; for (let i = 0; i < 300000; i++) a += Math.sqrt(i) * 1.0001; return a; })()');
+      const clock = (f) => { const a = process.hrtime.bigint(); f(); return Number(process.hrtime.bigint() - a) / 1e6; };
+      const ratioOf = (k) => { for (let i = 0; i < 10; i++) { op(k); ref(); } const q = []; for (let i = 0; i < 31; i++) { const c = clock(ref), m = clock(() => op(k)); q.push(m / c); } q.sort((x, y) => x - y); return q[15]; };
+      const ratio = ratioOf(1), slow = ratioOf(10);
+      console.log('thermview.summary cost ratio to the reference loop: ' + ratio.toFixed(2) + ' (10x slower mutant ' + slow.toFixed(2) + ')');
+      ok('watched thermview.summary costs ' + ratio.toFixed(2) + ' x the CPU reference loop (< ' + THERM_RATIO + ', load tolerant)', ratio < THERM_RATIO, ratio);
+      ok('perf mutant: a 10x slower summary exceeds the bound', slow > THERM_RATIO, { slow, bound: THERM_RATIO });
     }
 
     // ---- durable: repairing a destroyed A link through the physical control (REPAIR button -> installed binding -> replace job)

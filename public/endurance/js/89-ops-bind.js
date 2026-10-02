@@ -1212,6 +1212,17 @@ window.__halcyonFile = "89-ops-bind.js";
   };
 
   if (H.ops && H.ops.catalog) { defineCatalogue(); registerLifts(); installLiftPrograms(); }
+  // Note: machine snapshot channel: the worker mirrors these rows' m fields to the main thread at the 4 Hz ops tick; every machine family registers one entry (key, rows, fields, bools, pack/unpack for row extras, extrapolate, onApply).
+  (H.machineChannels = H.machineChannels || []).push({
+    key: 'lifts', rows: lifts, fields: ['x', 'v', 'a', 'tq', 'brake', 'door', 'hatch', 'ring', 'hub', 'time', 'trips', 'supply', 'gear'], bools: ['supply', 'gear'],
+    pack: () => ({ target: lifts.map((L) => L.target), service: lifts.map((L) => L.service), pending: pending.map((p) => Object.assign({}, p)) }),
+    unpack(x) {
+      if (x.target) lifts.forEach((L, i) => { L.target = x.target[i]; });
+      if (x.service) lifts.forEach((L, i) => { L.service = x.service[i]; });
+      if (x.pending) pending.splice(0, pending.length, ...x.pending);
+    },
+    extrapolate(row, base, h) { if (base.x !== undefined) row.m.x = base.x + base.v * h + 0.5 * base.a * h * h; },
+  });
 
   H.addModule({
     name: 'ops-bind',

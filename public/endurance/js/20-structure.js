@@ -698,6 +698,11 @@ void main() {
   const GATE_KIT = { gaugeY: DOOR_SPANS[1][1] + 0.75, gaugeR: 0.2, gaugeH: 1.55, panelY: 7.2, panelW: 1.6, panelH: 2.1 };
   // Note: RC-S9: square canvas px, slim header and larger row type for the ten-row unpowered panel.
   const GATE_PANEL = { px: 288, w: GATE_KIT.panelW, headK: 0.7, labelK: 0.44, valueK: 0.52 };
+  // Note: G15.4 presence reach = nearRadius + closing speed x GATE_LEAD (m, s): the request chain from the walker to a leaf that clears the lane; the terms are measured parts of that chain, not a literal reach.
+  // Note: bridge = presence message out and gate view back (0.1 s each, the matrix lag), tick = one ops controller tick, travel x clear = leaf travel until the lane is free (0.6 s x 0.55), frame = one render frame at 30 fps, slack = reserve.
+  const GATE_CHAIN = { bridge: 0.2, travel: 0.6, clear: 0.55, frame: 1 / 30, slack: 0.15 };
+  const gateLead = () => GATE_CHAIN.bridge + ((H.ops && H.ops.clock && H.ops.clock.DT) || 0.25) + GATE_CHAIN.travel * GATE_CHAIN.clear + GATE_CHAIN.frame + GATE_CHAIN.slack;
+  const GATE_NEAR = 16, GATE_MAX_REACH = 40, LEAF_TRAVEL_INSET = 0.15;
   let leafMain = null, leafSide = null;
   // Note: gate membranes: the stowed cassette deploys a sheet down the whole arch (drawn in MEM_LEVELS steps); with it deployed the arch is sealed and the door passages are blocked.
   const MEM_LEVELS = 8, gateMem = [];
@@ -798,7 +803,10 @@ void main() {
       const st = { id, gi, di, open: false, amt: 0, lamp: 0, s: th * C.R_FLOOR, yc, w, h };
       gateDoors.push(st);
       lampB.forEach((mb, k) => { const mesh = mb.upload(); H.render.addDynamic({ mesh, bounds: mesh.bounds, castShadow: false, getModel: () => (st.lamp === k ? LAMP_M : null) }); });
-      H.phys.addDoor({ id, zone: 'ring', s: th * C.R_FLOOR, y: yc, width: w, thickness: 0.8, height: h, axis: 'y', nearRadius: 16, isOpen: () => (st.jam || st.amt > 0.9) && !(gateMem[gi] && gateMem[gi].mem > 0.5) });
+      // Note: the collision volume is the two leaves themselves (half gap = inner leaf edge, jammed leaves keep their position); isOpen stays the healthy-open reading for checks and planners.
+      H.phys.addDoor({ id, zone: 'ring', s: th * C.R_FLOOR, y: yc, width: w, thickness: 0.8, height: h, axis: 'y', nearRadius: GATE_NEAR, leadTime: gateLead(), maxReach: GATE_MAX_REACH,
+        leaf: () => (gateMem[gi] && gateMem[gi].mem > 0.5 ? 0 : st.amt * (w / 2 - LEAF_TRAVEL_INSET)),
+        isOpen: () => (st.jam || st.amt > 0.9) && !(gateMem[gi] && gateMem[gi].mem > 0.5) });
       const leaf = w > 6 ? leafMain : leafSide;
       for (const side of [-1, 1]) {
         const mm = m4.create(), q = [0, 0, 0], jm = m4.create(), jr = m4.create();
@@ -807,7 +815,7 @@ void main() {
         H.render.addDynamic({
           mesh: leaf, bounds: leaf.bounds, castShadow: true,
           getModel: () => {
-            geo.basis(geo.cyl(th, yc + side * (w / 4 + st.amt * (w / 2 - 0.15)), C.R_FLOOR, q), 0, 1, mm);
+            geo.basis(geo.cyl(th, yc + side * (w / 4 + st.amt * (w / 2 - LEAF_TRAVEL_INSET)), C.R_FLOOR, q), 0, 1, mm);
             if (!st.jam) return mm;
             const bow = Math.min(0.3, (st.jamInfo && st.jamInfo.bowM) || 0), roll = (0.012 + 0.1 * bow) * (1 + 0.3 * jz), hw = w / 4;
             m4.fromAxisAngle(jm, [1, 0, 0], side * roll);
@@ -880,14 +888,28 @@ void main() {
     if (!A || typeof A.boundary !== 'function') return false;
     try { const b = A.boundary(bndId(d)); return !!(b && b.jammed); } catch (e) { return false; }
   }
-  // Note: a jammed leaf keeps its gap: per-leaf colliders replace the door box while jammed (none exist otherwise); jam details (cause, bow) come from the damage model.
+  // Note: a jammed leaf keeps its position, and the leaf-following collider (door record leaf()) keeps its gap with it; this only reads the jam details (cause, bow) from the damage model for the leaf visual.
   function jamLeaf(d) {
-    if (d.jamCol) { d.jamCol.forEach((c) => H.phys.removeDoor(c.id)); d.jamCol = null; }
     d.jamInfo = null; d.jamN = 0;
     if (!d.jam) return;
     const D = H.ops && H.ops.damage;
     try { const s = D && typeof D.stateOf === 'function' ? D.stateOf(bndId(d)) : null; d.jamInfo = s && s.jam ? s.jam : null; } catch (e) { d.jamInfo = null; }
-    d.jamCol = [-1, 1].map((side) => H.phys.addDoor({ id: d.id + '-jam' + side, zone: 'ring', s: d.s, y: d.yc + side * (d.w / 4 + d.amt * (d.w / 2 - 0.15)), width: d.w / 2, thickness: 0.8, height: d.h, axis: 'y', nearRadius: 2, quiet: true, isOpen: () => false }));
+  }
+  // Note: why a gate leaf refuses a walker, first match wins (ordered like the gate panel CAUSE row): the status line after a door-blocked contact names it.
+  const BLOCK_CAUSES = [
+    [(m, b) => m.gate.powered === false || (b && b.powered === false), 'no power'],
+    [(m, b) => !!(b && b.jammed), 'leaf jammed'],
+    [(m, b) => m.sealed || m.membrane > 0.02, 'membrane deployed'],
+    [(m, b) => !!(b && b.interlockHeld), 'pressure difference above the limit'],
+    [(m) => m.mode === 'closed', 'held closed'],
+  ];
+  function blockCause(d) {
+    const m = gateModel(d), A = H.ops && H.ops.atmo;
+    if (!m) return 'closed';
+    let b = null;
+    try { b = A && typeof A.boundary === 'function' ? A.boundary(bndId(d)) : null; } catch (e) { b = null; }
+    const hit = BLOCK_CAUSES.find((c) => c[0](m, b));
+    return hit ? hit[1] : 'still opening';
   }
   function gatePresence(d, on) {
     const A = H.ops && H.ops.atmo;
@@ -910,18 +932,20 @@ void main() {
       } catch (e) { dp = null; }
     }
     // Note: a closed leaf names its real cause from the pedestrian leaf's boundary view (supply, jam, held mode, pressure hold); an unknown cause stays plain CLOSED.
+    // Note: F-OPS-4: the supply cause comes from the breaker's powered state whatever the leaf position, so it stays while an emergency release holds the leaf open.
     let hold = false, supply = null;
-    if (leaves === 'CLOSED' && A && typeof A.boundary === 'function') {
+    if (A && typeof A.boundary === 'function') {
       try {
         const b = A.boundary('bnd.gate_' + C.GATE_TAGS[gi] + '_door_1');
         if (b) {
+          const shut = leaves === 'CLOSED';
           // Note: F3 valid power loss: the supplying breaker and where its control is come from the boundary view (circuit feeder), not from this panel.
-          if (b.powered === false) { leaves = 'NO ACT. POWER'; supply = b.supply || null; }
-          else if (b.jammed) leaves = 'JAMMED';
-          else if (b.interlockHeld || (b.autoClosed && dp !== null && Math.abs(dp) > 2)) leaves = 'PRESSURE INTERLOCK';
-          else if (b.mode === 'closed') leaves = 'HELD · MODE CLOSED';
-          else if (b.autoClosed) leaves = 'LEAK HOLD';
-          hold = leaves !== 'CLOSED';
+          if (b.powered === false) { supply = b.supply || null; if (shut) leaves = 'NO ACT. POWER'; }
+          else if (shut && b.jammed) leaves = 'JAMMED';
+          else if (shut && (b.interlockHeld || (b.autoClosed && dp !== null && Math.abs(dp) > 2))) leaves = 'PRESSURE INTERLOCK';
+          else if (shut && b.mode === 'closed') leaves = 'HELD · MODE CLOSED';
+          else if (shut && b.autoClosed) leaves = 'LEAK HOLD';
+          hold = shut && leaves !== 'CLOSED';
         }
       } catch (e) { hold = false; }
     }
@@ -1614,6 +1638,8 @@ void main() {
       // Note: proximity is the gates' normal local controller: it requests the leaves open; with the ops boundary model present the request goes through it (mode auto) and the leaves follow its actual position.
       H.events.on('door-near', (e) => { for (const d of gateDoors) if (d.id === e.id) { d.open = true; gatePresence(d, true); } });
       H.events.on('door-far', (e) => { for (const d of gateDoors) if (d.id === e.id) { d.open = false; gatePresence(d, false); } });
+      // Note: G15.4: a leaf that stops a walker raises door-blocked from the physics; the status line names the cause and the soft thud comes from the audio listener.
+      H.events.on('door-blocked', (e) => { for (const d of gateDoors) if (d.id === e.id) { d.blockedCause = blockCause(d); d.blockedN = (d.blockedN || 0) + 1; H.phys.notice('Gate ' + H.C.GATE_NAMES[d.gi] + ': ' + d.blockedCause, 3); } });
     },
     lateInit() {
       H.glass._lateInit();
@@ -1631,7 +1657,7 @@ void main() {
         if (m) { d.amt = m.position; d.requested = m.requested; d.sealed = m.sealed; d.bound = true; if (gateMem[d.gi]) gateMem[d.gi].mem = m.membrane; d.lamp = lampState(d, m); }
         else { d.amt = d.open ? Math.min(1, d.amt + rate) : Math.max(0, d.amt - rate * 0.6); d.bound = false; d.lamp = 0; }
         d.jam = !!(m && m.gate.blocked && jammedLeaf(d));
-        if (d.jam !== !!d.jamCol || (d.jam && ++d.jamN % 120 === 0)) jamLeaf(d);
+        if (d.jam !== !!d.jamSeen || (d.jam && ++d.jamN % 120 === 0)) { d.jamSeen = d.jam; jamLeaf(d); }
         if (gateEmerg[d.gi] && d.lamp !== -1) d.lamp = blink ? 2 : -1;
       }
       // Note: spoke end doors follow the elevator module's open requests when it provides them.

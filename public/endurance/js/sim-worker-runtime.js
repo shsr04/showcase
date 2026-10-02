@@ -10,24 +10,26 @@
   const watches = new Map();
   // Note: watches keyed by the player's exact position change every frame; they live in their own small table so they can never evict the stable views (gate leaves) the world still reads.
   const volatileWatches = new Map();
-  const liftFields = ['x', 'v', 'a', 'tq', 'brake', 'door', 'hatch', 'ring', 'hub', 'time', 'trips', 'supply', 'gear'];
-  let lastLift = [];
-
-  function liftDelta() {
-    const rows = H.opsBind && H.opsBind.lifts || [];
-    const indices = [], values = [];
-    for (let i = 0; i < rows.length; i++) {
-      for (let j = 0; j < liftFields.length; j++) {
-        const v = +rows[i].m[liftFields[j]] || 0;
-        const k = i * liftFields.length + j;
-        if (lastLift[k] !== v) { indices.push(k); values.push(v); lastLift[k] = v; }
+  // Note: F-ops-2: watches the table dropped at its cap; reported once so the host forgets their cached views.
+  const evicted = [];
+  // Note: machine channels (H.machineChannels, registered by 89-ops-bind lifts and 89a-ops-belts): per channel the changed field values since the last push; same 4 Hz snapshot, no extra messages (E-020).
+  const lastMachine = new Map();
+  function machineDelta() {
+    const out = {};
+    for (const ch of H.machineChannels || []) {
+      const last = lastMachine.get(ch.key) || [];
+      lastMachine.set(ch.key, last);
+      const indices = [], values = [];
+      for (let i = 0; i < ch.rows.length; i++) {
+        for (let j = 0; j < ch.fields.length; j++) {
+          const v = +ch.rows[i].m[ch.fields[j]] || 0;
+          const k = i * ch.fields.length + j;
+          if (last[k] !== v) { indices.push(k); values.push(v); last[k] = v; }
+        }
       }
+      out[ch.key] = { indices: new Uint16Array(indices), values: new Float64Array(values), extra: ch.pack ? ch.pack() : null };
     }
-    return {
-      indices: new Uint16Array(indices), values: new Float64Array(values),
-      target: rows.map((L) => L.target), service: rows.map((L) => L.service),
-      pending: H.opsBind && H.opsBind.pending ? H.opsBind.pending.map((p) => Object.assign({}, p)) : [],
-    };
+    return out;
   }
 
   function state() {
@@ -51,7 +53,8 @@
       suspended: !!O.suspended,
       worldRunning: !!O.worldRunning(),
       save: O.save ? Object.assign({}, O.save.status) : null,
-      lifts: liftDelta(),
+      machines: machineDelta(),
+      evicted: evicted.splice(0),
       views,
       physiology: O.player ? Object.fromEntries(['health', 'dose', 'alive', 'cause', 'radiation', 'mask', 'carry', 'cohb', 'extinguisher'].map((key) => [key, O.player[key]])) : null,
     };
@@ -60,7 +63,9 @@
   function c0() { return O.clock.t; }
 
   function send(type, data, requestId) {
-    const transfer = data && data.lifts ? [data.lifts.indices.buffer, data.lifts.values.buffer] : [];
+    const transfer = [];
+    const ms = data && data.machines ? data.machines : data && data.state && data.state.machines ? data.state.machines : null;
+    if (ms) for (const d of Object.values(ms)) transfer.push(d.indices.buffer, d.values.buffer);
     self.postMessage({ type, data, requestId: requestId || null }, transfer);
   }
 
@@ -95,7 +100,7 @@
     const [root, method] = String(path || '').split('.');
     const api = O[root];
     if (!api || typeof api[method] !== 'function') throw new Error('unknown simulation command ' + path);
-    if (!['press', 'release', 'set', 'toggle', 'select', 'operate', 'save', 'saveDraft', 'create', 'discardDraft', 'acknowledge', 'debugFire', 'debugVessel', 'debugSetPhase', 'call', 'write', 'presence', 'extinguish', 'patch', 'wearMask', 'removeMask', 'take', 'now', 'request', 'retry', 'debugIgnite', 'debugExposure', 'debugPlayerPos', 'inject', 'setState', 'acknowledgeView'].includes(method)) throw new Error('simulation command is not writable: ' + path);
+    if (!['press', 'release', 'set', 'toggle', 'select', 'operate', 'save', 'saveDraft', 'create', 'discardDraft', 'acknowledge', 'debugFire', 'debugVessel', 'debugSetPhase', 'call', 'write', 'presence', 'extinguish', 'patch', 'wearMask', 'removeMask', 'take', 'now', 'request', 'retry', 'debugIgnite', 'debugExposure', 'debugPlayerPos', 'inject', 'setState', 'acknowledgeView', 'operateRemote'].includes(method)) throw new Error('simulation command is not writable: ' + path);
     return api[method](...(args || []));
   }
 
@@ -123,13 +128,18 @@
       } else if (m.type === 'watch') {
         const value = JSON.parse(JSON.stringify(read(m.path, m.args)));
         const table = m.volatile ? volatileWatches : watches, cap = m.volatile ? 256 : 2048;
-        if (table.size >= cap && !table.has(m.key)) table.delete(table.keys().next().value);
+        if (table.size >= cap && !table.has(m.key)) { const old = table.keys().next().value; table.delete(old); evicted.push(old); }
+        table.delete(m.key);
         table.set(m.key, { path: m.path, args: m.args, last: JSON.stringify(value), every: Number.isFinite(Number(m.every)) && Number(m.every) >= 0 ? Number(m.every) : 0.5, at: c0() });
         send('response', { key: m.key, value }, m.requestId);
       } else if (m.type === 'read') send('response', { value: read(m.path, m.args), sampledAt: O.clock.t }, m.requestId);
       else if (m.type === 'command') send('response', { value: command(m.path, m.args) }, m.requestId);
       else if (m.type === 'serialize') send('response', { value: O.persist.snapshot() }, m.requestId);
-      else if (m.type === 'sense') {
+      else if (m.type === 'touch') {
+        // Note: LRU: a watch the main thread still reads moves to the young end of its table.
+        for (const k of m.keys || []) for (const table of [watches, volatileWatches]) { const w = table.get(k); if (w) { table.delete(k); table.set(k, w); } }
+        if (m.requestId) send('state', state(), m.requestId);
+      } else if (m.type === 'sense') {
         if (H.opsBind && H.opsBind.lift) H.opsBind.lift.sense(m.key, m.value);
       } else if (m.type === 'storage-failure') {
         if (O.save) { O.save.status.ok = false; O.save.status.error = m.error || 'storage write failed'; }

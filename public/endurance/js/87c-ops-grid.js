@@ -1,0 +1,84 @@
+'use strict';
+/* ==== 87c-ops-grid.js ==== */
+window.__halcyonFile = "87c-ops-grid.js";
+{ try {
+// Note: G20 terminal grid kit: the only layout vocabulary of terminal views (static three-column grid, top to bottom).
+// Note: DOM only; consumers (terminal views, the Ops tablet) call OPS.grid.* and inject OPS.grid.css once.
+(() => {
+  const OPS = H.ops;
+  if (!OPS) { H.error('87c-ops-grid: H.ops core missing'); return; }
+  // Note: tokens: two families (--font, --mono), two sizes (--fs 16, --fs-sm 13), weights 400/700, ink/muted/paper/line plus one accent bar.
+  const CSS = `
+  .og-root, #ops-ws { --fs: 16px; --fs-sm: 13px; --lh: 24px; --lh-sm: 20px; --ink: #1b2127; --muted: #5d666e; --paper: #fff; --line: rgba(27,33,39,0.14); --accent: #ff7a1a; --c1: 144px; --c3: 128px; }
+  .og-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .og-pn { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 12px; background: var(--paper); border: 1px solid var(--line); }
+  .og-pn.acc { border-left: 3px solid var(--accent); }
+  .og-row { display: grid; grid-template-columns: var(--c1) minmax(0, 1fr) var(--c3); column-gap: 16px; min-width: 0; font-size: var(--fs); line-height: var(--lh); overflow-wrap: anywhere; }
+  .og-row.full { grid-template-columns: minmax(0, 1fr); }
+  .og-row > * { min-width: 0; }
+  .og-row .lead, .og-row .trail, .og-row.muted, .og-row .muted { color: var(--muted); }
+  .og-row .trail { text-align: right; }
+  .og-row.wide > .body { grid-column: 2 / 4; } .og-row.wide > .trail { display: none; }
+  .og-row.bold, .og-row .bold, .og-row b { font-weight: 700; }
+  .og-row[data-item] { cursor: pointer; }
+  .og-row[data-item]:hover { background: var(--line); }
+  .og-row.on { box-shadow: inset 3px 0 0 var(--accent); background: var(--line); }
+  .og-row[data-item]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .og-row.sub { padding-left: 16px; }
+  .og-row.sub2 { padding-left: 32px; }
+  .og-row.sub3 { padding-left: 48px; }
+  .og-pn > summary { list-style: none; cursor: pointer; }
+  .og-pn > summary::-webkit-details-marker { display: none; }
+  .og-row .lead h4 { margin: 0; }
+  .og-code { margin: 0; padding: 4px 8px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font-family: var(--mono, monospace); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .og-list { display: flex; flex-direction: column; min-width: 0; max-height: 144px; overflow-y: auto; overflow-x: hidden; border: 1px solid var(--line); }
+  .og-list.tall { max-height: 288px; }
+  .og-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  `;
+  const el = (tag, attrs, ...kids) => {
+    const e = document.createElement(tag);
+    if (attrs) for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.appendChild(typeof k === 'string' || typeof k === 'number' ? document.createTextNode(String(k)) : k);
+    return e;
+  };
+  const cell = (cls, v) => el('div', { class: cls }, v === undefined || v === null || v === false ? '' : v);
+  const G = (OPS.grid = {});
+  G.css = CSS;
+  G.el = el;
+  // Note: injects the token and grid rules once per document.
+  G.install = () => { if (document.getElementById('og-css')) return; const s = document.createElement('style'); s.id = 'og-css'; s.textContent = CSS; document.head.appendChild(s); };
+  // Note: row(lead, body, trail, o): lead and trail are muted; o.bold = 'lead'|'body'|'trail'|true toggles bold; o.wide lets the body span the trail column; o.item = focus key makes it a roving list item; o.indent 1-3.
+  G.row = (lead, body, trail, o = {}) => {
+    const b = o.bold, mut = o.muted;
+    const r = el('div', { class: 'og-row' + (o.on ? ' on' : '') + (o.indent ? ' sub' + (o.indent > 1 ? o.indent : '') : '') + (o.wide ? ' wide' : '') + (b === true ? ' bold' : '') + (mut ? ' muted' : '') + (o.cls ? ' ' + o.cls : ''),
+      'data-item': o.item !== undefined ? '' : null, 'data-k': o.item !== undefined ? o.item : null, tabindex: o.item !== undefined ? '-1' : null, role: o.item !== undefined ? 'option' : null, 'data-opens': o.opens ? '' : null, onclick: o.onclick || null, title: o.tip || null,
+      'aria-selected': o.item !== undefined ? (o.on ? 'true' : 'false') : null });
+    r.appendChild(cell('lead' + (b === 'lead' ? ' bold' : ''), lead));
+    r.appendChild(cell('body' + (b === 'body' ? ' bold' : '') + (mut === 'body' ? ' muted' : ''), body));
+    r.appendChild(cell('trail' + (b === 'trail' ? ' bold' : ''), trail));
+    return r;
+  };
+  // Note: a row spanning all three columns; muted text for hints, bold for titles.
+  G.note = (text, o = {}) => el('div', { class: 'og-row full muted' + (o.cls ? ' ' + o.cls : '') }, text);
+  G.title = (text, o = {}) => el('div', { class: 'og-row full bold' + (o.cls ? ' ' + o.cls : '') }, text);
+  G.code = (text, o = {}) => el('pre', { class: 'og-code' + (o.cls ? ' ' + o.cls : ''), 'data-fk': o.fk || null }, text);
+  G.button = (label, onclick, o = {}) => el('button', { class: 'b' + (o.pri ? ' pri' : ''), type: 'button', 'data-fk': o.fk || null, 'data-act': o.act || null, disabled: o.disabled ? '' : null, onclick }, label);
+  G.buttons = (...btns) => el('div', { class: 'og-btns' }, btns.filter(Boolean));
+  // Note: a panel with no rows is omitted (returns null); a title without content is a defect, not a design.
+  G.panel = (title, rows, o = {}) => {
+    const kids = (Array.isArray(rows) ? rows : [rows]).flat().filter((x) => x !== null && x !== undefined && x !== false);
+    if (!kids.length && !o.keep) return null;
+    return el('section', { class: 'og-pn' + (o.accent ? ' acc' : '') + (o.cls ? ' ' + o.cls : ''), 'data-sec': o.sec || null, 'data-region': o.region ? '' : null, 'data-keep': o.keepKey || null }, title ? G.title(title) : null, kids);
+  };
+  // Note: a scrolling roving list (arrows move between its data-item rows); o.keep names the preserved scroll.
+  G.list = (rows, o = {}) => el('div', { class: 'og-list' + (o.tall ? ' tall' : ''), 'data-list': '', 'data-region': o.region === false ? null : '', 'data-keep': o.keep || null, role: 'listbox', 'aria-label': o.label || null }, rows);
+  // Note: a tab body: panels stacked top to bottom; null panels are skipped so callers may pass optional ones.
+  G.stack = (...kids) => el('div', { class: 'og-stack' }, kids.flat().filter((x) => x));
+})();
+} catch (e) { H.error('87c-ops-grid.js', e); } }

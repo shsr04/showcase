@@ -109,10 +109,10 @@ const B = 'bind.receiver_b_repair_button', B2 = 'bind.receiver_b2_repair_button'
     assert.ok(!/white-space: nowrap|overflow-x: auto/.test(pgui.slice(pgui.indexOf('const CSS'), pgui.indexOf('function ensureCss'))), 'no sideways scroll in program UI css');
     assert.ok(!/Save does not run this procedure/.test(ui + pgui), 'illegible Save text removed');
     const css = pgui.slice(pgui.indexOf('const CSS'), pgui.indexOf('function ensureCss'));
-    assert.ok(/@media \(max-width: 800px\)[\s\S]*\.pg-chain \{ flex-direction: column/.test(css), 'chain stacks below 800 px');
+    assert.ok(!/pg-(chain|arrow|node)\b/.test(pgui), 'G20: no row of chain boxes or arrows');
     assert.ok(!/letter-spacing:\s*[0-9.]|text-transform:\s*uppercase/.test(css), 'no tracked/uppercase labels in program UI');
     assert.ok(/overflow-wrap: anywhere/.test(css), 'long ids wrap');
-    assert.ok(/'data-list': 'h'/.test(pgui) && /'data-slash': ''/.test(pgui) && /'data-autofocus': on/.test(pgui), 'keyboard hooks: horizontal chain list, slash search, autofocus selected row');
+    assert.ok(!/'data-list': 'h'/.test(pgui) && /'data-list': ''/.test(pgui) && /'data-slash': ''/.test(pgui) && /'data-autofocus'/.test(pgui), 'keyboard hooks: vertical Starts-from list, slash search, autofocus selected row');
     assert.ok(!/chiprow/.test(pgui), 'no chip row');
     // DOM smoke: run the Programs view of every programming terminal against a tiny fake DOM (no browser) to catch runtime errors.
     {
@@ -133,7 +133,8 @@ const B = 'bind.receiver_b_repair_button', B2 = 'bind.receiver_b2_repair_button'
       };
       const doc = { activeElement: null, head: mkEl('head'), body: mkEl('body'), createElement: mkEl, getElementById: () => null, createTextNode: (t) => { const n = mkEl('#text'); n._t = t; return n; } };
       const stubCtx = vm.createContext({ H: { ops: OPS, error(e) { throw new Error(String(e)); }, warn() {} }, window: {}, document: doc, __halcyonFileError: (f, e) => { throw e; } });
-      vm.runInContext(fs.readFileSync(path.join(JS, '87a-ops-progui.js'), 'utf8'), stubCtx, { filename: '87a-ops-progui.js' });
+      // Note: the Programs view builds on the G20 grid kit (87c), loaded before 87a as in index.html.
+      for (const f of ['87c-ops-grid.js', '87a-ops-progui.js']) vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), stubCtx, { filename: f });
       const sels = {};
       const X = { prog: () => OPS.prog, lang: () => OPS.lang, runs: () => OPS.runs, S: (id) => sels[id] || (sels[id] = {}), ui: { buffers: new Map(), editor: null }, stashEditor() {},
         codeView(text) { const c = mkEl('div'); c.ta = { value: text }; c.renumber = () => {}; c.refresh = () => {}; c.gotoLine = () => {}; return c; }, traceBlock: () => mkEl('div'), busy: () => false, unavailable() {}, fmtDiag: (d) => String(d.code), switchView() {}, roveAll() {}, focusEl() {} };

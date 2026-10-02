@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const DIR = path.join(__dirname, '../../public/endurance/js');
 const SKIP_FILES = new Set(['99-main.js', 'app-finish.js']);
-const DEFAULT_MODULES = ['structure', 'ring', 'routes', 'screens', 'ops', 'ops-plant', 'ops-flight', 'ops-services', 'ops-lang', 'ops-content', 'ops-docs', 'ops-save', 'ops-lifts', 'ops-bind', 'ops-terms', 'ops-ui', 'ops-cw', 'ops-damage', 'ops-campaign', 'ops-controls-reg', 'ops-controls'];
+const DEFAULT_MODULES = ['structure', 'ring', 'routes', 'screens', 'ops', 'ops-plant', 'ops-flight', 'ops-services', 'ops-lang', 'ops-content', 'ops-docs', 'ops-save', 'ops-lifts', 'ops-belts', 'ops-bind', 'ops-terms', 'ops-ui', 'ops-cw', 'ops-damage', 'ops-campaign', 'ops-controls-reg', 'ops-controls'];
 
 // Note: inert callable stand-in; any property is another stub, any call returns a stub.
 function stub(name) {

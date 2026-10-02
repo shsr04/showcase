@@ -1,0 +1,1449 @@
+{
+ "note": "Candidate-linked evidence map for the acceptance matrix (C-008 AC1). check = runner id of scripts/guided-all-checks.cjs; class follows E2/J2; remainingEvidence = classes no Node check can supply; gap = what the named checks do not assert. result is filled by Verify (pass|fail|not-run with candidate revision).",
+ "evidenceClasses": [
+  "Source inspected",
+  "Simulation verified",
+  "Geometric inspection",
+  "Route walked",
+  "Fresh-player verified",
+  "Review stills"
+ ],
+ "journalAlias": "J01-J28 identify A01-A28 (spec J1a); every J id maps to its A id.",
+ "entries": [
+  {
+   "id": "A01",
+   "topic": "Fresh and debug=1 startup: same seeded incident, player starts in C-09",
+   "checks": [
+    {
+     "check": "opening",
+     "class": "Simulation verified",
+     "scope": "startup paths, debug=1 without incident suppression"
+    },
+    {
+     "check": "exploration",
+     "class": "Source inspected",
+     "scope": "epoch and incident timeline (t=1 incident, control at t=2)"
+    },
+    {
+     "check": "regress",
+     "class": "Simulation verified",
+     "scope": "opening to t=2 with E5 cautions, no boot errors"
+    },
+    {
+     "check": "opening-baseline",
+     "class": "Simulation verified",
+     "scope": "same-seed opening state against the committed reference"
+    }
+   ],
+   "classes": [
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "remainingEvidence": [
+    "Route walked",
+    "Fresh-player verified"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J01"
+  },
+  {
+   "id": "A02",
+   "topic": "ACK at Home Core before Ops: fault and Ops location stay discoverable",
+   "checks": [
+    {
+     "check": "opening",
+     "class": "Simulation verified",
+     "scope": "ACK versus active fault"
+    },
+    {
+     "check": "opening-legs",
+     "class": "Simulation verified",
+     "scope": "J02 simulation side"
+    },
+    {
+     "check": "routes",
+     "class": "Geometric inspection",
+     "scope": "J02 walk leg: cabin to Operations after ACK"
+    }
+   ],
+   "classes": [
+    "Geometric inspection",
+    "Simulation verified"
+   ],
+   "remainingEvidence": [
+    "Fresh-player verified"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J02"
+  },
+  {
+   "id": "A03",
+   "topic": "Wrong turn, return, save/reload in a hall: signs still lead on",
+   "checks": [
+    {
+     "check": "routes",
+     "class": "Geometric inspection",
+     "scope": "wrong-turn and resumed-hall legs (WP5)"
+    },
+    {
+     "check": "opening-legs",
+     "class": "Simulation verified",
+     "scope": "J03 simulation side and ?pos= pre-roll"
+    }
+   ],
+   "classes": [
+    "Geometric inspection",
+    "Simulation verified"
+   ],
+   "remainingEvidence": [
+    "Fresh-player verified"
+   ],
+   "gap": "Sign legibility needs the player; geometry proves reachability only",
+   "automated": true,
+   "result": null,
+   "journal": "J03"
+  },
+  {
+   "id": "A04",
+   "topic": "Both approaches to Fabrication: real doors admit the player when safe",
+   "checks": [
+    {
+     "check": "routes",
+     "class": "Geometric inspection",
+     "scope": "grid walk of both approaches with real colliders and doors"
+    }
+   ],
+   "classes": [
+    "Geometric inspection"
+   ],
+   "remainingEvidence": [
+    "Fresh-player verified"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J04"
+  },
+  {
+   "id": "A05",
+   "topic": "Formerly blocked door closed by a real interlock: collision, visual and cause agree",
+   "checks": [
+    {
+     "check": "routes-negative",
+     "class": "Geometric inspection",
+     "scope": "same boundary closed under a real unsafe condition"
+    },
+    {
+     "check": "supply-cause",
+     "class": "Simulation verified",
+     "scope": "computed supply cause on the boundary view"
+    }
+   ],
+   "classes": [
+    "Geometric inspection",
+    "Simulation verified"
+   ],
+   "remainingEvidence": [
+    "Review stills"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J05"
+  },
+  {
+   "id": "A06",
+   "topic": "Controller path down, loop samples fresh: no omniscient root cause",
+   "checks": [
+    {
+     "check": "thermal",
+     "class": "Simulation verified",
+     "scope": "silent controller with fresh independent loop samples"
+    },
+    {
+     "check": "origins",
+     "class": "Simulation verified",
+     "scope": "same honesty rules for every loop, controller and link, three path states"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J06"
+  },
+  {
+   "id": "A07",
+   "topic": "Reclose hull breaker with sound conductor, then with a persisting fault",
+   "checks": [
+    {
+     "check": "thermal",
+     "class": "Simulation verified",
+     "scope": "hull CLOSE holds; persistent fault retrips, never recloses"
+    },
+    {
+     "check": "breaker-links",
+     "class": "Simulation verified",
+     "scope": "every registered breaker answers open and close (A61)"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J07"
+  },
+  {
+   "id": "A08",
+   "topic": "Failed obsolete-spare request: exact stock and retrieval visible",
+   "checks": [
+    {
+     "check": "stores",
+     "class": "Simulation verified",
+     "scope": "E-STO-0303 observation, search, read-only selection"
+    },
+    {
+     "check": "thermal",
+     "class": "Simulation verified",
+     "scope": "seeded B binding names the obsolete spare"
+    },
+    {
+     "check": "work",
+     "class": "Simulation verified",
+     "scope": "failed order shows E-STO-0303"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J08"
+  },
+  {
+   "id": "A09",
+   "topic": "Procedure default edited while the binding overrides it",
+   "checks": [
+    {
+     "check": "programming-ui",
+     "class": "Simulation verified",
+     "scope": "effective operand names the binding value"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [
+    "Fresh-player verified"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J09"
+  },
+  {
+   "id": "A10",
+   "topic": "Save corrected binding and an invalid draft",
+   "checks": [
+    {
+     "check": "programming-ui",
+     "class": "Simulation verified",
+     "scope": "valid revision installs without dispatch; invalid keeps the prior revision"
+    },
+    {
+     "check": "work",
+     "class": "Simulation verified",
+     "scope": "Save dispatches no order"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [
+    "Fresh-player verified"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J10"
+  },
+  {
+   "id": "A11",
+   "topic": "Press the repair control once, then again while busy",
+   "checks": [
+    {
+     "check": "work",
+     "class": "Simulation verified",
+     "scope": "press, event, run, order chain; repeat press shows Already running"
+    },
+    {
+     "check": "control-feedback",
+     "class": "Simulation verified",
+     "scope": "G4 feedback states per control"
+    },
+    {
+     "check": "first-frame",
+     "class": "Simulation verified",
+     "scope": "C-012: a pressed control never reads Ready before the worker answers"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J11"
+  },
+  {
+   "id": "A12",
+   "topic": "Distinct backup repair, or repair B2 before B",
+   "checks": [
+    {
+     "check": "work",
+     "class": "Simulation verified",
+     "scope": "backup press queues behind the main job with its own order"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": "B2-before-B order is not asserted",
+   "automated": true,
+   "result": null,
+   "journal": "J12"
+  },
+  {
+   "id": "A13",
+   "topic": "Robot blocked at the hull airlock: boundary and waiting reason visible",
+   "checks": [
+    {
+     "check": "work",
+     "class": "Simulation verified",
+     "scope": "airlock cycle wait named with its boundary; unpowered door shows blocked with cause"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J13"
+  },
+  {
+   "id": "A14",
+   "topic": "Caller timeout while work remains active",
+   "checks": [
+    {
+     "check": "work",
+     "class": "Simulation verified",
+     "scope": "order keeps its identity after the caller timeout; abort location retained"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J14"
+  },
+  {
+   "id": "A15",
+   "topic": "Leave terminal, save/reload, return during or after a job",
+   "checks": [
+    {
+     "check": "simulation",
+     "class": "Simulation verified",
+     "scope": "worker save.now and restore keep the clock and state"
+    },
+    {
+     "check": "work",
+     "class": "Simulation verified",
+     "scope": "restored world keeps order identity, no redispatch"
+    },
+    {
+     "check": "regress",
+     "class": "Simulation verified",
+     "scope": "save, restore, +60 s"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J15"
+  },
+  {
+   "id": "A16",
+   "topic": "Link check, robot return, restore, receiver warm-up as separate milestones",
+   "checks": [
+    {
+     "check": "thermal",
+     "class": "Simulation verified",
+     "scope": "restoration op, link record and controller path are separate"
+    },
+    {
+     "check": "work",
+     "class": "Simulation verified",
+     "scope": "phase timeline"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": "No explicit per-milestone assertion that the receiver all-green claim waits for warm-up; no check names the H4d next-action table",
+   "automated": true,
+   "result": null,
+   "journal": "J16"
+  },
+  {
+   "id": "A17",
+   "topic": "Every DOC view kind at both resolutions: proportional font, wrapping, copy intact",
+   "checks": [
+    {
+     "check": "docs",
+     "class": "Simulation verified",
+     "scope": "DOC typography rules on a fake DOM"
+    },
+    {
+     "check": "docs-grid",
+     "class": "Simulation verified",
+     "scope": "G20 grid of DOC terminals"
+    },
+    {
+     "check": "typography",
+     "class": "Source inspected",
+     "scope": "typography declarations"
+    }
+   ],
+   "classes": [
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "remainingEvidence": [
+    "Review stills",
+    "Fresh-player verified"
+   ],
+   "gap": "Readability at 960x540 and 1280x720 needs rendered stills",
+   "automated": true,
+   "result": null,
+   "journal": "J17"
+  },
+  {
+   "id": "A18",
+   "topic": "Error catalogue: one heading, code-specific titles, no repeated definitions",
+   "checks": [
+    {
+     "check": "docs",
+     "class": "Simulation verified",
+     "scope": "catalogue headings and search de-duplication"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J18"
+  },
+  {
+   "id": "A19",
+   "topic": "Old manual reference and a missing reference",
+   "checks": [
+    {
+     "check": "docs",
+     "class": "Simulation verified",
+     "scope": "reference resolution; Reference unavailable for unresolved IDs"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J19"
+  },
+  {
+   "id": "A20",
+   "topic": "Miss first pass, interrupt a transfer: real next forecast, partial content",
+   "checks": [],
+   "classes": [],
+   "remainingEvidence": [],
+   "gap": "No automated check; flight/reception pass behaviour is covered only by the campaign walk",
+   "automated": false,
+   "result": null,
+   "journal": "J20"
+  },
+  {
+   "id": "A21",
+   "topic": "Fabrication QA failure and passed output then installation",
+   "checks": [],
+   "classes": [],
+   "remainingEvidence": [],
+   "gap": "No automated check; fabrication is touched only as a work category (origins) and a fabricate row (thermal)",
+   "automated": false,
+   "result": null,
+   "journal": "J21"
+  },
+  {
+   "id": "A22",
+   "topic": "Copy evidence then lose one store",
+   "checks": [],
+   "classes": [],
+   "remainingEvidence": [],
+   "gap": "No automated check for record copy and store loss",
+   "automated": false,
+   "result": null,
+   "journal": "J22"
+  },
+  {
+   "id": "A23",
+   "topic": "Poor plate, blocked crawler, unknown source identity",
+   "checks": [],
+   "classes": [],
+   "remainingEvidence": [],
+   "gap": "No automated check for observation quality; crawler appears only in exploration geometry",
+   "automated": false,
+   "result": null,
+   "journal": "J23"
+  },
+  {
+   "id": "A24",
+   "topic": "Late, mismatched or absent independent forecast; frozen-plan revision change",
+   "checks": [],
+   "classes": [],
+   "remainingEvidence": [],
+   "gap": "No automated check",
+   "automated": false,
+   "result": null,
+   "journal": "J24"
+  },
+  {
+   "id": "A25",
+   "topic": "Compact versus long observation, other target, no-burn path",
+   "checks": [],
+   "classes": [],
+   "remainingEvidence": [],
+   "gap": "No automated check",
+   "automated": false,
+   "result": null,
+   "journal": "J25"
+  },
+  {
+   "id": "A26",
+   "topic": "Refuge near auto-close, missing dose telemetry, unsafe release",
+   "checks": [
+    {
+     "check": "routes-release",
+     "class": "Geometric inspection",
+     "scope": "gate release walk (refuge side only)"
+    },
+    {
+     "check": "routes-release-semantics",
+     "class": "Simulation verified",
+     "scope": "E-026 release semantics"
+    }
+   ],
+   "classes": [
+    "Geometric inspection",
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": "Dose telemetry Unknown-not-Safe is not asserted",
+   "automated": true,
+   "result": null,
+   "journal": "J26"
+  },
+  {
+   "id": "A27",
+   "topic": "Abandon experiment and survive; resume after the last real reception",
+   "checks": [
+    {
+     "check": "regress",
+     "class": "Simulation verified",
+     "scope": "save, restore, +60 s only"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": "No outcome, experiment or reception-resume assertion",
+   "automated": true,
+   "result": null,
+   "journal": "J27"
+  },
+  {
+   "id": "A28",
+   "topic": "Hide all newly added convenience navigation and repair records: still playable",
+   "checks": [
+    {
+     "check": "opening",
+     "class": "Simulation verified",
+     "scope": "record removal"
+    },
+    {
+     "check": "exploration",
+     "class": "Source inspected",
+     "scope": "wayfinding records removed"
+    }
+   ],
+   "classes": [
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "remainingEvidence": [
+    "Route walked",
+    "Fresh-player verified"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null,
+   "journal": "J28"
+  },
+  {
+   "id": "A29",
+   "topic": "Normal and wrong-turn routes: continuous functional colours, named branches",
+   "checks": [
+    {
+     "check": "routes",
+     "class": "Geometric inspection",
+     "scope": "route legs"
+    },
+    {
+     "check": "lane-arrows",
+     "class": "Geometric inspection",
+     "scope": "arrow and chevron data"
+    },
+    {
+     "check": "hall-sync",
+     "class": "Geometric inspection",
+     "scope": "hall tables in sync"
+    }
+   ],
+   "classes": [
+    "Geometric inspection"
+   ],
+   "remainingEvidence": [
+    "Review stills",
+    "Fresh-player verified"
+   ],
+   "gap": "Colour-blind legibility and sector palettes need stills",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A30",
+   "topic": "Redesigned rooms and approaches: architecture, collision, egress agree",
+   "checks": [
+    {
+     "check": "arch-walk",
+     "class": "Geometric inspection",
+     "scope": "grid walk of walkable geometry"
+    },
+    {
+     "check": "service-groups",
+     "class": "Geometric inspection",
+     "scope": "service-group placement"
+    },
+    {
+     "check": "hall-sync",
+     "class": "Geometric inspection",
+     "scope": "hall tables and RC-1 ray probe"
+    },
+    {
+     "check": "label-overlap",
+     "class": "Geometric inspection",
+     "scope": "plate overlap"
+    }
+   ],
+   "classes": [
+    "Geometric inspection"
+   ],
+   "remainingEvidence": [
+    "Review stills",
+    "Fresh-player verified"
+   ],
+   "gap": "Warm, spacious quality is taste; user playtest only",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A31",
+   "topic": "Open sector gate, pedestrian closure, deployed emergency membrane",
+   "checks": [
+    {
+     "check": "arch-walk",
+     "class": "Geometric inspection",
+     "scope": "membrane geometry"
+    },
+    {
+     "check": "routes",
+     "class": "Geometric inspection",
+     "scope": "gate legs and membrane states"
+    }
+   ],
+   "classes": [
+    "Geometric inspection"
+   ],
+   "remainingEvidence": [
+    "Review stills"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A32",
+   "topic": "Every registry origin of each category: same renderer, associations and progress",
+   "checks": [
+    {
+     "check": "origins",
+     "class": "Simulation verified",
+     "scope": "enumerates thermal loops and controllers, links, boundaries, robots, work, controls with healthy, unreachable and stale paths; data-only fixture; source scan"
+    },
+    {
+     "check": "worker-views",
+     "class": "Simulation verified",
+     "scope": "worker read bridge"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": "Origins of belts and tablet join after those packages land; fabrication, reception, copying and observation origins are only enumerated as work categories (not driven through real jobs)",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A33",
+   "topic": "A/C/D primary links and fresh B/B2 scenario; restore post-shift saves",
+   "checks": [
+    {
+     "check": "thermal",
+     "class": "Simulation verified",
+     "scope": "A/C/D links healthy and indoor, B/B2 unchanged, no spare injection"
+    },
+    {
+     "check": "work",
+     "class": "Simulation verified",
+     "scope": "ordinary link order"
+    },
+    {
+     "check": "regress",
+     "class": "Simulation verified",
+     "scope": "save and restore"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A34",
+   "topic": "Select B and B2, edit default then binding, shared callers",
+   "checks": [
+    {
+     "check": "programming-ui",
+     "class": "Simulation verified",
+     "scope": "association chain and effective value source"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A35",
+   "topic": "Save valid and invalid drafts; shared procedure and automatic-only program",
+   "checks": [
+    {
+     "check": "programming-ui",
+     "class": "Simulation verified",
+     "scope": "Save messages, no dispatch, old revision retained"
+    },
+    {
+     "check": "control-feedback",
+     "class": "Simulation verified",
+     "scope": "G4 labels"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A36",
+   "topic": "energy_to_dock stall: block travel, exhaust observation, queue, timeout, reload",
+   "checks": [
+    {
+     "check": "work",
+     "class": "Simulation verified",
+     "scope": "blocked cause, caller timeout, restored identity"
+    },
+    {
+     "check": "control-feedback",
+     "class": "Simulation verified",
+     "scope": "feedback truthfulness"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": "Exhausted observation path variant is not asserted",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A37",
+   "topic": "Fresh/resumed record indexes; every terminal tab at both resolutions",
+   "checks": [
+    {
+     "check": "exploration",
+     "class": "Source inspected",
+     "scope": "H1 record absence"
+    },
+    {
+     "check": "opening",
+     "class": "Simulation verified",
+     "scope": "record removal"
+    },
+    {
+     "check": "typography",
+     "class": "Source inspected",
+     "scope": "typography declarations"
+    },
+    {
+     "check": "docs-grid",
+     "class": "Simulation verified",
+     "scope": "G20 grid of docs, Ops tabs, Stores, Info"
+    },
+    {
+     "check": "programs-grid",
+     "class": "Simulation verified",
+     "scope": "Programs tab grid"
+    }
+   ],
+   "classes": [
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "remainingEvidence": [
+    "Review stills",
+    "Fresh-player verified"
+   ],
+   "gap": "All-tab typography at 960x540 and 1280x720 is rendered evidence",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A38",
+   "topic": "One policy ranks all offers from another source",
+   "checks": [],
+   "classes": [],
+   "remainingEvidence": [],
+   "gap": "No automated check",
+   "automated": false,
+   "result": null
+  },
+  {
+   "id": "A39",
+   "topic": "Source forecast payload immutable after local rule edits",
+   "checks": [],
+   "classes": [],
+   "remainingEvidence": [],
+   "gap": "No automated check",
+   "automated": false,
+   "result": null
+  },
+  {
+   "id": "A40",
+   "topic": "Nested supported calls resolve without extra depth or name filters",
+   "checks": [],
+   "classes": [],
+   "remainingEvidence": [],
+   "gap": "No automated check; the work check follows the call tree of one procedure only",
+   "automated": false,
+   "result": null
+  },
+  {
+   "id": "A41",
+   "topic": "Good/poor observations: only local analysis data changes",
+   "checks": [],
+   "classes": [],
+   "remainingEvidence": [],
+   "gap": "No automated check",
+   "automated": false,
+   "result": null
+  },
+  {
+   "id": "A42",
+   "topic": "Equivalent evidence in different packets; counterfeit labels fail",
+   "checks": [],
+   "classes": [],
+   "remainingEvidence": [],
+   "gap": "No automated check",
+   "automated": false,
+   "result": null
+  },
+  {
+   "id": "A43",
+   "topic": "Robot, telescope, copy and network blocks use one entry-order model",
+   "checks": [
+    {
+     "check": "work",
+     "class": "Simulation verified",
+     "scope": "robot boundary block"
+    },
+    {
+     "check": "origins",
+     "class": "Simulation verified",
+     "scope": "one work row model over every registered category and executor"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": "Telescope calibration, storage, pointing and copy-network blocks are not driven",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A44",
+   "topic": "Water controller repair and copy: actions from the dependency graph only",
+   "checks": [
+    {
+     "check": "deps",
+     "class": "Simulation verified",
+     "scope": "OPS.deps registry and hierarchy"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": "Next-action derivation for water/copy work is not asserted",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A45",
+   "topic": "Audit all producers, records, parts, controls: no ID-specific privilege",
+   "checks": [
+    {
+     "check": "origins",
+     "class": "Simulation verified",
+     "scope": "no ID literal in shared views, data-only fixtures need no code"
+    },
+    {
+     "check": "change-selection",
+     "class": "Source inspected",
+     "scope": "candidate identity"
+    }
+   ],
+   "classes": [
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "remainingEvidence": [],
+   "gap": "Producers, records and analysis categories outside the six origin categories are not audited",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A46",
+   "topic": "Belt units derived from lane geometry",
+   "checks": [
+    {
+     "check": "belt-units",
+     "class": "Geometric inspection",
+     "scope": "H.C.BELTS against pits, ground provider and lane halves"
+    }
+   ],
+   "classes": [
+    "Geometric inspection"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A47",
+   "topic": "Belt direction per half agrees with stencils and chevrons",
+   "checks": [
+    {
+     "check": "lane-arrows",
+     "class": "Geometric inspection",
+     "scope": "A58 chevron and stencil data"
+    },
+    {
+     "check": "belt-units",
+     "class": "Geometric inspection",
+     "scope": "painted lane halves"
+    }
+   ],
+   "classes": [
+    "Geometric inspection"
+   ],
+   "remainingEvidence": [
+    "Review stills"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A48",
+   "topic": "Walk, run, sprint on and off a powered belt",
+   "checks": [
+    {
+     "check": "belt-physics",
+     "class": "Geometric inspection",
+     "scope": "player side of the powered belts: speeds add, eased, bounded stop, own motion for jog"
+    }
+   ],
+   "classes": [
+    "Geometric inspection"
+   ],
+   "remainingEvidence": [
+    "Route walked"
+   ],
+   "gap": "Headless grid walk with the real host snapshot rate is not asserted",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A49",
+   "topic": "Cross each gate at 14 and 22 m/s, 30/60 fps, every tick phase",
+   "checks": [
+    {
+     "check": "belt-physics",
+     "class": "Geometric inspection",
+     "scope": "gate leaf crossing on the real floor drive"
+    },
+    {
+     "check": "routes-speed",
+     "class": "Geometric inspection",
+     "scope": "14 m/s margin floor"
+    },
+    {
+     "check": "routes-speed22",
+     "class": "Geometric inspection",
+     "scope": "22 m/s gate matrix (opt-in)"
+    }
+   ],
+   "classes": [
+    "Geometric inspection"
+   ],
+   "remainingEvidence": [],
+   "gap": "Repeat with pressure, membrane, jam and no power is covered only as far as the named checks state",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A50",
+   "topic": "Belt breaker trip, shed, supply loss, impact and jam",
+   "checks": [
+    {
+     "check": "belt-sim",
+     "class": "Simulation verified",
+     "scope": "registry, power, fail-safe braking, C&W trip, damage, persistence"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A51",
+   "topic": "Controls of every belt unit, emergency stop, stations within 250 m",
+   "checks": [
+    {
+     "check": "belt-sim",
+     "class": "Simulation verified",
+     "scope": "hardwired emergency stop and RESET, motion-detect AUTO"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": "Station spacing within 250 m, reachability and G4 feedback are not asserted by the named check",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A52",
+   "topic": "Edit and Save a belt binding; reload; stale controller Unknown",
+   "checks": [
+    {
+     "check": "belt-sim",
+     "class": "Simulation verified",
+     "scope": "installed programs and persistence of the belt equipment"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": "Save installs only, the physical control starts, and stale-controller Unknown for a belt binding are not asserted",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A53",
+   "topic": "Comparable unit by data only: canonical page, generated controls table, no IF- page",
+   "checks": [
+    {
+     "check": "belt-units",
+     "class": "Geometric inspection",
+     "scope": "unit count follows geometry data"
+    },
+    {
+     "check": "docs",
+     "class": "Simulation verified",
+     "scope": "canonical pages and no IF- page"
+    },
+    {
+     "check": "origins",
+     "class": "Simulation verified",
+     "scope": "fixtures by data for loops, links, controls and work"
+    }
+   ],
+   "classes": [
+    "Geometric inspection",
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": "Belt unit by data and its manual page are not driven end to end",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A54",
+   "topic": "Route evidence with belts powered and unpowered; lines beside belts",
+   "checks": [
+    {
+     "check": "route-lines",
+     "class": "Geometric inspection",
+     "scope": "lines beside the belts, decals outboard, hall lines continue"
+    },
+    {
+     "check": "routes",
+     "class": "Geometric inspection",
+     "scope": "route legs"
+    }
+   ],
+   "classes": [
+    "Geometric inspection"
+   ],
+   "remainingEvidence": [
+    "Review stills"
+   ],
+   "gap": "Belt-aware travel times with belts powered and unpowered are not asserted",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A55",
+   "topic": "No trace of any folded IF- page ID; Reference unavailable for an old ID",
+   "checks": [
+    {
+     "check": "docs",
+     "class": "Simulation verified",
+     "scope": "registrations, generated pages, search and indexes"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A56",
+   "topic": "Sector 1 cell release: leave, hold, depleted battery, pressure and membrane refusals",
+   "checks": [
+    {
+     "check": "routes-release",
+     "class": "Geometric inspection",
+     "scope": "gate release walk"
+    },
+    {
+     "check": "routes-release-semantics",
+     "class": "Simulation verified",
+     "scope": "E-026 semantics and mutants"
+    },
+    {
+     "check": "supply-cause",
+     "class": "Simulation verified",
+     "scope": "release row and cause"
+    }
+   ],
+   "classes": [
+    "Geometric inspection",
+    "Simulation verified"
+   ],
+   "remainingEvidence": [
+    "Route walked",
+    "Review stills"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A57",
+   "topic": "Home Core lift ride, mid-ride trip, reclose, save mid-ride",
+   "checks": [
+    {
+     "check": "level-lift",
+     "class": "Simulation verified",
+     "scope": "registered-lift behaviour, rescue drive, save and restore"
+    },
+    {
+     "check": "level-lift-views",
+     "class": "Simulation verified",
+     "scope": "views like the spoke lifts"
+    },
+    {
+     "check": "level-lift-walk",
+     "class": "Geometric inspection",
+     "scope": "walk proof of cars, doors and landings"
+    },
+    {
+     "check": "level-lift-baseline",
+     "class": "Simulation verified",
+     "scope": "baseline equivalence"
+    }
+   ],
+   "classes": [
+    "Geometric inspection",
+    "Simulation verified"
+   ],
+   "remainingEvidence": [
+    "Route walked",
+    "Review stills"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A58",
+   "topic": "Painted stencils and shader chevrons agree in both halves",
+   "checks": [
+    {
+     "check": "lane-arrows",
+     "class": "Geometric inspection",
+     "scope": "generated chevron and stencil data"
+    }
+   ],
+   "classes": [
+    "Geometric inspection"
+   ],
+   "remainingEvidence": [
+    "Review stills",
+    "Fresh-player verified"
+   ],
+   "gap": "User acceptance in rendered stills (Q52)",
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A59",
+   "topic": "Every wall-attached label: zero overlaps and hidden labels",
+   "checks": [
+    {
+     "check": "wall-label",
+     "class": "Geometric inspection",
+     "scope": "all mounts with deliberately overlapping fixture and resolver mutant"
+    },
+    {
+     "check": "label-overlap",
+     "class": "Geometric inspection",
+     "scope": "role plates and door plates"
+    }
+   ],
+   "classes": [
+    "Geometric inspection"
+   ],
+   "remainingEvidence": [
+    "Review stills"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A60",
+   "topic": "Handheld tablet: Q key, local and remote controls, refusals",
+   "checks": [
+    {
+     "check": "tablet",
+     "class": "Simulation verified",
+     "scope": "tablet model, remote limits and mutants"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [
+    "Review stills",
+    "Fresh-player verified"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A61",
+   "topic": "All 74 registered breakers reclose through the ordinary CLOSE",
+   "checks": [
+    {
+     "check": "breaker-links",
+     "class": "Simulation verified",
+     "scope": "presses CLOSE on every breaker, with mutants"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A62",
+   "topic": "Readings tab: dependency hierarchy, collapsed, no empty headings",
+   "checks": [
+    {
+     "check": "deps",
+     "class": "Simulation verified",
+     "scope": "OPS.deps hierarchy"
+    },
+    {
+     "check": "terminal-views",
+     "class": "Simulation verified",
+     "scope": "Readings hierarchy through the DOM stub"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [
+    "Review stills",
+    "Fresh-player verified"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A63",
+   "topic": "Every terminal tab: static grid, two font families, sizes and weights ratchet",
+   "checks": [
+    {
+     "check": "typography",
+     "class": "Source inspected",
+     "scope": "typography ratchet"
+    },
+    {
+     "check": "typography-selftest",
+     "class": "Source inspected",
+     "scope": "ratchet mutants"
+    },
+    {
+     "check": "docs-grid",
+     "class": "Simulation verified",
+     "scope": "DOC and Ops tabs grid"
+    },
+    {
+     "check": "programs-grid",
+     "class": "Simulation verified",
+     "scope": "Programs tab grid"
+    }
+   ],
+   "classes": [
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "remainingEvidence": [
+    "Review stills"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null
+  },
+  {
+   "id": "A64",
+   "topic": "Controls tab: grouped by room and dependency, jump to trace",
+   "checks": [
+    {
+     "check": "terminal-views",
+     "class": "Simulation verified",
+     "scope": "Controls scope through the DOM stub"
+    }
+   ],
+   "classes": [
+    "Simulation verified"
+   ],
+   "remainingEvidence": [
+    "Review stills",
+    "Fresh-player verified"
+   ],
+   "gap": null,
+   "automated": true,
+   "result": null
+  }
+ ]
+}

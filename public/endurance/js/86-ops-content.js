@@ -619,7 +619,7 @@ Later codes can be consequences of earlier ones, or of what was done afterwards.
 
   // Note: §12 physical controls: one manual for the four control interfaces (catalogue manual 'CTL-PANEL'); R-EV-0004/0005 refer to §2/§3.
   man({
-    id: 'CTL-PANEL', rev: 1, title: 'Physical controls · buttons, switches, selectors and key switches', kind: 'interface', terminal: 'doc.ops',
+    id: 'CTL-PANEL', rev: 2, title: 'Physical controls · buttons, switches, selectors and key switches', kind: 'interface', terminal: 'doc.ops',
     covers: { interfaces: ['CTL_BUTTON@1', 'CTL_SWITCH@1', 'CTL_SELECTOR@1', 'CTL_KEY@1'], errors: ['R-EV-0004', 'R-EV-0005'] },
     sections: [
       S(1, 'Purpose', `Every manually started piece of station work begins at a physical control: a lift landing button, a receiver REPAIR button, a pump service switch, a scene selector, a vent key switch. A control is equipment with a stable ID, a label, a host controller and a supply. Its contacts fire events; the installed bindings decide what happens (OPS-LANG §11). The control itself decides nothing.
@@ -646,7 +646,7 @@ An event reaches its bindings only if the control has supply and a working conne
 A control may carry several bindings; each runs on its program's host with that subsystem's authority. Rebinding a control changes what it starts, never what it is or what it may reach (OPS-LANG §11, R-CAP-0003).
 
 Programs may themselves cause events (an operation completing, a controller starting). A chain of events started by events is followed up to 16 levels; deeper cascades are refused with R-EV-0005, usually a binding that re-triggers its own source.`, true),
-      S(4, 'Control records', `Each control has a consultable record at information terminals and through INSPECT at programming terminals: its ID, label and location, its events, the bindings installed on it with their revisions, the host controller and its supply and connection state, the receiving programs, the programming terminal where its bindings are edited and the documentation terminal for its equipment. The record also lists the last events with their delivery result.
+      S(4, 'Control records', `Each control has a consultable record at information terminals and through INSPECT at programming terminals: its ID, label and location, its events, the bindings installed on it with their revisions, the host controller and its supply and connection state, the receiving programs, the programming terminal where its bindings are edited and the documentation terminal for its equipment. The record also lists the last events with their delivery result. The handheld Ops tablet shows the same record and operates the control (OPS-TABLET).
 
 The trace of every run started from a control begins with the event, the control ID, the binding and its revision.`),
       S(5, 'Repeated presses and stopping work', `What a second press does while work is still running is written in the binding (REPEAT, OPS-LANG §14): ignore it, report busy, queue one more run, or end the running program (issued work continues). A control labelled STOP is an ordinary control bound to a program that issues the equipment's own stop or cancel operation. Walking away from a panel, closing an editor or a WAIT timeout stops nothing.`),
@@ -800,7 +800,7 @@ The trace of every run started from a control begins with the event, the control
   });
 
   man({
-    id: 'POWER-SERVICE', rev: 8, title: 'Power distribution service manual', kind: 'service', terminal: 'doc.power', canonical: true,
+    id: 'POWER-SERVICE', rev: 9, title: 'Power distribution service manual', kind: 'service', terminal: 'doc.power', canonical: true,
     covers: { interfaces: ['PWR_BUS@1', 'PWR_STORE@1', 'PWR_CB@1', 'PWR_CABLE@1'], equipment: ['power.cb.s4.hull', 'power.cable.s4.hull', 'bnd.hull_door_4'] },
     legacy: { '1': 'operation', '2': 'operation.loads', '3': 'troubleshooting.tripped-breakers', '4': 'eclipse', '5': 'load-shedding', '6': 'troubleshooting.transients' },
     sections: [
@@ -836,7 +836,9 @@ The trace of every run started from a control begins with the event, the control
         { t: 'p', text: 'A breaker is a motor-operated DC breaker with a physical trip unit that acts on overcurrent and fault current; it is not configurable. A tripped breaker stays open until closed again, and hull service breakers never reclose on their own. Closing onto a persisting fault trips again and increments trip_count. close() completes in about 0.5 s (close.done) or fails when the breaker trips again. The priority setting (0 to 4) orders the circuit behind a breaker for load shedding by ctl.power: 1 essential, 4 deferrable, 0 leaves each load on its own priority; feeder breakers (main, tie) carry no circuit priority (E-PWR-0104). Opening a breaker removes supply: doors on the circuit hold position and heaters stop.' },
         { t: 'example', text: 'PROCEDURE reclose_hull_s4\n\nSETTINGS\n  breaker : PWR_CB = power.cb.s4.hull\n\nSTEPS\n  010  READ breaker.state INTO position\n\n  020  IF position = "tripped"\n  030    breaker.close\n           RESULT reclose\n  040    WAIT  reclose.done\n           TIMEOUT 10 s\n       ENDIF\nEND' },
         { t: 'h', n: 'buses', text: 'Buses and circuits' },
-        { t: 'p', text: 'Each bus feeds switchable circuits (power.circuit.<bus>.<name>: main, control, thermal, eclss, boundaries, water, lighting, garden, hull, aux as fitted). Every circuit has its own breaker (power.cb.<bus>.<name>) and a motor-operated transfer switch that ties it to its normal bus or an adjacent bus through that bus\'s tie feeder (power.cb.<bus>.tie). Voltage is 6 kV DC nominal. A bus without supply reads energised FALSE; a stale reading means the meter path is lost, not that the bus is dead. assign_circuit takes a circuit ID from the one-line drawing (PWR-DIST §2, DWG-PWR-S4) and a source that is its normal bus or an adjacent sector bus; the transfer takes about 8 s (move.done) and an interlock refusal reports E-PWR-0104. Moving a circuit does not close its breaker (a tripped breaker stays tripped on the new source) and adds its load to the new source, which sheds by priority if overloaded.' },
+        { t: 'p', text: 'Each bus feeds switchable circuits (power.circuit.<bus>.<name>: main, control, thermal, eclss, boundaries, water, lighting, garden, hull, transport, belts, aux as fitted). Every circuit has its own breaker (power.cb.<bus>.<name>) and a motor-operated transfer switch that ties it to its normal bus or an adjacent bus through that bus\'s tie feeder (power.cb.<bus>.tie). Voltage is 6 kV DC nominal. A bus without supply reads energised FALSE; a stale reading means the meter path is lost, not that the bus is dead. assign_circuit takes a circuit ID from the one-line drawing (PWR-DIST §2, DWG-PWR-S4) and a source that is its normal bus or an adjacent sector bus; the transfer takes about 8 s (move.done) and an interlock refusal reports E-PWR-0104. Moving a circuit does not close its breaker (a tripped breaker stays tripped on the new source) and adds its load to the new source, which sheds by priority if overloaded.' },
+        // Note: C-031: the belts circuit priority is read from H.C.BELT, the same value the belt loads attach with.
+        { t: 'p', text: 'The belts circuit power.circuit.<bus>.belts of each sector bus feeds the middle-lane belt units of that sector through its breaker power.cb.<bus>.belts (power.cb.s<N>.belts on sector bus N). It is a deferrable load at shed priority ' + H.C.BELT.priority + ', shed first; a shed or opened belts breaker stops the belts by their spring brakes and nothing else (BELT-SERVICE).' },
         { t: 'h', n: 'storage', text: 'Storage' },
         { t: 'p', text: 'Two battery strings in Switchgear & Storage (power.store_a, power.store_b) hold 6 000 kWh each; charge up to 1 600 kW, discharge up to 4 200 kW each. In sunlight the photovoltaic drum carries the load and charges storage up to charge_limit (recommended 80 to 95 %; a higher limit draws more power in sunlight). priority (1 first) decides which string carries the eclipse. Settings complete on acceptance; charge follows the actual energy flow. String contactors must be closed and cell temperature within the string monitor\'s limits.' },
         { t: 'h', n: 'conductors', text: 'Conductors' },
@@ -884,13 +886,13 @@ The trace of every run started from a control begins with the event, the control
       ], { collapsed: true }),
       C('load-shedding', 'Load shedding', [
         { t: 'p', text: 'When a bus cannot carry its load, circuits are shed in priority order 4 to 1. Shed circuits return automatically when capacity allows.' },
-        { t: 'table', columns: ['Priority', 'Circuits'], rows: [['1', 'Life support, thermal pumps, Ops and Alt Ops consoles, record stores.'], ['2', 'Lifts, robot charging, doors.'], ['3', 'Lighting, fabrication.'], ['4', 'Habitat and convenience circuits.']] },
+        { t: 'table', columns: ['Priority', 'Circuits'], rows: [['1', 'Life support, thermal pumps, Ops and Alt Ops consoles, record stores.'], ['2', 'Lifts, robot charging, doors.'], ['3', 'Lighting, fabrication.'], ['4', 'Habitat and convenience circuits.']].map((r) => (r[0] === String(H.C.BELT.priority) ? [r[0], r[1].replace(/\.$/, '') + '; middle-lane belts (power.circuit.<bus>.belts).'] : r)) },
       ], { collapsed: true }),
     ],
   });
 
   man({
-    id: 'PWR-DIST', rev: 4, title: 'Distribution schedule · sector circuits and buses', kind: 'service', terminal: 'doc.power',
+    id: 'PWR-DIST', rev: 5, title: 'Distribution schedule · sector circuits and buses', kind: 'service', terminal: 'doc.power',
     covers: { equipment: ['power.bus.s1', 'power.bus.s4', 'power.bus.garden', 'power.cb.s4.hull'] },
     sections: [
       { n: '1', h: '§1  Bus list', blocks: [
@@ -908,7 +910,7 @@ The trace of every run started from a control begins with the event, the control
       { n: '2', h: '§2  Circuits by function', blocks: [
         { t: 'p', text: 'Circuits are named power.circuit.<bus>.<function>, each with its breaker power.cb.<bus>.<function>. Not every bus has every circuit.' },
         { t: 'table', columns: ['Function', 'Serves', 'Priority'], rows: [
-          ['control', 'Controller hosts and field controllers', '1'], ['thermal', 'Loop pumps', '1'], ['eclss', 'Life support', '1'], ['boundaries', 'Gate doors, membranes, ducts', '2'], ['water', 'Water plant pumps and masts', '2'], ['garden', 'Garden care and crop bay services', '2'], ['lighting', 'Area lighting', '3'], ['hull', 'Hull service door, conduit lights and heaters (sectors 4 and 6)', '2'], ['transport', 'Lift machines (level lifts on their sector bus, LIFT-OPS §7)', '2'], ['aux', 'Habitat and convenience', '4'],
+          ['control', 'Controller hosts and field controllers', '1'], ['thermal', 'Loop pumps', '1'], ['eclss', 'Life support', '1'], ['boundaries', 'Gate doors, membranes, ducts', '2'], ['water', 'Water plant pumps and masts', '2'], ['garden', 'Garden care and crop bay services', '2'], ['lighting', 'Area lighting', '3'], ['hull', 'Hull service door, conduit lights and heaters (sectors 4 and 6)', '2'], ['transport', 'Lift machines (level lifts on their sector bus, LIFT-OPS §7)', '2'], ['belts', 'Middle-lane belt units of the sector (BELT-SERVICE)', String(H.C.BELT.priority)], ['aux', 'Habitat and convenience', '4'],
         ] },
         { t: 'p', text: 'Every lift machine is a load on the transport circuit of one bus: a spoke lift on the sector bus of its spoke (spoke A on power.bus.s1 to spoke F on power.bus.s6), the central lift and the transfer pod on power.bus.garden, a level lift on the bus of its sector (LIFT-OPS §7). No lift is on power.bus.spokes. A machine draws 2 kW at rest and, while the motor works at full power, up to 180 kW more (spoke lift), 60 kW (central lift), 30 kW (transfer pod) or 8 kW (level lift). Each machine keeps a battery rescue drive that finishes a trip at reduced speed if supply is lost (LIFT-OPS §5). Circuit assignment and reclose are done at the Power programming terminal in Switchgear & Storage.' },
       ] },
@@ -1021,6 +1023,8 @@ mode needs the lifesupport capability (Life Support programming terminal). power
         { t: 'p', text: 'Operate the pressure boundaries of the ring: doors, gate arches, seals, duct dampers and airlocks. Pedestrian door pairs (auto-sliding leaves), gate arch membranes (' + H.C.GATE_TAGS.length + ' portal arches, cassette-stowed), stack doors at spoke ends, duct dampers, hull service doors (robot airlocks) and containment pressure-step doors are the boundary types.' },
         { t: 'h', n: 'gate-arches', text: 'Gate arches' },
         { t: 'p', text: 'A gate arch isolates only when its membrane is deployed and sealed. Door leaves in the arch are a separate boundary. The membrane deploys by gravity from its cassette on the local pressure-differential trigger or on command.' },
+        { t: 'h', n: 'gate-approach', text: 'Fast walkers and belts at the gates' },
+        { t: 'p', text: 'The middle-lane belts run on through the pedestrian passage of every gate; the next unit starts at the gate plane. A gate leaf starts opening when a walker comes within its presence reach, which grows with the closing speed of the walker: the near radius plus the closing speed times the measured request-to-open latency (presence message, one controller tick, leaf travel until the lane is clear, one frame), up to a cap. So the leaf clears the lane in time even for a walker sprinting on a running belt, and the leaf collision follows the leaf as it actually opens. A leaf that refuses (no power, jammed, membrane deployed, pressure difference above the limit, held closed) still stops a fast walker: the contact raises door-blocked, the status line names the cause, and the belt unit running toward that gate reads blocked and is stopped by its controller (BELT-SERVICE).' },
         { t: 'h', n: 'isolation', text: 'Commanded isolation' },
         { t: 'p', text: 'Commands go to each boundary\'s controller. A boundary without supply holds position. A leaf reporting blocked has stopped against an obstruction or a mechanical fault and must be cleared locally or by robot. Isolation is complete only when every boundary in the group reports sealed; partial isolation is reported as such.' },
         { t: 'h', n: 'airlocks', text: 'Airlocks' },
@@ -1099,7 +1103,7 @@ mode needs the lifesupport capability (Life Support programming terminal). power
   // Note: sections are built on first read; O.plant.REL exists once the plant module has initialised (docs register in the content init, later).
   let boundaryBuilt = null;
   man({
-    id: 'BOUNDARY-SERVICE', rev: 6, title: 'Pressure boundaries · doors, gates, seals, ducts', kind: 'service', terminal: 'doc.lifesupport', canonical: true,
+    id: 'BOUNDARY-SERVICE', rev: 7, title: 'Pressure boundaries · doors, gates, seals, ducts', kind: 'service', terminal: 'doc.lifesupport', canonical: true,
     covers: { interfaces: ['BND_CTL@1', 'GATE_REL@1'] },
     legacy: { '1': 'operation', '2': 'operation.gate-arches', '3': 'operation.isolation', '4': 'operation.airlocks' },
     get sections() {
@@ -1518,6 +1522,46 @@ uplink (TEXT): the neighbour the node currently uses as its uplink (primary or t
     ],
   });
 
+  // Note: C-034: the handheld Ops tablet page; its controls reference is generated from the registry when the page is registered (init), so a control flagged remote appears without editing this page.
+  const tabletRemote = () => (O.controls ? O.controls.list().filter((c) => c.remote) : []).sort((a, b) => String(a.subsystem).localeCompare(String(b.subsystem)) || a.id.localeCompare(b.id));
+  const tabletTerms = (c) => (O.term ? O.term.list().filter((t) => (t.role === 'prog' && c.subsystem && (t.caps || []).includes(c.subsystem)) || (c.remote === 'routine' && (t.role === 'ops' || t.role === 'altops'))).map((t) => t.label || t.id) : []);
+  man({
+    id: 'OPS-TABLET', rev: 1, title: 'Ops tablet · listing and operating physical controls', kind: 'service', terminal: 'doc.ops',
+    covers: {},
+    get sections() {
+      const rc = tabletRemote();
+      return [
+        S(1, 'Purpose', `The Ops tablet is a handheld list of the physical controls of the station. It shows each control by the name it is registered under and by the legend on its plate, and it operates a control the same way a hand on the plate does: one contact, one event. The installed bindings decide what the contact starts (CTL-PANEL §3).
+
+The tablet adds nothing to what a control can do. It has no program editor, no Save, no Run or Apply, no schedule and no batch; programs are written and saved at the programming terminals (OPS-LANG §11). It is a tool you carry, not an assistant.`),
+        S(2, 'Raising and lowering', `Q raises the tablet while you walk and no console is open; Q or Esc lowers it. On a touch screen use the Tablet button. While it is raised you stand still and the station keeps running: pressure, fire and power faults act on you exactly as at a console. A console and the tablet are never open together, and the tablet lowers when the menu opens.
+
+Keys: Up and Down select, Enter operates, L lifts a cover, / filters, 1 2 3 switch tabs, ? lists the keys.`),
+        S(3, 'Tabs', `Near me lists the controls whose plate you can reach from where you stand, grouped by room and station. All controls lists every registered control in the same groups; open a group with Enter. Record shows the record of the selected control: identity, events, installed bindings with their revisions, host, receiving programs, programming terminal and manuals (CTL-PANEL §4). The Ops terminals keep the same record as the read-only reference.
+
+Each row shows the plate legend, the registered name and one status word (Ready, Accepted, Busy, Blocked, Failed or Completed). Below the list the tablet shows the status with its time and quality, what is installed, whether and how you can operate the control, where its bindings are edited, and the control ID as the source.`),
+        S(4, 'Operating a control', `The action button names the contact: Press for a button, Set ON or OFF for a switch, Turn key for a key switch, Select followed by the detent for a selector. A covered button needs Lift cover first and then Press within 8 seconds, as at the plate.
+
+The result appears directly below the action: delivered with the work it started, or no binding installed (the contact started nothing), or not delivered with the reason (no supply at the control, no path to its host). A refusal by the tablet fires no event and names the reason.`),
+        S(5, 'Reach at the plate', `A control is within reach when you are inside the envelope of its panel (2 m plus half the panel width), in front of the plate and in the same room. No aiming is needed. Out of reach, the tablet says why: too far, behind the panel, another room, or the panel is not installed. An unpowered or damaged panel is listed and stays blocked, as at the plate.`),
+        S(6, 'Reach through the network', `A control out of reach can be operated only through the ship network, and only when all of these hold:
+
+  1  the control is marked as accepting a networked contact (the list below; everything else is unmarked);
+  2  a terminal with a live screen stands within 6 m of you in the same room, and the tablet links to it;
+  3  the terminal has power and its authority covers the control (a programming terminal of the control's subsystem; Ops terminals only for controls marked routine);
+  4  the control has supply and a working path to its host controller, and a network path from the terminal to the control exists.
+
+Covered buttons, key switches, controls without a host connection (the gate release buttons) and controls on a damaged panel are never operated through the network. The first failing condition is shown in words and nothing is fired. A cut cable, a dead host or a lost supply turns the entry back to plate only at the next refresh; restoring it turns it on again.`, true),
+        S(7, 'Honest readings', `Every state shows its source (the control ID), its time and its quality: live, or last known with the time and Unknown when the control or its host cannot be reached. The tablet refreshes at most once per second while raised and reads nothing while lowered. A state is never made up.`),
+        S(8, 'Trace', `An event from the tablet records its origin: pressed on the tablet at the plate, or pressed on the tablet from the linked terminal. The trace of a run started this way begins with that event, the control ID, the binding and its revision (CTL-PANEL §4).`),
+        { n: '9', h: '§9  Controls reference', blocks: [
+          { t: 'p', text: 'Registered controls: ' + (O.controls ? O.controls.list().length : 0) + '. Controls marked as accepting a networked contact: ' + rc.length + '. This table is generated from the control registry.' },
+          { t: 'table', columns: ['Control', 'Name', 'Legend', 'Subsystem', 'Linked terminal'], rows: rc.map((c) => [c.id, c.label, c.legend || '—', c.subsystem || '—', tabletTerms(c).join(', ') || '—']) },
+        ] },
+      ];
+    },
+  });
+
   man({
     id: 'RECORDS', rev: 2, title: 'Record stores and replication', kind: 'service', terminal: 'doc.ops',
     covers: {},
@@ -1528,7 +1572,7 @@ uplink (TEXT): the neighbour the node currently uses as its uplink (primary or t
   });
 
   man({
-    id: 'LIFT-OPS', rev: 5, title: 'Lift operations', kind: 'service', terminal: 'doc.ops',
+    id: 'LIFT-OPS', rev: 6, title: 'Lift operations', kind: 'service', terminal: 'doc.ops',
     covers: { interfaces: ['LIFT_CTL@1', 'LIFT_DRV@1'], errors: ['E-LFT-0101', 'E-LFT-0102', 'E-LFT-0103', 'E-LFT-0104', 'E-LFT-0105', 'E-LFT-0106'] },
     sections: [
       S(1, 'Lifts', `Six spoke lifts transport.spoke_a … f (tilting sealed cabs, deck ↔ garden kiosk, about 92 s), the garden central lift transport.central (Station A · node · Station B through the full-height glass shaft, about 2 min) and the spindle transfer pod transport.pod (node dock ↔ traffic cupola, 432 m)${LVL.length ? '. The ' + LVL.length + ' below-deck level lifts (§7) connect the Ring deck with the room below: ' + lvList : ''}. Landing call buttons and car buttons are physical controls (CTL-PANEL): transport.<lift>.landing_<stop>.call_button and transport.<lift>.cab.button_<stop>. The Ops desk also has one garden call button per spoke lift (transport.spoke_<x>.garden_call_button), each bound to lift_landing_request with its lift and garden stop; level lifts have none.`),
@@ -1551,13 +1595,113 @@ A press is followed through this chain in the traces: button event, binding, req
       S(4, 'Machine', `The car machine is physics (LIFT_DRV): at 100 % torque a spoke car accelerates at 1.5 m/s² (central lift 1.2 m/s²), torque rises at most 3 m/s³, the lining brakes at about 2.5 m/s². The motion program asks for torque and releases the brake; how fast the car actually moves follows its mass, the load and the motor's limits. A level car accelerates at 1.0 m/s² at 100 % torque; its motion program cruises at up to 1.6 m/s, accelerates at 0.8 m/s² with a 1.2 s ramp, and levels at 0.1 m/s within 0.15 m of the landing.`),
       S(5, 'Supply and rescue drive', `Every lift machine is on the transport circuit of one bus (PWR-DIST §2): a spoke lift on the bus of its sector, the central lift and the transfer pod on the garden bus, a level lift on the bus of its sector (§7). A call registers without drive supply (E-LFT-0102); the dispatch program decides whether the car travels. If supply is lost during travel, the battery rescue drive feeds the motor at limited power (E-LFT-0103; about 6 m/s cruise on a spoke, 2.4 m/s on the central lift; the level lift motion program caps cruise at 1.6 m/s) and the motion program decides where the car stops. Without supply the landing buttons are dark and their presses reach nothing.`),
       S(6, 'Safety chain', `The safety chain is hardware in series with the motor contactor: car door lock, hoistway doors within 12 m of the car, overspeed governor (23 m/s spoke, 9.6 m/s central, 2.6 m/s level lift) and the controller watchdog. On a level lift the landing door contacts are in the chain too: a landing door that is not closed while the car is away from that landing opens it. When it opens while the brake is released, the contactor drops and the spring brake stops the car (E-LFT-0105), whatever the motion program requests. No program can bridge it; closing the door or resetting the governor closes it again. The safety gear releases once the car has rested 5 s.`),
-      S(7, 'Level lifts', `The level lifts carry a sealed cab ${lvRide} m straight down from the Ring deck to a room below the deck. Each has two stops, transport.level_<id>.stops.deck (Ring deck landing) and transport.level_<id>.stops.level (the room below), and is on the lift group transport.lifts and the group transport.levels.
-
-${LVL.map((l) => '  ' + lvId(l).padEnd(28) + l.name.padEnd(26) + 'Ring deck ↔ ' + l.room + '  (sector ' + (l.sector + 1) + ')').join('\n')}
-
-Doors: the car door is driven by the door motor of LIFT_DRV. The deck landing door and the level landing door are coupled to it mechanically: a landing door follows the car door only while the car stands in that landing's door zone (within 0.2 m) and closes otherwise, so no landing door is open without the car. Read the openings in the drive: door (car), deck_door and level_door. Position and landing: position on LIFT_CTL is the travel from the Ring deck landing (0 m at the deck, ${lvRide} m at the level landing); at and landing name the docked stop (deck, level or between); call_deck and call_level show the registered calls. Controls: transport.level_<id>.landing_deck.call_button, .landing_level.call_button, .cab.button_deck, .cab.button_level; the bindings and the three programs are listed in §2 with x = level_<id>. Supply and the rescue drive are as in §5, the safety chain as in §6; the door restrictor keeps the car door, and so both landing doors, shut outside a door zone.`),
+      { n: '7', h: '§7  Level lifts', blocks: [
+        { t: 'p', text: `The level lifts carry a sealed cab ${lvRide} m straight down from the Ring deck to a room below the deck. Each has two stops, transport.level_<id>.stops.deck (Ring deck landing) and transport.level_<id>.stops.level (the room below), and is on the lift group transport.lifts and the group transport.levels.` },
+        { t: 'table', columns: ['Lift', 'Name', 'Stops', 'Sector'], rows: LVL.map((l) => [lvId(l), l.name, 'Ring deck ↔ ' + l.room, String(l.sector + 1)]) },
+        { t: 'p', text: `Doors: the car door is driven by the door motor of LIFT_DRV. The deck landing door and the level landing door are coupled to it mechanically: a landing door follows the car door only while the car stands in that landing's door zone (within 0.2 m) and closes otherwise, so no landing door is open without the car. Read the openings in the drive: door (car), deck_door and level_door. Position and landing: position on LIFT_CTL is the travel from the Ring deck landing (0 m at the deck, ${lvRide} m at the level landing); at and landing name the docked stop (deck, level or between); call_deck and call_level show the registered calls. Controls: transport.level_<id>.landing_deck.call_button, .landing_level.call_button, .cab.button_deck, .cab.button_level; the bindings and the three programs are listed in §2 with x = level_<id>. Supply and the rescue drive are as in §5, the safety chain as in §6; the door restrictor keeps the car door, and so both landing doors, shut outside a door zone.` },
+      ] },
     ],
   });
+
+  // ---- BELT-SERVICE begin
+  // Note: C-031 / G15.9: unit rows, control ids and machine numbers come from H.C.BELTS, H.C.BELT, H.opsBelts and the control registry; no unit is named in this source.
+  const beltSections = (OB, B) => {
+    const rows = OB.rows, n = rows.length, CT = O.controls;
+    const ctl = (id) => (CT && CT.get ? CT.get(id) : null);
+    const has = (id) => !!ctl(id);
+    const vals = (id, d) => ((ctl(id) || {}).values || d).join(' / ');
+    const r0 = OB.ctlIds(rows[0]);
+    const rate = ((OB.controllerSrc(OB.units[0]).match(/RATE\s+(\S+\s+\S+)/) || [])[1]) || 'its RATE';
+    const pct = (f) => Math.round(100 * f) + ' %';
+    const fwd = rows.filter((r) => r.dir > 0).length;
+    const diag = (O.diag && O.diag.defs ? O.diag.defs() : []).filter((g) => /^E-BLT-/.test(g.code)).map((g) => g.code);
+    const unitRow = (r) => {
+      const ids = OB.ctlIds(r);
+      return [r.id, r.label, (r.y < 0 ? 'low-y half' : 'high-y half') + ', ' + (r.dir > 0 ? 'toward +s' : 'toward −s'), r.len.toFixed(1) + ' m', r.bus,
+        [ids.service, ids.start, ids.stop, ids.speed].filter(has).join(', '), has(ids.reset) ? ids.reset : '—', ids.estops.filter(has).join(', ')];
+    };
+    return [
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Operate the powered belts of the ring middle lane. The lane is split at its centre line into two halves; each half is one belt unit between two interruptions (a spoke obstacle or a sector isolation gate plane). There are ' + n + ' units, ' + fwd + ' running toward +s on the low-y half and ' + (n - fwd) + ' toward −s on the high-y half, the same direction as the painted floor arrows. The direction is fixed by the installation; nothing reverses a unit. Each unit is registered equipment with the BELT_CTL interface and a BELT_DRV drive, hosted by ctl.transport.' },
+        { t: 'h', n: 'travel', text: 'Travel on the belts' },
+        { t: 'p', text: 'A running belt adds its surface speed, ' + B.speed + ' m/s at full speed, to your own walking, running or sprinting pace; your own pace stays what it is. Step on and off anywhere along the lane; the unit end slows you gently before the spoke obstacle. Belts run on through the gate passages: the next unit starts at the gate plane, and the gate leaf opens in time for a walker sprinting on a belt (BOUNDARY-SERVICE). The coloured route lines run beside the belt, never on it, at most two per side, so a route can be followed on foot whether the belt runs or not. A stopped, unpowered or tripped unit is plain floor.' },
+        { t: 'h', n: 'auto', text: 'Automatic running' },
+        { t: 'p', text: 'In AUTO the unit controller belt_control_<n> (a CONTROLLER at ' + rate + ' on ctl.transport) starts the unit when the motion detector at its entry sees a person or a robot, with a lead of ' + B.detectLead + ' m upstream, and stops it after ' + B.idleStop + ' s without motion. It also stops a unit whose downstream gate refuses to open (observation blocked). Units are idle and armed at the start of the watch.' },
+        { t: 'h', n: 'power', text: 'Supply' },
+        { t: 'p', text: 'Each sector bus feeds its units through the circuit power.circuit.<bus>.belts with the breaker power.cb.<bus>.belts (power.cb.s<N>.belts on sector bus N). A unit is rated ' + B.kWperM + ' kW per metre of belt; it draws ' + pct(B.idleFraction) + ' of that running empty, rising with speed, and only standby power when stopped. The belts circuit is a deferrable load at shed priority ' + B.priority + ': it is shed first (POWER-SERVICE).' },
+        { t: 'h', n: 'fail-safe', text: 'Stopping and fail-safe' },
+        { t: 'p', text: 'The drive accelerates at ' + B.accelUp + ' m/s2. A service stop brakes at ' + B.brakeService + ' m/s2. Loss of supply or of the controller host opens the motor contactor and the spring brake stops the unit at ' + B.brakeFailSafe + ' m/s2, without any program. An emergency stop brakes at ' + B.brakeEstop + ' m/s2. A walker on a stopping belt keeps their footing; programs cannot exceed nominal speed or soften any brake rate.' },
+      ]),
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['Drive supply', 'READ <unit>.supply; the breaker power.cb.<bus>.belts at the switchboard of the bus (POWER-SERVICE).', 'supply FALSE, state unpowered (E-BLT-0104).'],
+          ['Controller host', 'ctl.transport running (READ ctl.transport.state).', 'The drive brakes natively and refuses start (E-BLT-0103).'],
+          ['Emergency stop', 'READ <unit>.estop.', 'TRUE: latched until the local RESET key is pressed (E-BLT-0102).'],
+          ['Belt condition', 'READ <unit>.jam and INSPECT the unit.', 'jam TRUE, state tripped (E-BLT-0101).'],
+          ['Downstream gate', 'READ <unit>.blocked.', 'TRUE: the controller stops the unit until the gate opens.'],
+        ] },
+      ]),
+      C('controls', 'Controls', [
+        { t: 'p', text: 'Every unit has the same control set, at a station beside the lane edge on the service-lane side at its ends, and emergency stop pull stations along both lane edges. The station controls run installed programs through bindings on ctl.transport; the RESET key and the emergency stops are hardwired. All carry a legend, the Operations documentation terminal and the Transport programming terminal.' },
+        { t: 'table', columns: ['Control', 'Positions', 'What it does'], rows: [
+          ['<unit>.service_switch', vals(r0.service, ['OFF', 'AUTO', 'HAND']), 'OFF latches the unit stopped; AUTO hands it to the controller program; HAND runs it at the requested speed (belt_service_select). Running lamp.'],
+          ['<unit>.start_button', 'press', 'Releases the stop latch and requests running (belt_start). Lamp and feedback.'],
+          ['<unit>.stop_button (red)', 'press', 'Service stop: latches the unit stopped (belt_stop).'],
+          ['<unit>.speed_switch', vals(r0.speed, []), 'Requested speed as a share of nominal (belt_speed_select); used in HAND and AUTO.'],
+          ['<unit>.estop_reset', 'guarded key', 'Clears a latched emergency stop of this unit only. Hardwired, no program path, works without supply.'],
+          ['<unit>.estop_<k> and <unit>.estop_end', 'pull', 'EMERGENCY STOP: latches the unit stopped through the drive safety chain. Hardwired, works without supply; no program can override or clear it. Pull stations stand at most ' + B.estopSpacing + ' m apart along both lane edges.'],
+        ] },
+        { t: 'h', n: 'units', text: 'Units and their controls' },
+        { t: 'table', columns: ['Unit', 'Name', 'Lane half and direction', 'Length', 'Bus', 'Station controls', 'RESET key', 'Emergency stops'], rows: rows.map(unitRow) },
+      ]),
+      C('procedure', 'Procedure', [
+        { t: 'h', n: 'start', text: 'Start a unit' },
+        { t: 'steps', items: [
+          'Check the conditions under Before starting.',
+          'At the unit station set the service switch: AUTO lets the motion detector start the unit; HAND runs it at once at the requested speed.',
+          'Press START if the unit was latched stopped by STOP or OFF.',
+          'Read state and speed: the unit reports starting, then running.',
+        ] },
+        { t: 'h', n: 'estop-reset', text: 'Clear an emergency stop' },
+        { t: 'steps', items: [
+          'Find why the stop was pulled; clear the belt.',
+          'Go to the unit station and use the guarded RESET key of that unit. No terminal or program can do this.',
+          'The unit stays stopped after RESET; in AUTO the next detected motion starts it, in HAND press START.',
+        ] },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'p', text: 'Saving or installing a belt program never starts a unit; a physical control or the controller does. A unit that loses supply or its controller host stops by itself and reports it; a stale sample shows as Unknown or Last sample, never as running.' },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'list', items: [
+          'The unit reads state running at the requested speed, or stopped with latched TRUE after STOP or OFF.',
+          'estop and tripped read FALSE after a RESET.',
+        ] },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
+        { t: 'table', columns: ['Code', 'Reason', 'What to do'], rows: [
+          ['E-BLT-0101', 'The unit stopped on a protective trip: jam or seized drive.', 'Clear or repair the belt, then use the local RESET key.'],
+          ['E-BLT-0102', 'An emergency stop was pulled.', 'Clear the cause; the local RESET key of the unit clears the latch.'],
+          ['E-BLT-0103', 'ctl.transport is not running; the drive braked natively.', 'Restore the transport controller host and its supply.'],
+          ['E-BLT-0104', 'Drive supply lost while running: breaker open, tripped or shed, or the bus dead.', 'Close power.cb.<bus>.belts at the switchboard once the bus has capacity (POWER-SERVICE).'],
+        ] },
+      ]),
+      C('reference', 'Technical reference', [
+      ], { reference: ['BELT_CTL', 'BELT_DRV'], errors: diag }),
+    ];
+  };
+  let beltBuilt = null;
+  man({
+    id: 'BELT-SERVICE', rev: 1, title: 'Middle-lane belts · operation and service', kind: 'service', terminal: 'doc.ops', canonical: true,
+    covers: { interfaces: ['BELT_CTL@1', 'BELT_DRV@1'] },
+    get sections() {
+      if (beltBuilt) return beltBuilt;
+      if (!H.opsBelts || !H.C.BELT || !H.opsBelts.rows.length) return [C('operation', 'Operation', [{ t: 'p', text: 'The belt units are not registered yet.' }])];
+      beltBuilt = beltSections(H.opsBelts, H.C.BELT);
+      return beltBuilt;
+    },
+  });
+  // ---- BELT-SERVICE end
 
   // ============================================================ NOTICES (doc terminals)
   man({ id: 'NOTICE-OPS-07', rev: 1, title: 'Notice · watch handover procedure (posted D188)', kind: 'notice', terminal: 'doc.ops', covers: {}, sections: [

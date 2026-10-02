@@ -440,8 +440,9 @@ H.ui = H.ui || {};
       on('touch-menu', () => H.app.setPaused(!H.app.paused));
       on('t-jump', () => H.input.press('jump'));
       on('t-use', () => H.input.press('interact'));
+      on('t-tablet', () => H.input.press('tablet'));
       on('t-run', (e) => { H.input.virtualRun = !H.input.virtualRun; e.currentTarget.classList.toggle('on', H.input.virtualRun); });
-      for (const id of ['t-jump', 't-use', 't-run', 'touch-menu']) {
+      for (const id of ['t-jump', 't-use', 't-tablet', 't-run', 'touch-menu']) {
         const el = $(id);
         if (el) el.addEventListener('touchstart', (e) => { e.stopPropagation(); }, { passive: true });
       }

@@ -19,7 +19,7 @@ window.__halcyonFile = "90-ops-cw.js";
     LSS_LOST: { cls: 'warning', label: 'LIFE SUPPORT LOST', text: 'primary and backup air revitalisation offline' },
     IMPACT: { cls: 'caution', label: 'HULL IMPACT', text: 'impact registered by the hull acoustic network' },
     AUTO_FAIL: { cls: 'caution', label: 'AUTOMATION FAILED', text: 'automatic restoration or normal-controller run failed' },
-    TRIP: { cls: 'caution', label: 'PROTECTIVE TRIP', text: 'breaker or software high-temperature trip' },
+    TRIP: { cls: 'caution', label: 'PROTECTIVE TRIP', text: 'breaker trip or equipment protective trip (software high temperature, jam, emergency stop)' },
     SENSOR: { cls: 'caution', label: 'C&W SENSOR LOST', text: 'a sensor feeding C&W stopped reporting' },
   };
   const CODES = Object.keys(DEF);
@@ -49,6 +49,20 @@ window.__halcyonFile = "90-ops-cw.js";
     const e = O.equip.get(id);
     if (!e || !e.impl || !e.impl.read) return null;
     try { return e.impl.read(field, { host: ID, local: true }); } catch (err) { return null; }
+  }
+  // Note: equipment declaring a `tripped` obs (found through the catalogue, memoised on the equipment count).
+  let tripList = null, tripN = -1;
+  function trippers() {
+    const all = O.equip.list(), n = all.length;
+    if (tripList && tripN === n) return tripList;
+    tripN = n;
+    tripList = all.filter((e) => !e.control && (e.interfaces || []).some((i) => { const m = O.catalog.member(i.code, i.version, 'tripped'); return !!m && m.kind === 'obs'; })).map((e) => e.id);
+    return tripList;
+  }
+  function tripTitle(id) {
+    const e = O.equip.get(id), ifc = e && (e.interfaces || []).find((i) => { const m = O.catalog.member(i.code, i.version, 'tripped'); return !!m && m.kind === 'obs'; });
+    const m = ifc ? O.catalog.member(ifc.code, ifc.version, 'tripped') : null;
+    return String((m && m.tripTitle) || 'PROTECTIVE TRIP') + ' · ' + String((e && e.label) || id).toUpperCase();
   }
   const good = (s) => !!s && s.quality === 'good';
   function comps() { if (compList) return compList; try { const l = (O.atmo && O.atmo.compartments ? O.atmo.compartments() : []).filter((c) => !/^atm\.lock\./.test(c)); if (l.length) compList = l; return l; } catch (e) { return []; } }
@@ -209,11 +223,10 @@ window.__halcyonFile = "90-ops-cw.js";
         if (b && b.state === 'tripped') put('TRIP:' + bid, 'TRIP', { title: 'BREAKER TRIP · ' + bid, where: whereEquip(bid), src: bid });
       }
     }
-    if (O.thermal && O.thermal.loop) {
-      for (const k of ['a', 'b', 'c', 'd']) {
-        const L = O.thermal.loop(k);
-        if (L && L.tripped) put('TRIP:thermal.controller_' + k, 'TRIP', { title: 'HIGH-TEMP TRIP (SOFTWARE) · LOOP ' + k.toUpperCase(), where: whereEquip('thermal.controller_' + k), src: 'thermal.controller_' + k });
-      }
+    // Note: G15.6: every equipment whose interface declares a boolean obs `tripped` annunciates TRIP while it reads true; the title is the member's tripTitle plus the equipment label.
+    for (const id of trippers()) {
+      const s = readDev(id, 'tripped');
+      if (good(s) && s.v === true) put('TRIP:' + id, 'TRIP', { title: tripTitle(id), where: whereEquip(id), src: id });
     }
     for (const s of ['env.hull_monitor']) if (O.equip.get(s) && !O.equip.alive(s)) lost(s, whereEquip(s));
     return cur;
@@ -466,10 +479,10 @@ window.__halcyonFile = "90-ops-cw.js";
       battery: { kind: 'obs', type: 'FRACTION', unit: '%', doc: 'Backup battery state of charge (24 h hold-up when full).' },
       acknowledge: { kind: 'op', params: {}, result: 'OP<ACK>', cap: 'routine', doc: 'Acknowledge every annunciated alarm: silences its tone and steadies its lamps. Cleared lamps go dark at the next cw_annunciation cycle.', completion: 'done at once', errors: [] },
     };
-    O.catalog.define({ code: 'CW_CTL', version: 1, title: 'Caution and warning system interface', manual: 'CW-SYSTEM', manualRev: 3, owner: 'cw', refs: ['CW-SYSTEM §3', 'CW-SYSTEM §4', 'CW-SYSTEM §5'], doc: 'Ship-wide caution and warning system: alarm state and acknowledge. Thresholds, classes, inhibits and latching are the installed programs cw_limits, cw_annunciation and cw_acknowledge on this host.', members });
+    O.catalog.define({ code: 'CW_CTL', version: 1, title: 'Caution and warning system interface', manual: 'CW-SYSTEM', manualRev: 4, owner: 'cw', refs: ['CW-SYSTEM §3', 'CW-SYSTEM §4', 'CW-SYSTEM §5'], doc: 'Ship-wide caution and warning system: alarm state and acknowledge. Thresholds, classes, inhibits and latching are the installed programs cw_limits, cw_annunciation and cw_acknowledge on this host.', members });
     const lm = { configured: { kind: 'obs', type: 'BOOL', doc: 'Every comparator register has been loaded.' }, channels: { kind: 'obs', type: 'INT', doc: 'Channels in condition or holding an event report.' } };
     for (const [k, [type, unit, doc, lim]] of Object.entries(LIM_DECL)) lm[k] = { kind: 'setting', type, unit: type === 'NUM' ? undefined : unit, doc: doc + (type === 'NUM' ? ' (' + unit + ')' : ''), cap: ['lifesupport', 'computers'], primitive: true, protection: 'software', range: { limits: lim } };
-    O.catalog.define({ code: 'CW_LOOP', version: 1, title: 'C&W sensor loop interface', manual: 'CW-SYSTEM', manualRev: 3, owner: 'cw', primitive: true, refs: ['CW-SYSTEM §5', 'CW-SYSTEM §8'], doc: 'Hardwired loop to the compartment sensor posts, fire detection panel, radiation and solar monitors, hull network, power telemetry, ECLSS status and trip units. Its comparators apply the limit registers loaded by the installed cw_limits program; an unloaded register makes no comparison.', members: lm });
+    O.catalog.define({ code: 'CW_LOOP', version: 1, title: 'C&W sensor loop interface', manual: 'CW-SYSTEM', manualRev: 4, owner: 'cw', primitive: true, refs: ['CW-SYSTEM §5', 'CW-SYSTEM §8'], doc: 'Hardwired loop to the compartment sensor posts, fire detection panel, radiation and solar monitors, hull network, power telemetry, ECLSS status and trip units. Its comparators apply the limit registers loaded by the installed cw_limits program; an unloaded register makes no comparison.', members: lm });
     const codes = ['ALL'].concat(CODES);
     const am = {
       pending: { kind: 'obs', type: 'INT', doc: 'Channels in condition (or event reports) without a lit lamp, all codes.' },
@@ -484,7 +497,7 @@ window.__halcyonFile = "90-ops-cw.js";
       am['pending_' + codeLow(c)] = { kind: 'obs', type: 'INT', doc: 'Pending ' + DEF[c].label + ' channels.' };
       am['lit_' + codeLow(c)] = { kind: 'obs', type: 'INT', doc: 'Lit ' + DEF[c].label + ' lamps.' };
     }
-    O.catalog.define({ code: 'CW_ANN', version: 1, title: 'C&W annunciator interface', manual: 'CW-SYSTEM', manualRev: 3, owner: 'cw', primitive: true, refs: ['CW-SYSTEM §4', 'CW-SYSTEM §8'], doc: 'Lamps, panel strips and tones of the caution and warning system. Programs decide which pending channel becomes an alarm of which class and when a lamp goes dark.', members: am });
+    O.catalog.define({ code: 'CW_ANN', version: 1, title: 'C&W annunciator interface', manual: 'CW-SYSTEM', manualRev: 4, owner: 'cw', primitive: true, refs: ['CW-SYSTEM §4', 'CW-SYSTEM §8'], doc: 'Lamps, panel strips and tones of the caution and warning system. Programs decide which pending channel becomes an alarm of which class and when a lamp goes dark.', members: am });
     O.types.define('ACK', { title: 'Acknowledge operation', doc: 'Result of a CW_CTL or CW_ANN operation.', owner: 'cw' });
   }
   const sampleOf = (k, v) => { const d = LIM_DECL[k]; if (v === null || v === undefined) return O.sample(null, 'cw.loop', 'none', O.clock.t, 'not loaded'); return d && d[0] !== 'NUM' && O.DIMS[d[0]] ? O.sample(O.qty(d[0], v, d[1]), 'cw.loop') : O.sample(v, 'cw.loop'); };
@@ -493,7 +506,7 @@ window.__halcyonFile = "90-ops-cw.js";
   const argCode = (args, all) => { const c = String(args && args.code !== undefined ? args.code : '').toUpperCase(); return all && c === 'ALL' ? null : CODES.includes(c) ? c : undefined; };
   function registerEquipment() {
     O.equip.add({
-      id: ID, label: 'Caution and warning system', kind: 'controller', subsystem: 'computers', docTerminal: 'doc.ops', manual: 'CW-SYSTEM · revision 3',
+      id: ID, label: 'Caution and warning system', kind: 'controller', subsystem: 'computers', docTerminal: 'doc.ops', manual: 'CW-SYSTEM · revision 4',
       location: { area: 'Operations Centre', room: 'Operations Centre · SECTOR COMPUTERS', sector: 0 },
       interfaces: [{ code: 'CW_CTL', version: 1 }],
       impl: {
@@ -518,7 +531,7 @@ window.__halcyonFile = "90-ops-cw.js";
       },
     });
     O.equip.add({
-      id: 'cw.loop', label: 'C&W sensor loop and limit comparators', kind: 'sensor', subsystem: 'computers', host: ID, docTerminal: 'doc.ops', manual: 'CW-SYSTEM · revision 3',
+      id: 'cw.loop', label: 'C&W sensor loop and limit comparators', kind: 'sensor', subsystem: 'computers', host: ID, docTerminal: 'doc.ops', manual: 'CW-SYSTEM · revision 4',
       location: { area: 'Operations Centre', room: 'Operations Centre · SECTOR COMPUTERS', sector: 0 },
       interfaces: [{ code: 'CW_LOOP', version: 1 }],
       impl: {
@@ -543,7 +556,7 @@ window.__halcyonFile = "90-ops-cw.js";
       },
     });
     O.equip.add({
-      id: 'cw.annunciator', label: 'C&W annunciator (lamps, strips, tones)', kind: 'actuator', subsystem: 'computers', host: ID, docTerminal: 'doc.ops', manual: 'CW-SYSTEM · revision 3',
+      id: 'cw.annunciator', label: 'C&W annunciator (lamps, strips, tones)', kind: 'actuator', subsystem: 'computers', host: ID, docTerminal: 'doc.ops', manual: 'CW-SYSTEM · revision 4',
       location: { area: 'Operations Centre', room: 'Operations Centre · SECTOR COMPUTERS', sector: 0 },
       interfaces: [{ code: 'CW_ANN', version: 1 }],
       impl: {
@@ -786,7 +799,7 @@ Hull airlocks are not monitored for ΔP/Δt. Saved threshold changes load at the
     // Note: keep the short source lines as independent schematic entries.
     for (const s of sections) if (!s.mono) s.body = String(s.body).split('\n').map((x) => x.trim().replace(/\s+/g, ' ')).filter(Boolean).join('\n');
     O.docs.add({
-      id: 'CW-SYSTEM', rev: 3, title: 'Caution and warning system', kind: 'equipment', terminal: 'doc.ops',
+      id: 'CW-SYSTEM', rev: 4, title: 'Caution and warning system', kind: 'equipment', terminal: 'doc.ops',
       covers: { interfaces: ['CW_CTL@1', 'CW_LOOP@1', 'CW_ANN@1'], equipment: [ID, 'cw.loop', 'cw.annunciator'], errors: ['E-CW-0901', 'E-CW-0902', 'E-CW-0903', 'E-CW-0904'], ops: ['acknowledge', 'annunciate', 'clear_acknowledged', 'extinguish'] },
       sections,
     });

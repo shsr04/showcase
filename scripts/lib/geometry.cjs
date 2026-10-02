@@ -50,7 +50,9 @@ function load(options = {}) {
   vm.createContext(sandbox);
   vm.runInContext('let ' + nativeNames.map((n) => n + '=globalThis.' + n).join(',') + ';', sandbox);
   vm.runInContext('const H = (self.H = self.H || {}); function __halcyonFileErrorX(){}', sandbox);
-  const run = (name) => vm.runInContext(fs.readFileSync(path.join(DIR, name), 'utf8'), sandbox, { filename: path.join(DIR, name), timeout: 120000 });
+  // Note: options.patch = [[file, from, to]] edits the source text in the vm copy only (mutant probes); the anchor must occur exactly once.
+  const patched = (name, text) => { for (const [f, from, to] of options.patch || []) if (f === name) { if (text.split(from).length !== 2) throw new Error('patch ' + f + ': anchor not found exactly once: ' + from); text = text.replace(from, () => to); } return text; };
+  const run = (name) => vm.runInContext(patched(name, fs.readFileSync(path.join(DIR, name), 'utf8')), sandbox, { filename: path.join(DIR, name), timeout: 120000 });
   const loaded = [];
   const L = (name) => { run(name); loaded.push(name); };
   // Note: real foundation first (namespace, math, physics), then the worker files in manifest order (the ops plant), then inert drawing stubs, then the geometry modules.
@@ -75,6 +77,8 @@ function load(options = {}) {
   for (const n of options.extra || []) L(n);
   // Note: the level lift cabs, doors and colliders (main thread only) are real too, so the Home Core lift can be ridden headlessly; absent on trees without 61-level-lifts.js.
   if (!(options.extra || []).includes('61-level-lifts.js') && options.levelLifts !== false && fs.existsSync(path.join(DIR, '61-level-lifts.js'))) L('61-level-lifts.js');
+  // Note: the belt drive provider (62-belt-drive.js, floor-drive channel of 08-physics) is real in every headless world; its mirror stays empty (belts stopped) until a check feeds H.beltDrive.set.
+  if (options.beltDrive !== false && fs.existsSync(path.join(DIR, '62-belt-drive.js'))) L('62-belt-drive.js');
   return { sandbox, H: sandbox.H, run, loaded, messages, DIR, evalIn: (src) => vm.runInContext(src, sandbox), makeStub };
 }
 

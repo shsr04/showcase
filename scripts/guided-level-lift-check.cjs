@@ -274,7 +274,8 @@ async function baseline(dirNew, quiet, baseRef = BASE_COMMIT) {
     const repo = path.resolve(__dirname, '..');
     const top = cp.execFileSync('git', ['-C', repo, 'rev-parse', '--show-toplevel']).toString().trim();
     const texts = {};
-    for (const f of ['89-ops-bind.js', '00-namespace.js']) {
+    // Note: only 89-ops-bind.js is taken from the old commit; the old 00-namespace.js lacks C.BELT (86-ops-content reads it at load), so the current namespace stays.
+    for (const f of ['89-ops-bind.js']) {
       const rel = path.relative(top, path.join(REAL, f));
       texts[f] = cp.execFileSync('git', ['-C', repo, 'show', baseRef + ':' + rel], { maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] });
       fs.writeFileSync(path.join(dirOld, f), texts[f]);

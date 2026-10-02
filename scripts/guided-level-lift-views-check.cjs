@@ -116,15 +116,16 @@ async function workRows(w, ev, say) {
     report('mutant: level lift without place text is detected', m2.length >= 1, m2);
     const man = O.docs.list().filter((m) => m.id === 'LIFT-OPS')[0];
     const secSave = JSON.stringify(man.sections);
-    const bodyKey = man.sections.map((s) => s.body);
-    man.sections.forEach((s) => { if (typeof s.body === 'string') s.body = s.body.split('transport.level_haven_d').join('transport.x'); });
+    // Note: mutants edit the whole section JSON (body strings and block tables), in place.
+    const setSections = (txt) => man.sections.splice(0, man.sections.length, ...JSON.parse(txt));
+    setSections(secSave.split('transport.level_haven_d').join('transport.x'));
     const m3 = await assertSurfaces(w, ev, quiet);
-    man.sections.forEach((s, i) => { s.body = bodyKey[i]; });
+    setSections(secSave);
     report('mutant: manual without a level lift id is detected', m3.length >= 1, m3);
     // Note: the old wrong figures (0.12 m/s within 0.3 m) must be caught.
-    man.sections.forEach((x) => { if (typeof x.body === 'string') x.body = x.body.split('levels at 0.1 m/s within 0.15 m').join('levels at 0.12 m/s within 0.3 m'); });
+    setSections(secSave.split('levels at 0.1 m/s within 0.15 m').join('levels at 0.12 m/s within 0.3 m'));
     const m4 = await assertSurfaces(w, ev, quiet);
-    man.sections.forEach((x, i) => { x.body = bodyKey[i]; });
+    setSections(secSave);
     report('mutant: manual with the old levelling figures is detected', m4.length >= 1, m4);
     report('manual restored', JSON.stringify(man.sections) === secSave);
     const bad1 = await assertSurfaces(w, ev, quiet);

@@ -132,7 +132,7 @@ window.__halcyonFile = "83-ops-plant.js";
       mode: setting('ENUM', null, 'Controller mode: regulate (bypass holds setpoint at pump_speed), fixed (bypass full to radiator), default (stored factory configuration).', { cap: 'thermal', values: ['regulate', 'fixed', 'default'], default: 'regulate' }),
       link_status: obs('ENUM', null, 'Controller network link state as seen by the controller: up, degraded (one of two installed links lost) or down.', { values: ['up', 'degraded', 'down'] }),
       config_source: obs('TEXT', null, 'Record ID of the applied configuration, or "default".'),
-      tripped: obs('BOOL', null, 'Software high-temperature interlock latched.'),
+      tripped: obs('BOOL', null, 'Software high-temperature interlock latched.', { tripTitle: 'HIGH-TEMP TRIP (SOFTWARE)' }),
       bypass: obs('FRACTION', '%', 'Fraction of loop flow routed through the radiator.'),
     }, ['THERM-SERVICE §6', 'CTRL-LINK §4.2']);
     iface('THM_LOOP', 'Thermal loop interface', 'Instrumented coolant loop: loop sensors report on the sector plant network independently of the loop controller.', {
@@ -731,6 +731,32 @@ window.__halcyonFile = "83-ops-plant.js";
       },
       damage: (hit) => { if (hit.mechanism === 'short' || hit.mechanism === 'transient' || hit.kind === 'transient') { const r = powerFault(id, { kind: 'short', t: hit.t }); return r.effect; } return null; },
     });
+  }
+  // Note: A61/E-029: a breaker is self-fed when its opening cuts the supply of its own control path: the bus main feeder, or the circuit that carries a network switch or the breaker's host controller.
+  const isNetSwitch = (id) => { const e = ops.equip.get(id); return !!e && e.kind === 'network'; };
+  function selfFedBreakers() {
+    const out = new Set();
+    const hosts = new Set([...REG.values()].filter((d) => /^power\.cb\./.test(d.id)).map((d) => d.host));
+    for (const [lid, l] of Object.entries(S.loads)) {
+      const c = S.circuits[l.circuit];
+      if (c && (isNetSwitch(lid) || hosts.has(lid))) { out.add(breakerId(c.bus, c.name)); out.add(breakerId(c.bus, 'main')); }
+    }
+    return out;
+  }
+  // Note: A61/E-029: the CLOSE and OPEN pushbuttons of a self-fed breaker are hardwired to it: no host, network path or panel supply is needed, and a native handler drives the breaker itself.
+  function hardwireBreakers() {
+    for (const cb of selfFedBreakers()) {
+      const d = REG.get(cb);
+      if (!d) continue;
+      d.selfFed = true;
+      for (const act of ['close', 'open']) {
+        const cid = cb + '.' + act + '_button', c = ops.controls && ops.controls.get(cid);
+        if (!c) continue;
+        c.host = null;
+        c.powered = () => true;
+        ops.events.subscribe(cid, 'PRESSED', (ev) => { const r = ops.dispatch.call(cb, act, {}, { local: ev.origin.local || cid, by: ev.origin.by }); return r.ok ? r.op : r; }, { id: 'native.cb_local.' + cid, kind: 'native', order: 10 });
+      }
+    }
   }
   JOBS.cb_close = (j) => {
     if (ops.clock.t - j.t0 < j.dur) return;
@@ -6479,7 +6505,7 @@ window.__halcyonFile = "83-ops-plant.js";
   function hook() {
     ops.onTick('control', (dt) => { boundaryControl(dt); }, 40, 'plant-control');
     ops.onTick('actuate', (dt) => {
-      if (!lateReady) { lateReady = true; installPrograms(); }
+      if (!lateReady) { lateReady = true; installPrograms(); hardwireBreakers(); }
       for (const j of Object.values(S.jobs)) { const f = JOBS[j.kind]; if (f) { try { f(j, dt); } catch (e) { H.error('plant job ' + j.kind, e); delete S.jobs[j.op]; } } }
       boundaryTick(dt); pumpTick(dt); valveTick(dt); fanTick(dt); lockTick(dt); xferTick(dt);
       S.acc.op = (S.acc.op || 0) + dt;

@@ -1,9 +1,10 @@
 // Note: H2 route proof, no browser: real geometry + ops plant in one Node VM (lib/geometry.cjs), grid plan from the real colliders (lib/walkgrid.cjs), then the real 08-physics capsule walks every leg at 2.4 m/s in the settled post-impact world (t=2).
 // Note: evidence class: Simulation verified + geometric.
 // Note: It is NOT a browser route walk and NOT a fresh-player result; the worker-to-main snapshot latency of the app is not modelled.
-// Usage: node scripts/guided-routes-check.cjs [leg-name ... | extra | persist | register | homecore | power | negative | speed | speed22 | release [semantics] [mutants]]
+// Usage: node scripts/guided-routes-check.cjs [leg-name ... | extra | persist | register | homecore | power | negative | speed | speed22 | release [semantics] [mutants]] [mutant:ack-isolation | mutant:wrong-turn-seal | mutant:reach-literal | mutant:no-belt-drive (speed runs)]
+// Note: a leg-name filter that matches no leg fails; the two `mutant:` words (J02 ACK leg, J03 wrong-turn leg) must make the run fail (runner entries expect exit 1).
 // Note: logs go to $ROUTES_LOG_DIR (default os.tmpdir()) as guided-routes-check[.<mode>].log, never into scripts/.
-// Note: `speed` = 14 m/s assertions only (about one boot per fps/lag pair, under 120 s); `speed22` = informational 22 m/s baseline, opt-in, not asserted.
+// Note: `speed` = 14 m/s assertions (about one boot per fps/lag pair, under 120 s); `speed22` = 22 m/s (sprint on a powered belt), asserted like `speed`, opt-in only because the runner keeps the two apart.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -23,9 +24,12 @@ const LEGS = [
   { name: 'Ops -> Fabrication (Sector 1 side, gate F2)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.robotics.prog', 'term.robotics.prog'] },
   { name: 'Fabrication -> Spares Vault', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'lane:term.stores.vault', 'term.stores.vault'] },
   { name: 'Spares Vault -> Fabrication', stops: ['term.stores.vault', 'lane:term.stores.vault', 'lane:term.robotics.prog', 'term.robotics.prog'] },
-  // Note: the remaining F2 connections (run with the argument 'extra'): optional survey, science, garden, water, refuge and archive branches.
-  { extra: true, name: 'Fabrication -> Operations (return via F2)', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'walk:lane:term.comms.prog', 'term.comms.prog'] },
-  { extra: true, name: 'Fabrication -> Switchgear (return via F1)', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'walk:lane:term.power.prog', 'term.power.prog'] },
+  // Note: F-routes-5 / C-002 AC1 (J01-J03): the opening route again after the caution is acknowledged (J02) and after a wrong turn to Fabrication and back (J03); J01 (no ACK) is the first leg. The Home Core lift variant is mode homecore; resumed-hall save is mode persist.
+  { name: 'J02 C-09 cabin -> Operations after ACK', ack: true, stops: ['place:home-cabin', 'lane:portal-exit', 'walk:lane:term.ops.main', 'term.ops.main'] },
+  { name: 'J03 C-09 cabin -> Operations after a wrong turn', parts: [['place:home-cabin', 'lane:portal-exit', 'walk:lane:term.robotics.prog', 'term.robotics.prog'], ['here', 'lane:term.robotics.prog', 'walk:lane:term.ops.main', 'term.ops.main']] },
+  // Note: F-routes-6 the return legs Fabrication -> Operations/Switchgear are default legs; the remaining F2 connections (run with the argument 'extra'): optional survey, science, garden, water, refuge and archive branches.
+  { name: 'Fabrication -> Operations (return via F2)', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'walk:lane:term.comms.prog', 'term.comms.prog'] },
+  { name: 'Fabrication -> Switchgear (return via F1)', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'walk:lane:term.power.prog', 'term.power.prog'] },
   { extra: true, name: 'Thermal -> Power Conditioning', stops: ['term.thermal.prog', 'lane:term.thermal.prog', 'walk:lane:doc.power', 'doc.power'] },
   { extra: true, name: 'Fabrication -> Hull Access', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'walk:lane:term.docking.prog', 'term.docking.prog'] },
   { extra: true, name: 'Ops -> Science offices', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:info.labs', 'info.labs'] },
@@ -40,6 +44,7 @@ function resolveStop(W, spec) {
   const H = W.H, R = W.R;
   let kind = 'fine', s = spec;
   if (s.startsWith('walk:')) { kind = 'walk'; s = s.slice(5); }
+  if (s === 'here') return { kind, p: W.cur(), label: 'current position' };
   if (s === 'lane:portal-exit') { const sP = H.C.HOME_CORE.portal.theta * R; return { kind, p: { s: sP - 12, y: 0, rho: R }, label: 'Ring Deck exit lane' }; }
   if (s.startsWith('lane:')) { const q = resolveStop(W, s.slice(5)).p; return { kind, p: { s: q.s, y: 0, rho: R }, label: 'walkway lane at ' + s.slice(5) }; }
   if (s.startsWith('place:')) { const pl = H.places.get(s.slice(6)); const c = H.geo.toCyl(pl.pos); return { kind, p: { s: c.theta * R, y: c.y, rho: c.rho }, label: pl.label || s }; }
@@ -64,19 +69,41 @@ function preState(W, id) {
   return { kind: 'unknown', collider: id };
 }
 
+// Note: mutant words of this run (argv `mutant:<name>`); a mutant seals every gate through the ordinary dispatch path at the point its leg observes a changed world.
+const MUTANT = (process.argv.slice(2).find((a) => a.startsWith('mutant:')) || '').slice(7) || null;
+// Note: speed-run mutants (vm source patches, each must fail the speed22 run): the gate reach back to a literal, and the belt drive removed (22 m/s must really come from the floor drive).
+const SPEED_PATCH = { 'reach-literal': [['20-structure.js', 'leadTime: gateLead(),', 'leadTime: 0,']], 'no-belt-drive': [['62-belt-drive.js', "H.phys.addFloorDrive('belts', api.drive);", '']] };
+function sealAllGates(W) {
+  const H = W.H, O = W.O, T = O.term.list().find((t) => (t.caps || []).includes('boundaries')).id;
+  for (const tag of H.C.GATE_TAGS) O.dispatch.set('bnd.gate_' + tag, 'mode', 'closed', { terminal: T });
+  for (let k = 0; k < 360; k++) for (let i = 0; i < 5; i++) W.frame(1 / 60, false);
+}
+// Note: ACK through the ordinary caution-and-warning path, then 10 s of plant time so the world is settled after the press.
+function acknowledgeAll(W) {
+  W.O.cw.acknowledge('all', null);
+  for (let k = 0; k < 120; k++) for (let i = 0; i < 5; i++) W.frame(1 / 60, false);
+}
 async function runLeg(def) {
-  log('\n=== LEG: ' + def.name + ' ===');
   const W = await boot();
-  const stops = def.stops.map((s) => resolveStop(W, s));
+  if (def.ack) { acknowledgeAll(W); if (MUTANT === 'ack-isolation') sealAllGates(W); }
+  if (!def.parts) return runPart(def, W, def.stops, def.name);
+  for (let i = 0; i < def.parts.length; i++) {
+    if (i > 0 && MUTANT === 'wrong-turn-seal') sealAllGates(W);
+    await runPart(def, W, def.parts[i], def.name + (i === 0 ? ' (out)' : ' (back)'));
+  }
+}
+async function runPart(def, W, stopsSpec, name) {
+  log('\n=== LEG: ' + name + ' ===');
+  const stops = stopsSpec.map((s) => resolveStop(W, s));
   let pts = [], doors = [], len = 0, planned = true;
   for (let i = 0; i < stops.length - 1; i++) {
     const a = stops[i], b = stops[i + 1], coarse = b.kind === 'walk';
     const r = W.plan(a.p, b.p, { cell: coarse ? 1 : 0.2, yBand: coarse ? [-12, 12] : undefined, goalRho: b.p.rho, tol: coarse ? 1 : 0.6, maxExpand: 1.5e6 });
-    if (!r.ok) { check(def.name + ': grid path ' + a.label + ' -> ' + b.label, false, { reason: r.reason, nearest: r.nearest }); planned = false; break; }
+    if (!r.ok) { check(name + ': grid path ' + a.label + ' -> ' + b.label, false, { reason: r.reason, nearest: r.nearest }); planned = false; break; }
     pts = pts.concat(r.points); for (const d of r.doors) if (!doors.includes(d)) doors.push(d); len += r.length;
   }
   if (!planned) return;
-  check(def.name + ': grid/graph path exists over all doorways and thresholds (0.2 m cells, capsule r 0.35 + 0.07)', true, { points: pts.length, lengthM: +len.toFixed(0), doors: doors.length });
+  check(name + ': grid/graph path exists over all doorways and thresholds (0.2 m cells, capsule r 0.35 + 0.07)', true, { points: pts.length, lengthM: +len.toFixed(0), doors: doors.length });
   log('Doors/boundaries on the path with settled-start state:');
   for (const id of doors) log('  ' + JSON.stringify(preState(W, id)));
   // Note: the same doors must be real obstacles when closed (no blanket bypass).
@@ -99,9 +126,9 @@ async function runLeg(def) {
   }
   log('slowest door wait (capsule within 1.2 m of a closed door): ' + (slowest / 60).toFixed(2) + ' s');
   if (w.stalls.length) log('STALLS ' + JSON.stringify(w.stalls));
-  check(def.name + ': walked through every door with the real capsule, no stall, no fall', w.ok, { gameSec: w.gameSec, stalls: w.stalls.length, falls: w.falls });
-  check(def.name + ': no door left the capsule waiting more than 3 s', slowest / 60 <= 3, (slowest / 60).toFixed(2) + ' s');
-  check(def.name + ': no engine errors', W.H.errors.length === W.errorsBefore, W.H.errors.slice(0, 3));
+  check(name + ': walked through every door with the real capsule, no stall, no fall', w.ok, { gameSec: w.gameSec, stalls: w.stalls.length, falls: w.falls });
+  check(name + ': no door left the capsule waiting more than 3 s', slowest / 60 <= 3, (slowest / 60).toFixed(2) + ' s');
+  check(name + ': no engine errors', W.H.errors.length === W.errorsBefore, W.H.errors.slice(0, 3));
 }
 
 
@@ -185,7 +212,7 @@ async function runPower(gi) {
     }
     if (phase === 'loss') {
       // Note: remedy reachability: every leaf of the sector's bus is solid, the Ring Deck must still connect each gate side to the power terminal stand point.
-      const gates = []; for (let k = 0; k < 12; k++) if (O.power.circuitOf('bnd.gate_' + H.C.GATE_TAGS[k] + '_door_1') === cid) gates.push(k);
+      const gates = []; for (let k = 0; k < H.C.GATE_TAGS.length; k++) if (O.power.circuitOf('bnd.gate_' + H.C.GATE_TAGS[k] + '_door_1') === cid) gates.push(k);
       W.solidGates = gates;
       const t = O.term.get(T), c = H.geo.toCyl(t.stand), goal = { s: c.theta * R, y: c.y, rho: c.rho };
       for (const side of [-1, 1]) {
@@ -203,36 +230,44 @@ async function runPower(gi) {
 }
 
 // Note: RR-7 regression guard, not a spec limit: the smallest open margin (m of free path between the leaf reaching the open threshold and the capsule) of the 14 m/s sweep must stay >= 1.5 m.
-// Note: Measured 1.7 m under the assumed 100 ms bridge latency (1.4 m of it is that latency); tunable via GUIDED_MARGIN_FLOOR.
-const MARGIN_FLOOR = Number(process.env.GUIDED_MARGIN_FLOOR || 1.5);
+// Note: Measured 1.7 m under the assumed 100 ms bridge latency (1.4 m of it is that latency); GUIDED_MARGIN_FLOOR may raise the floor, a value below 1.5 fails the speed run (rm-C8).
+const MARGIN_FLOOR_MIN = 1.5;
+const MARGIN_FLOOR = Number(process.env.GUIDED_MARGIN_FLOOR || MARGIN_FLOOR_MIN);
+const floorLowered = (f) => !(f >= MARGIN_FLOOR_MIN);
 // Note: a missing margin counts as a failure, so a case that never measured one cannot hide.
 const marginFloorFails = (rows, floor) => rows.filter((r) => typeof r.openMarginM !== 'number' || !(r.openMarginM >= floor));
 (function marginSelfTest() {
   const good = [{ openMarginM: 1.7 }, { openMarginM: 1.5 }], one = [{ openMarginM: 1.7 }, { openMarginM: 1.4 }], none = [{ openMarginM: 1.7 }, { openMarginM: null }], neg = [{ openMarginM: -0.2 }];
+  // Note: F-routes-4 an unrounded 1.46 m must fail the 1.5 m floor (a one-decimal rounding would pass it); a lowered floor is flagged.
+  if (marginFloorFails([{ openMarginM: 1.46 }], 1.5).length !== 1 || !floorLowered(1.2) || !floorLowered(NaN) || floorLowered(1.5) || floorLowered(2)) throw new Error('margin floor self-test failed (rounding or lowered floor)');
   if (marginFloorFails(good, 1.5).length !== 0 || marginFloorFails(one, 1.5).length !== 1 || marginFloorFails(none, 1.5).length !== 1 || marginFloorFails(neg, 1.5).length !== 1) throw new Error('margin floor self-test failed');
 })();
-// Note: sprint-speed gate crossing (spec F3/H1 + A-series speed rule): healthy auto gate A1, sprinting capsule on both halves of the main leaf, every plant tick phase, 30 and 60 fps, emulated worker bridge lag. 14 m/s (the real sprint) must pass everywhere; 22 m/s is an informational baseline (patched constant in the vm, expected to fail in some phases; H12 owns that).
-async function runSpeed(speed, strict) {
+// Note: sprint-speed gate crossing (spec F3/H1, G15.4/A49): healthy auto gate A1, sprinting capsule on both halves of the main leaf, both directions, every plant tick phase, 30 and 60 fps, emulated worker bridge lag.
+// Note: 14 m/s is the plain sprint; 22 m/s is the sprint on a powered belt (14 own + 8 belt through the real floor-drive channel and the H.beltDrive mirror, each half on its own direction); both are asserted: zero door-blocked collisions, no slowdown below 75 percent, open margin >= the floor.
+async function runSpeed(speed) {
   const fails = [], rows = [];
+  const belt = speed > 14 ? speed - 14 : 0;
+  // Note: lane y and travel direction; the belt halves carry y < 0 toward +s and y > 0 toward -s (C.LANE), so a belted walker rides the half that goes his way; plain sprints use both halves both ways.
+  const lanes = belt ? [[-1.5, 1], [1.5, -1]] : [[-1.5, 1], [1.5, 1], [-1.5, -1], [1.5, -1]];
   // Note: one boot per fps/lag pair; between crossings the plant runs until every leaf of the gate is shut again, so each case starts from the settled closed gate.
   for (const dt of [1 / 60, 1 / 30]) for (const lag of [0, 0.1]) {
-   const W = await boot(speed === 14 ? {} : { sprintSpeed: speed });
+   const W = await boot(SPEED_PATCH[MUTANT] ? { patch: SPEED_PATCH[MUTANT] } : {});
    // Note: the capsule rests 3 m behind the leaf after a crossing; move it away, then run real frames until the plant leaf AND the collider are shut (a plant-only advance leaves the collider open).
    const leaf = W.H.phys.doors.find((d) => d.id === 'structure-gate-0-1');
-   const settle = () => { W.place({ s: W.H.C.GATE_THETA[0] * W.R - 90, y: 0, rho: W.R }, 0); for (let k = 0; k < 3600 && (k < 600 || !W.O.world.gate(0).doors.every((d) => d.position < 0.01) || leaf.isOpen()); k++) W.frame(1 / 60, false); }; // Note: at least 10 s of rest so hold-open timers and tick phase match a fresh boot.
-   for (const y of [-1.5, 1.5]) for (const phase of [0, 0.0625, 0.125, 0.1875]) {
+   const settle = () => { W.place({ s: W.H.C.GATE_THETA[0] * W.R - 90, y: 0, rho: W.R }, 0); for (let k = 0; k < 3600 && (k < 600 || !W.O.world.gate(0).doors.every((d) => d.position < 0.01) || leaf.leaf() > 0.01); k++) W.frame(1 / 60, false); }; // Note: at least 10 s of rest so hold-open timers and tick phase match a fresh boot.
+   for (const [y, dir] of lanes) for (const phase of [0, 0.0625, 0.125, 0.1875]) {
     settle();
-    const r = W.sprintCross({ gi: 0, y, speed, dt, phase, lag, approach: speed > 14 ? 120 : 90 });
-    const row = { speed, fps: Math.round(1 / dt), lagMs: lag * 1000, lane: y, tickPhase: phase, passed: r.passed, minSpeed: +r.minSpeed.toFixed(1), speedAtGate: r.speedAtGate === undefined ? null : +r.speedAtGate.toFixed(1), openMarginM: r.openMargin === undefined ? null : +r.openMargin.toFixed(1), end: r.end };
+    const r = W.sprintCross({ gi: 0, y, dir, belt, speed, dt, phase, lag, approach: belt ? 120 : 90 });
+    const row = { speed, fps: Math.round(1 / dt), lagMs: lag * 1000, lane: y, dir, tickPhase: phase, passed: r.passed, collisions: r.collisions, minSpeed: +r.minSpeed.toFixed(1), speedAtGate: r.speedAtGate === undefined ? null : +r.speedAtGate.toFixed(1), openMarginM: r.openMargin === undefined ? null : r.openMargin, end: r.end };
     rows.push(row); log('  ' + JSON.stringify(row));
-    if (!r.passed || r.minSpeed < 0.75 * speed) fails.push(row);
+    if (!r.passed || r.collisions > 0 || r.minSpeed < 0.75 * speed) fails.push(row);
    }
   }
   const n = rows.length, worst = rows.reduce((a, r) => (r.openMarginM !== null && r.openMarginM < a ? r.openMarginM : a), Infinity);
-  log('speed ' + speed + ' m/s: ' + (n - fails.length) + '/' + n + ' crossings passed without slowing below 75 percent of speed; smallest open margin ' + worst + ' m');
-  if (strict) check('A1 sprint ' + speed + ' m/s: every case keeps an open margin >= ' + MARGIN_FLOOR + ' m (smallest ' + worst + ' m)', marginFloorFails(rows, MARGIN_FLOOR).length === 0, marginFloorFails(rows, MARGIN_FLOOR).slice(0, 4));
-  if (strict) check('A1 sprint ' + speed + ' m/s: healthy gate passes in all ' + n + ' cases (30/60 fps x lag 0/100 ms x 2 lanes x 4 tick phases)', fails.length === 0, fails.slice(0, 4));
-  else log('INFO (not asserted) A1 sprint ' + speed + ' m/s: ' + fails.length + ' of ' + n + ' cases blocked or slowed' + (fails.length ? ': ' + JSON.stringify(fails.slice(0, 6)) : ''));
+  log('speed ' + speed + ' m/s: ' + (n - fails.length) + '/' + n + ' crossings passed without a collision or slowing below 75 percent of speed; smallest open margin ' + worst.toFixed(2) + ' m');
+  check('A1 sprint ' + speed + ' m/s: margin floor is not lowered below ' + MARGIN_FLOOR_MIN + ' m (GUIDED_MARGIN_FLOOR=' + (process.env.GUIDED_MARGIN_FLOOR || 'unset') + ')', !floorLowered(MARGIN_FLOOR), MARGIN_FLOOR);
+  check('A1 sprint ' + speed + ' m/s: every case keeps an open margin >= ' + MARGIN_FLOOR + ' m (smallest ' + worst.toFixed(2) + ' m)', marginFloorFails(rows, MARGIN_FLOOR).length === 0, marginFloorFails(rows, MARGIN_FLOOR).slice(0, 4));
+  check('A1 sprint ' + speed + ' m/s: healthy gate passes in all ' + n + ' cases (30/60 fps x lag 0/100 ms x ' + lanes.length + ' lane/direction pairs x 4 tick phases), zero collisions', fails.length === 0, fails.slice(0, 4));
 }
 
 // Note: Home Core exits (spec F1, H1, A57): from the cabin C-09 doorway both exits to the Ring Deck are walked with the real capsule.
@@ -339,31 +374,52 @@ async function runPersist() {
   const ev = (w, src) => vm.runInContext(src, w.sandbox);
   const gate = (w, gi) => ev(w, `(() => { const g = H.ops.world.gate(${gi}); const b = H.ops.atmo.boundary('bnd.gate_' + H.C.GATE_TAGS[${gi}] + '_door_1'); return { mode: g.mode, sealed: g.sealed, membrane: +g.membrane.toFixed(2), leafMode: b.mode, leafPos: +b.position.toFixed(2) }; })()`);
   log('\n=== PERSIST gate boundary states across save/restore ===');
-  const before0 = gate(w1, 0), r = ev(w1, `(() => { const r = H.ops.dispatch.set('bnd.gate_f2', 'mode', 'closed', { terminal: 'term.lifesupport.prog' }); return !!r.ok; })()`);
+  // Note: the last gate of the table stands in for the closed one (no gate-count literal).
+  const LAST = ev(w1, 'H.C.GATE_TAGS.length - 1'), LAST_NAME = ev(w1, `H.C.GATE_NAMES[${ev(w1, 'H.C.GATE_TAGS.length - 1')}]`);
+  const before0 = gate(w1, 0), r = ev(w1, `(() => { const r = H.ops.dispatch.set('bnd.gate_' + H.C.GATE_TAGS[${LAST}], 'mode', 'closed', { terminal: 'term.lifesupport.prog' }); return !!r.ok; })()`);
   await w1.jump(120);
-  const beforeF2 = gate(w1, 11), t = ev(w1, 'H.ops.clock.t');
+  const beforeF2 = gate(w1, LAST), t = ev(w1, 'H.ops.clock.t');
   await w1.command('save.now', ['routes-check']);
   const storage = w1.storage(); w1.close();
   const w2 = createSimulation({ seed: 731, storage, search: '' });
   try {
     await w2.init();
-    const afterF2 = gate(w2, 11), after0 = gate(w2, 0);
-    check('persist: F2 closed through dispatch is accepted', r, r);
-    check('persist: F2 closed gate is sealed before saving', beforeF2.sealed && beforeF2.mode === 'closed', beforeF2);
-    check('persist: restored world keeps F2 closed and sealed (no silent reopening)', afterF2.sealed === true && afterF2.mode === 'closed' && afterF2.leafPos < 0.05, { before: beforeF2, after: afterF2 });
+    const afterF2 = gate(w2, LAST), after0 = gate(w2, 0);
+    check('persist: ' + LAST_NAME + ' closed through dispatch is accepted', r, r);
+    check('persist: ' + LAST_NAME + ' closed gate is sealed before saving', beforeF2.sealed && beforeF2.mode === 'closed', beforeF2);
+    check('persist: restored world keeps ' + LAST_NAME + ' closed and sealed (no silent reopening)', afterF2.sealed === true && afterF2.mode === 'closed' && afterF2.leafPos < 0.05, { before: beforeF2, after: afterF2 });
     check('persist: restored world keeps default A1 in auto, stowed, unsealed (no pre-opening, no new lock)', after0.mode === 'auto' && after0.sealed === false && after0.membrane > 0.98 && before0.mode === 'auto', { before: before0, after: after0 });
     check('persist: resume does not advance the clock', Math.abs(ev(w2, 'H.ops.clock.t') - t) < 1e-6, { saved: t, restored: ev(w2, 'H.ops.clock.t') });
   } finally { w2.close(); }
 }
 
+// Note: rm-C8 mode table, first match wins (order = the former if-chain); `log` is the name part of the log file; a mode that is not listed runs the leg filter.
+const MODES = [
+  { word: 'release', log: 'release', run: (want) => require('./lib/release-check.cjs')({ boot, log, check })(want) },
+  { word: 'persist', run: () => runPersist() },
+  { word: 'register', run: () => runRegister() },
+  { word: 'homecore', log: 'homecore', run: () => runHomeCore() },
+  { word: 'speed', alt: ['speed22'], run: async (want) => { log('\n=== SPEED A1 ==='); if (want.includes('speed')) await runSpeed(14); if (want.includes('speed22')) await runSpeed(22); } },
+  { word: 'power', log: 'power', run: () => runPower(0) },
+  { word: 'negative', log: 'negative', run: async () => { const n = (await boot({ settle: false })).H.C.GATE_TAGS.length; for (const gi of [0, n - 1]) await runNegative(gi); } },
+];
+const modeOf = (want) => MODES.find((m) => want.includes(m.word) || (m.alt || []).some((a) => want.includes(a)));
+const logName = (want, m) => 'guided-routes-check' + (want.includes('extra') ? '.extra' : want.includes('speed22') ? '.speed22' : m && m.log ? '.' + m.log : m && m.word === 'speed' ? '.speed' : want.length ? '.partial' : '') + '.log';
+
 (async () => {
-  const want = process.argv.slice(2);
-  if (want.includes('release')) await require('./lib/release-check.cjs')({ boot, log, check })(want); else if (want.includes('persist')) await runPersist(); else if (want.includes('register')) await runRegister(); else if (want.includes('homecore')) { await runHomeCore(); } else if (want.includes('speed') || want.includes('speed22')) { log('\n=== SPEED A1 ==='); if (want.includes('speed')) await runSpeed(14, true); if (want.includes('speed22')) await runSpeed(22, false); } else if (want.includes('power')) { await runPower(0); } else if (want.includes('negative')) { for (const gi of [0, 11]) await runNegative(gi); } else
-  for (const def of LEGS) if (want.length ? (want.includes('extra') ? def.extra : want.some((q) => def.name.toLowerCase().includes(q.toLowerCase()))) : !def.extra) await runLeg(def);
+  const want = process.argv.slice(2).filter((a) => !a.startsWith('mutant:'));
+  const m = modeOf(want);
+  if (m) await m.run(want);
+  else {
+    const legs = LEGS.filter((def) => (want.length ? (want.includes('extra') ? def.extra : want.some((q) => def.name.toLowerCase().includes(q.toLowerCase()))) : !def.extra));
+    // Note: F-routes-8 a filter that selects no leg is a failure, not a silent pass.
+    check('leg filter selects at least one leg (' + (want.join(' ') || 'default') + ')', legs.length > 0, LEGS.map((d) => d.name));
+    for (const def of legs) await runLeg(def);
+  }
   log('\nfailures: ' + failures);
   // Note: a filtered run never overwrites the full log.
   const logDir = process.env.ROUTES_LOG_DIR || os.tmpdir();
   fs.mkdirSync(logDir, { recursive: true });
-  fs.writeFileSync(path.join(logDir, want.includes('extra') ? 'guided-routes-check.extra.log' : want.includes('negative') ? 'guided-routes-check.negative.log' : want.includes('power') ? 'guided-routes-check.power.log' : want.includes('release') ? 'guided-routes-check.release.log' : want.includes('speed22') ? 'guided-routes-check.speed22.log' : want.includes('speed') ? 'guided-routes-check.speed.log' : want.includes('homecore') ? 'guided-routes-check.homecore.log' : want.length ? 'guided-routes-check.partial.log' : 'guided-routes-check.log'), out.join('\n') + '\n');
+  fs.writeFileSync(path.join(logDir, logName(want, m)), out.join('\n') + '\n');
   process.exitCode = failures ? 1 : 0;
 })().catch((e) => { console.error(e.stack); process.exitCode = 2; });

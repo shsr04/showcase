@@ -94,9 +94,10 @@ function panelLegibility(ck, W, rows, nm, cwLine, kitOver) {
 }
 // Note: (1)(2) A56: the enclosed-cell fixture. mutant: null | 'handler' (release handler removed) | 'powered' (release replaced by an ordinary open request that needs gate power).
 async function releaseEnclosed(ck, mutant, quick) {
-  const W = await boot(), H = W.H, O = W.O, R = W.R, sG = (gi) => H.C.GATE_THETA[gi] * R;
+  // Note: mutant 'panel-guard' restores the Thread 014 panel guard (cause rows only while the leaf is closed) in the vm copy of 20-structure.js.
+  const W = await boot(mutant === 'panel-guard' ? { patch: [PANEL_GUARD] } : {}), H = W.H, O = W.O, R = W.R, sG = (gi) => H.C.GATE_THETA[gi] * R;
   const subId = (gi, f) => 'native.gate_release.' + relId(H, gi, f);
-  if (mutant) for (let gi = 0; gi < H.C.GATE_TAGS.length; gi++) for (const f of ['a', 'b']) {
+  if (mutant && mutant !== 'panel-guard') for (let gi = 0; gi < H.C.GATE_TAGS.length; gi++) for (const f of ['a', 'b']) {
     O.events.unsubscribe(subId(gi, f));
     if (mutant === 'powered') O.events.subscribe(relId(H, gi, f), 'PRESSED', () => { const s = O.plant.S.bnd[relLeaf(H, gi)]; s.mode = 'open'; s.req = 1; return { note: 'ordinary open request' }; }, { id: subId(gi, f), kind: 'native' });
   }
@@ -127,6 +128,12 @@ async function releaseEnclosed(ck, mutant, quick) {
     const rows = relRows(W, c.gi);
     ck(nm + ': leaf opened on the battery while the breaker is open (leaf still reports no supply)', O.atmo.boundary(leaf).position > 0.95 && before.powered === false && O.atmo.boundary(leaf).powered === false, { pos: O.atmo.boundary(leaf).position });
     ck(nm + ': F3 panel shows the RELEASE row with held time', /HELD/.test(rowOf(rows, 'RELEASE') || ''), rowOf(rows, 'RELEASE'));
+    // Note: C-032 AC4 / E-036: the supply cause stays together with the RELEASE row while the released leaf is open (breaker still open).
+    if (!mutant || mutant === 'panel-guard') {
+      const keep = ['ΔP', 'PRESSURE', 'O2', 'CAUSE', 'SUPPLY', 'CB AT', 'RELEASE'];
+      ck(nm + ': F-OPS-4 released leaf open, breaker open: the panel keeps CAUSE, SUPPLY, CB AT, pressure rows and O2 together with RELEASE', keep.every((k) => rowOf(rows, k) !== undefined) && rowOf(rows, 'LEAVES') === 'OPEN', rows.map((r) => r[0] + '=' + r[1]));
+      ck(nm + ': F-OPS-4 the cause rows read the same after the release as before it', ['CAUSE', 'SUPPLY', 'CB AT'].every((k) => rowOf(rows, k) !== undefined && rowOf(rows, k) === rowOf(rowsDead, k)), { before: rowsDead.map((r) => r[0] + '=' + r[1]).join(' | '), after: rows.map((r) => r[0] + '=' + r[1]).join(' | ') });
+    }
     if (!mutant && c === cases[0]) {
       ck(nm + ': F-OPS-5 unpowered shut gate: the panel keeps the pressure rows (dP, PRESSURE, O2) and adds CAUSE, SUPPLY, CB AT', ['ΔP', 'PRESSURE', 'O2', 'CAUSE', 'SUPPLY', 'CB AT', 'RELEASE'].every((k) => rowOf(rowsDead, k) !== undefined), rowsDead.map((r) => r[0]));
       panelLegibility(ck, W, rowsDead, nm + ': unpowered panel');
@@ -250,6 +257,8 @@ async function releasePersist(ck) {
 //   - the charge is spent by battery-driven leaf travel (a full open plus close on the battery is exactly 1 of 3 cycles);
 //   - a press that moves nothing (leaf already open, gate healthy and powered) costs nothing; a press during a hold re-arms it for free;
 //   - a running hold cannot be aborted by a close request or mode closed.
+// Attention: anchor text of the panel guard in 20-structure.js (after the F-OPS-4 repair the line reads without it); the mutant puts it back.
+const PANEL_GUARD = ['20-structure.js', "if (A && typeof A.boundary === 'function') {\n      try {\n        const b = A.boundary('bnd.gate_'", "if (leaves === 'CLOSED' && A && typeof A.boundary === 'function') {\n      try {\n        const b = A.boundary('bnd.gate_'"];
 const MUTANTS = {
   // Attention: the weak version charges a third at every press, moving or not.
   'press-cost': [['    if (!held) g.n++;', '    g.n++; g.ch = Math.max(0, g.ch - 1 / REL.cycles);']],
@@ -344,7 +353,7 @@ async function runRelease(want) {
       await releaseSemantics(local, m);
       check('mutation proof: E-026 mutant "' + m + '" is caught by the semantics checks (' + fails + ' failing checks)', fails > 0, fails);
     }
-    if (!only) for (const m of ['handler', 'powered']) {
+    if (!only) for (const m of ['handler', 'powered', 'panel-guard']) {
       let fails = 0; const local = (name, ok, detail) => { if (!ok) fails++; log('  [mutant ' + m + '] ' + (ok ? 'pass ' : 'FAIL ') + name + (ok || detail === undefined ? '' : ' :: ' + (typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 160))); };
       log('\n--- MUTANT ' + m + ' (first enclosed-cell case only) ---');
       await releaseEnclosed(local, m, true);

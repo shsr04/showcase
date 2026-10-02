@@ -36,6 +36,9 @@ window.__halcyonFile = "96-ops-sim-host.js";
   const storageWaiters = [];
   let storageScheduled = false;
   const viewCache = new Map();
+  // Note: F-ops-2: keys read since the last touch message; the worker keeps recently read watches (LRU) and reports evicted keys back so no stale cached view survives.
+  const touched = new Set();
+  let touchAt = 0;
   const viewPending = new Set();
   // Note: a view key that carries a coordinate with four or more decimals follows the player's position and is volatile (see the worker's volatileWatches).
   const VOLATILE_KEY = /\d\.\d{4,}/;
@@ -53,10 +56,10 @@ window.__halcyonFile = "96-ops-sim-host.js";
   let frameMaxTicks = 16;
   let frameQueued = false;
   let frameOutstanding = false;
-  let liftSampleAt = 0;
-  const liftFields = ['x', 'v', 'a', 'tq', 'brake', 'door', 'hatch', 'ring', 'hub', 'time', 'trips', 'supply', 'gear'];
-  const liftValues = [];
-  const liftRows = H.opsBind && H.opsBind.lifts || [];
+  // Note: machine channels (H.machineChannels): the last pushed values per channel; rows are extrapolated each frame by the channel's own rule.
+  const machineValues = new Map();
+  const machineAt = new Map();
+  const channels = () => H.machineChannels || [];
   const liftApi = H.opsBind && H.opsBind.lift;
   if (liftApi) {
     const sense0 = liftApi.sense;
@@ -178,22 +181,29 @@ window.__halcyonFile = "96-ops-sim-host.js";
     if (state.save && O.save) Object.assign(O.save.status, state.save);
     S.generation = O.clock.tick;
     if (state.views) for (const v of state.views) viewCache.set(v.key, v.value);
+    if (state.evicted) for (const k of state.evicted) { viewCache.delete(k); viewPending.delete(k); }
     if (S.generation !== previousTick && H.opsBind && H.opsBind.sampleRobots) H.opsBind.sampleRobots();
     if (state.physiology) Object.assign(physiology, state.physiology);
-    if (state.lifts) {
-      const l = state.lifts;
-      for (let i = 0; i < l.indices.length; i++) liftValues[l.indices[i]] = l.values[i];
-      for (let i = 0; i < liftRows.length; i++) {
-        const row = liftRows[i];
-        if (l.target) row.target = l.target[i];
-        if (l.service) row.service = l.service[i];
-        for (let j = 0; j < liftFields.length; j++) {
-          const v = liftValues[i * liftFields.length + j];
-          if (v !== undefined) row.m[liftFields[j]] = j >= 11 ? !!v : v;
+    if (state.machines) {
+      const now = performance.now();
+      for (const ch of channels()) {
+        const d = state.machines[ch.key];
+        if (!d) continue;
+        let vals = machineValues.get(ch.key);
+        if (!vals) { vals = []; machineValues.set(ch.key, vals); }
+        for (let i = 0; i < d.indices.length; i++) vals[d.indices[i]] = d.values[i];
+        const nf = ch.fields.length;
+        for (let i = 0; i < ch.rows.length; i++) {
+          const row = ch.rows[i];
+          for (let j = 0; j < nf; j++) {
+            const v = vals[i * nf + j];
+            if (v !== undefined) row.m[ch.fields[j]] = ch.bools && ch.bools.includes(ch.fields[j]) ? !!v : v;
+          }
+          if (ch.onApply) ch.onApply(row, now);
         }
+        if (ch.unpack && d.extra) ch.unpack(d.extra);
+        machineAt.set(ch.key, now);
       }
-      if (l.pending && H.opsBind && H.opsBind.pending) H.opsBind.pending.splice(0, H.opsBind.pending.length, ...l.pending);
-      liftSampleAt = performance.now();
     }
   }
   function installMirror() {
@@ -247,7 +257,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
         api[method] = function (...args) {
           let key;
           try { key = path + ':' + JSON.stringify(args); } catch (error) { return original.apply(this, args); }
-          if (viewCache.has(key)) return viewCache.get(key);
+          if (viewCache.has(key)) { touched.add(key); return viewCache.get(key); }
           const initial = WORKER_ONLY.has(path) ? null : original.apply(this, args);
           if (!viewPending.has(key)) {
             viewPending.add(key);
@@ -260,6 +270,8 @@ window.__halcyonFile = "96-ops-sim-host.js";
     const commands = {
       controls: ['press', 'release', 'set', 'toggle', 'select'],
       panelControls: ['operate', 'acknowledgeView'],
+      // Note: C-034: a networked tablet contact runs in the worker too, which re-checks link, path, power and authority.
+      tablet: ['operateRemote'],
       prog: ['save', 'saveDraft', 'create', 'discardDraft'],
       cw: ['acknowledge'],
       dispatch: ['call', 'set', 'write'],
@@ -332,7 +344,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
       viewCache.clear();
       viewPending.clear();
       frameDt = 0; frameMaxTicks = 16; frameQueued = false; frameOutstanding = false;
-      liftSampleAt = 0; liftValues.length = 0; senseSent.clear();
+      machineAt.clear(); machineValues.clear(); senseSent.clear();
       S.generation = 0;
       bootPromise = null; resolveBoot = null; rejectBoot = null;
 
@@ -396,11 +408,16 @@ window.__halcyonFile = "96-ops-sim-host.js";
     update() {
       if (!S.ready) return;
       const t0 = performance.now();
-      const horizon = Math.min(0.25, Math.max(0, (performance.now() - liftSampleAt) / 1000));
-      for (let i = 0; i < liftRows.length; i++) {
-        const m = liftRows[i].m, k = i * liftFields.length;
-        const x = liftValues[k], v = liftValues[k + 1], a = liftValues[k + 2];
-        if (x !== undefined) m.x = x + v * horizon + 0.5 * a * horizon * horizon;
+      if (touched.size && performance.now() - touchAt > 2000) { touchAt = performance.now(); post({ type: 'touch', keys: [...touched], at: O.clock.t }); touched.clear(); }
+      for (const ch of channels()) {
+        const vals = machineValues.get(ch.key);
+        if (!vals || !ch.extrapolate) continue;
+        const horizon = Math.min(0.25, Math.max(0, (performance.now() - (machineAt.get(ch.key) || 0)) / 1000)), nf = ch.fields.length;
+        for (let i = 0; i < ch.rows.length; i++) {
+          const base = {};
+          for (let j = 0; j < nf; j++) base[ch.fields[j]] = vals[i * nf + j];
+          ch.extrapolate(ch.rows[i], base, horizon);
+        }
       }
       const p = H.player;
       if (p && p.pos && performance.now() - (S.lastPlayerAt || 0) > 220) {

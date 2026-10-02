@@ -57,6 +57,45 @@ async function main() {
     // Note: Worker default: a watch with no interval is throttled as well.
     const dflt = await w.send('watch', { key: 'services.state:[]:default', path: 'services.state', args: [] });
     ok('worker applies the 0.5 s default when the watch names no interval', dflt && dflt.value !== undefined && /Number\.isFinite\(Number\(m\.every\)\)[^;]*: 0\.5/.test(fs.readFileSync(path.join(__dirname, '../public/endurance/js/sim-worker-runtime.js'), 'utf8')), null);
+    // Note: B1b machine channels: lifts and belts ride the existing 4 Hz snapshot (E-020); the mirror rebuilt from the deltas equals the worker rows and no extra push type exists.
+    {
+      const R = 1675, th = 700 / R;
+      await w.send('player', { value: { pos: [R * Math.cos(th), -1.5, R * Math.sin(th)], zone: 1 } });
+      const from = w.messages.length, n = Math.round(12 / dt);
+      for (let i = 0; i < n; i++) await w.send('advance', { dt, maxTicks: 1, requestId: undefined });
+      const snaps = w.messages.slice(from).filter((m) => m.type === 'snapshot');
+      const vals = {};
+      for (const m of w.messages) for (const [key, d] of Object.entries((m.data && (m.data.machines || (m.data.state && m.data.state.machines))) || {})) { const v = vals[key] || (vals[key] = []); for (let i = 0; i < d.indices.length; i++) v[d.indices[i]] = d.values[i]; }
+      const truth = (key) => ev(`(() => { const ch = H.machineChannels.find((c) => c.key === '${key}'); const o = []; ch.rows.forEach((r, i) => ch.fields.forEach((f, j) => { o[i * ch.fields.length + j] = +r.m[f] || 0; })); return o; })()`);
+      const bad = {};
+      const same = (key) => { const t = truth(key), v = vals[key] || []; bad[key] = t.map((x, i) => [i, x, v[i]]).filter(([, x, y]) => (y === undefined ? x !== 0 : Math.abs(y - x) >= 1e-9)).slice(0, 4); return t.length > 0 && bad[key].length === 0; };
+      const liftFields = ev(`H.machineChannels.find((c) => c.key === 'lifts').fields.join()`);
+      ok('machine channels: lifts and belts registered, lift fields unchanged (13)', ev(`H.machineChannels.map((c) => c.key).join()`) === 'lifts,belts' && liftFields === 'x,v,a,tq,brake,door,hatch,ring,hub,time,trips,supply,gear', liftFields);
+      ok('mirror rebuilt from the snapshot deltas equals the worker rows (lifts, belts)', same('lifts') && same('belts'), bad);
+      ok('a running belt reached the mirror (speed > 0)', (vals.belts || []).some((x, i) => x > 1 && i % ev(`H.machineChannels.find((c) => c.key === 'belts').fields.length`) === 0), null);
+      const seconds = n * dt;
+      ok('machine mirror rides the per-tick snapshot: <= 4 pushes per world second, no extra message type', snaps.length <= Math.ceil(seconds * 4) + 1 && !w.messages.slice(from).some((m) => /machine|belt|lift/.test(m.type)), { snaps: snaps.length, seconds });
+    }
+    // Note: F-ops-2: the watch table is an LRU (touch moves a key to the young end) and reports evicted keys so the host drops stale cached views.
+    {
+      const evicted = [];
+      const grab = (m) => { const e = (m.data && m.data.evicted) || (m.data && m.data.state && m.data.state.evicted) || []; evicted.push(...e); };
+      const from = w.messages.length;
+      await w.send('watch', { key: 'lru:keep', path: 'services.state', args: [], every: 5 });
+      for (let i = 0; i < 2100; i++) {
+        await w.send('watch', { key: 'lru:' + i, path: 'services.state', args: [], every: 5 });
+        if (i % 200 === 0) { await w.send('touch', { keys: ['lru:keep'] }); await w.send('advance', { dt, maxTicks: 1, requestId: undefined }); }
+      }
+      await w.send('advance', { dt, maxTicks: 1, requestId: undefined });
+      for (const m of w.messages.slice(from)) grab(m);
+      ok('F-ops-2 table at its cap evicts the oldest untouched watch and reports it', evicted.includes('lru:0') && evicted.length >= 1, evicted.slice(0, 5));
+      ok('F-ops-2 LRU: a touched watch survives the eviction wave', !evicted.includes('lru:keep'), evicted.length);
+      const wsrc = fs.readFileSync(path.join(__dirname, '../public/endurance/js/sim-worker-runtime.js'), 'utf8');
+      const lruWired = (src) => /m\.type === 'touch'/.test(src) && /evicted\.push\(old\)/.test(src) && /evicted: evicted\.splice\(0\)/.test(src);
+      ok('F-ops-2 mutants: dropping the touch handler, the eviction report or its delivery is detected', lruWired(wsrc) && !lruWired(wsrc.replace("m.type === 'touch'", "m.type === 'touch-x'")) && !lruWired(wsrc.replace('evicted.push(old)', 'void 0')) && !lruWired(wsrc.replace('evicted: evicted.splice(0)', '')), null);
+      const hsrc = fs.readFileSync(path.join(__dirname, '../public/endurance/js/96-ops-sim-host.js'), 'utf8');
+      ok('F-ops-2 host touches the keys it reads and forgets evicted views', /type: 'touch'/.test(hsrc) && /state\.evicted/.test(hsrc) && /touched\.add\(key\)/.test(hsrc), null);
+    }
     // Note: F-OPS-9: control feedback text comes from the worker's event (the authority), not from the replica's own press result.
     const hostSrc = fs.readFileSync(path.join(__dirname, '../public/endurance/js/96-ops-sim-host.js'), 'utf8');
     const wired = (src) => /events:\s*\['get'\]/.test(src) && /WORKER_ONLY = new Set\(\[[^\]]*'events\.get'/.test(src) && /WORKER_ONLY\.has\(path\) \? null : original\.apply/.test(src);

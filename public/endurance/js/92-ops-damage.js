@@ -1082,7 +1082,7 @@ window.__halcyonFile = "92-ops-damage.js";
   // Note: gate pedestrian leaves at chunks 16k+4 / 16k+12, leaves at y −45 / 0 / +45; debris in a leaf track jams the leaf (drive stalls on closing).
   function jamDoorsNear(pos, size, src) {
     const th = Math.atan2(pos[2], pos[0]);
-    for (let g = 0; g < 12; g++) {
+    for (let g = 0; g < C.GATE_THETA.length; g++) {
       const gth = C.GATE_THETA[g];
       const ds = Math.abs(wrapPi(th - gth)) * C.R_FLOOR;
       // Note: only debris lying in the leaf path jams it: within the 0.8 m leaf pocket of the gate plane and inside the door span.
@@ -2401,7 +2401,7 @@ window.__halcyonFile = "92-ops-damage.js";
       if (eff) effects.push(e.id + ': ' + eff);
     }
     // Note: gate leaves within range deform (jam) above ~50 kPa or on fragment strikes.
-    for (let g = 0; g < 12; g++) for (let di = 0; di < 3; di++) {
+    for (let g = 0; g < C.GATE_THETA.length; g++) for (let di = 0; di < 3; di++) {
       const gp = deckPt(C.GATE_THETA[g] * C.R_FLOOR, [-45, 0, 45][di], 2);
       const d = dist(gp, v.pos);
       if (d > rMax) continue;

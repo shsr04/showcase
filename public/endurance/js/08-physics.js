@@ -10,6 +10,7 @@ H.phys = (() => {
   const grounds = [];
   const walls = [];
   const stepHooks = [];
+  const floorDrives = [];
 
   class ObstacleHash {
     // Note: rhoMin is the smallest ground rho in the zone; metric extents are widened by R / rhoMin when converted to s-units.
@@ -176,6 +177,16 @@ H.phys = (() => {
       stepHooks.push({ id, fn });
     },
     removeStepHook(id) { const i = stepHooks.findIndex((g) => g.id === id); if (i >= 0) stepHooks.splice(i, 1); },
+    // Note: floor drive (belts): fn(P, groundId, groundRho, out) -> true when the floor under the feet moves; out.v = world velocity of the floor, out.ease = m/s2 limit while the drift follows it (default C.BELT.driftEase); the drift is own-motion-neutral (P.speed ignores it).
+    addFloorDrive(id, fn) {
+      if (typeof fn !== 'function') { H.error('phys.addFloorDrive: fn required for ' + id); return; }
+      api.removeFloorDrive(id);
+      floorDrives.push({ id, fn });
+    },
+    removeFloorDrive(id) { const i = floorDrives.findIndex((g) => g.id === id); if (i >= 0) floorDrives.splice(i, 1); },
+    floorDriveIds: () => floorDrives.map((g) => g.id),
+    // Note: fixed-step clock of the player physics (s); mirrors of plant machines stamp their samples with it.
+    simT: 0,
     addObstacles(zone, items) {
       const h = hashes[zone];
       if (!h) { H.error('phys.addObstacles: zone must be ring or garden, got ' + zone); return 0; }
@@ -198,6 +209,7 @@ H.phys = (() => {
       return out;
     },
     // Note: door collider: a box that blocks while isOpen() is false; axis = direction the panel spans ('y' across the ring, 's' along it).
+    // Note: leaf() (axis 'y', optional) replaces isOpen for collision: it returns the half gap in metres between two sliding leaves, so the blocked bands follow the leaves; leadTime (s) widens the presence reach by the closing speed up to maxReach (m).
     addDoor(d) {
       if (!d || !d.id || !(d.zone === 'ring' || d.zone === 'garden') || typeof d.isOpen !== 'function') { H.error('phys.addDoor: needs id, zone ring|garden and isOpen()'); return null; }
       api.removeDoor(d.id);
@@ -206,6 +218,7 @@ H.phys = (() => {
       const o = {
         id: d.id, zone: d.zone, s: d.s, y: d.y || 0, width: w, thickness: th, height: d.height === undefined ? 3 : d.height,
         axis: d.axis === 's' ? 's' : 'y', isOpen: d.isOpen, rho0: d.rho0, nearRadius: d.nearRadius || 6, near: false, quiet: !!d.quiet,
+        leaf: typeof d.leaf === 'function' ? d.leaf : null, leadTime: d.leadTime || 0, maxReach: d.maxReach || 0, reach: 0, lastHit: -Infinity,
         theta: H.M.wrapAngle(d.s / R),
       };
       o.hw = o.axis === 'y' ? th / 2 : w / 2;
@@ -271,6 +284,8 @@ H.phys = (() => {
     vel: [0, 0, 0],
     relVel: [0, 0, 0],
     platVel: [0, 0, 0],
+    // Note: floor-drive drift (belts): velocity of the moving floor under the feet; P.vel = relVel + platVel + drift, P.speed counts relVel only.
+    drift: [0, 0, 0],
     lastPlatVel: [0, 0, 0],
     platform: null,
     attached: null,
@@ -337,7 +352,8 @@ H.phys = (() => {
     P.pitch = M.clamp(pitch, -1.54, 1.54);
     reorthoHeading();
   };
-  P.teleport = (pos, look) => {
+  // Note: attachId names the platform a restored rider must be found aboard even where a higher ground (the ring deck over the open shaft) would win.
+  P.teleport = (pos, look, attachId) => {
     P.attached = null;
     ATT.id = null;
     if (FL.vol) endFloat(false);
@@ -358,11 +374,13 @@ H.phys = (() => {
     v3.set(P.relVel, 0, 0, 0);
     v3.set(P.platVel, 0, 0, 0);
     v3.set(P.lastPlatVel, 0, 0, 0);
+    v3.set(P.drift, 0, 0, 0);
+    driveLanded = false;
     P.platform = null;
     P.grounded = false;
     P.airTime = 0;
     const feetRho = Math.hypot(P.pos[0], P.pos[2]);
-    const g = queryGround(P.pos, feetRho, G);
+    const g = queryGround(P.pos, feetRho, G, attachId);
     if (g.found && g.rho - feetRho < 3) {
       setRho(P.pos, g.rho);
       P.grounded = true;
@@ -435,6 +453,7 @@ H.phys = (() => {
     let th = Math.atan2(P.pos[2], P.pos[0]);
     if (th < 0) th += C.TAU;
     acc[0] = 0; acc[1] = 0;
+    let hitDoor = null;
     if (h.items.length) {
       const rad = P.radius + 1;
       const n = h.query(th * h.R, P.pos[1], rad * (h.R / Math.max(rho, 1)) + 0.5, rad, near);
@@ -460,11 +479,24 @@ H.phys = (() => {
       if (Math.abs(ax) > dr.hw + P.radius + 0.5 || Math.abs(ay) > dr.hd + P.radius + 0.5) continue;
       DOOR_BOX.hMax = dr.height; DOOR_BOX.rho0 = dr.rho0;
       if (!blocksAtHeight(DOOR_BOX, zone, rho)) continue;
-      let open = true;
-      try { open = !!dr.isOpen(); } catch (e) { H.error('door isOpen ' + dr.id, e); }
-      if (open) continue;
-      DOOR_BOX.hw = dr.hw; DOOR_BOX.hd = dr.hd;
-      pushBox(ax, ay, DOOR_BOX, acc);
+      const a0 = acc[0], b0 = acc[1];
+      if (dr.leaf) {
+        // Note: leaf-following door: one box per sliding leaf, from the half gap g to the door edge.
+        let g = 0;
+        try { g = Number(dr.leaf()); } catch (e) { H.error('door leaf ' + dr.id, e); }
+        if (!(g >= 0)) g = 0;
+        if (g < dr.hd) {
+          DOOR_BOX.hw = dr.hw; DOOR_BOX.hd = (dr.hd - g) / 2;
+          for (let sd = -1; sd <= 1; sd += 2) pushBox(M.angleDiff(th, dr.theta) * rho + acc[0], P.pos[1] + acc[1] - dr.y - sd * (g + dr.hd) / 2, DOOR_BOX, acc);
+        }
+      } else {
+        let open = true;
+        try { open = !!dr.isOpen(); } catch (e) { H.error('door isOpen ' + dr.id, e); }
+        if (open) continue;
+        DOOR_BOX.hw = dr.hw; DOOR_BOX.hd = dr.hd;
+        pushBox(ax, ay, DOOR_BOX, acc);
+      }
+      if (acc[0] !== a0 || acc[1] !== b0) hitDoor = dr;
     }
     const da = acc[0], dy = acc[1];
     if (da === 0 && dy === 0) return;
@@ -481,6 +513,17 @@ H.phys = (() => {
       v3.addScaled(P.relVel, P.relVel, t, -into * nx);
       P.relVel[1] -= into * ny;
     }
+    // Note: the drift is stopped by the same push-out (a belt cannot carry the player through an obstacle).
+    const da2 = v3.dot(P.drift, t), dy2 = P.drift[1], intoD = da2 * nx + dy2 * ny;
+    if (intoD < 0) {
+      v3.addScaled(P.drift, P.drift, t, -intoD * nx);
+      P.drift[1] -= intoD * ny;
+    }
+    // Note: a closed door or leaf that cancels the approach velocity raises door-blocked once per contact (0.5 s quiet), with the speed it cancelled.
+    if (hitDoor && into + intoD < -0.5) {
+      if (api.simT - hitDoor.lastHit > 0.5) H.events.emit('door-blocked', { id: hitDoor.id, speed: -(into + intoD) });
+      hitDoor.lastHit = api.simT;
+    }
   }
   // Note: door-near / door-far events, once per frame.
   function updateDoors() {
@@ -492,8 +535,16 @@ H.phys = (() => {
       const dr = doors[i];
       const inZone = dr.zone === P.zone;
       DOOR_BOX.hMax = dr.height; DOOR_BOX.rho0 = dr.rho0;
-      const d = Math.hypot(M.angleDiff(th, dr.theta) * rho, P.pos[1] - dr.y);
-      const isNear = inZone && d < dr.nearRadius && blocksAtHeight(DOOR_BOX, dr.zone, rho);
+      const ox = M.angleDiff(th, dr.theta) * rho, oy = P.pos[1] - dr.y, d = Math.hypot(ox, oy);
+      // Note: velocity-aware reach: nearRadius plus the closing speed (ground-frame velocity toward the door) times leadTime, capped at maxReach; once near, the far edge keeps the reach that opened it plus 2 m.
+      let reach = dr.nearRadius;
+      if (dr.leadTime > 0 && d > 1e-6) {
+        const vs = v3.dot(P.vel, H.geo.tangent(P.pos, tA)), close = -(ox * vs + oy * P.vel[1]) / d;
+        if (close > 0) reach = M.clamp(dr.nearRadius + close * dr.leadTime, dr.nearRadius, Math.max(dr.nearRadius, dr.maxReach || dr.nearRadius));
+      }
+      if (!dr.near) dr.reach = reach; else if (reach > dr.reach) dr.reach = reach;
+      const lim = dr.near ? dr.reach + (dr.leadTime > 0 ? 2 : 0) : reach;
+      const isNear = inZone && d < lim && blocksAtHeight(DOOR_BOX, dr.zone, rho);
       if (isNear !== dr.near) {
         dr.near = isNear;
         H.events.emit(isNear ? 'door-near' : 'door-far', { id: dr.id, dist: d, quiet: dr.quiet });
@@ -512,6 +563,8 @@ H.phys = (() => {
       const nx = r[0] / l, ny = r[1] / l, nz = r[2] / l;
       const into = P.relVel[0] * nx + P.relVel[1] * ny + P.relVel[2] * nz;
       if (into < 0) { P.relVel[0] -= into * nx; P.relVel[1] -= into * ny; P.relVel[2] -= into * nz; }
+      const intoD = P.drift[0] * nx + P.drift[1] * ny + P.drift[2] * nz;
+      if (intoD < 0) { P.drift[0] -= intoD * nx; P.drift[1] -= intoD * ny; P.drift[2] -= intoD * nz; }
     }
   }
 
@@ -560,10 +613,10 @@ H.phys = (() => {
     if (code === STEEP) {
       v3.copy(tB, tUh);
       removeInto(tD, tB);
-      removeInto(P.relVel, tB);
+      removeInto(P.relVel, tB); removeInto(P.drift, tB);
       v3.add(P.pos, tOld, tD);
       code = classify(P.pos, tD);
-      if (code === STEEP) { removeInto(P.relVel, tUh); code = STEP; }
+      if (code === STEEP) { removeInto(P.relVel, tUh); removeInto(P.drift, tUh); code = STEP; }
     }
     if (code === STEP) {
       const t = H.geo.tangent(tOld, tA);
@@ -578,12 +631,12 @@ H.phys = (() => {
         if (c2 === OK || c2 === FALL) {
           ok = true;
           code = c2;
-          if (axis === 0) P.relVel[1] = 0; else { const vt = v3.dot(P.relVel, t); v3.addScaled(P.relVel, P.relVel, t, -vt); }
+          if (axis === 0) { P.relVel[1] = 0; P.drift[1] = 0; } else { const vt = v3.dot(P.relVel, t), vd = v3.dot(P.drift, t); v3.addScaled(P.relVel, P.relVel, t, -vt); v3.addScaled(P.drift, P.drift, t, -vd); }
         }
       }
       if (!ok) {
         const l = v3.len(tD);
-        if (l > 1e-9) { v3.scale(tC, tD, 1 / l); removeInto(P.relVel, tC); }
+        if (l > 1e-9) { v3.scale(tC, tD, 1 / l); removeInto(P.relVel, tC); removeInto(P.drift, tC); }
         v3.copy(P.pos, tOld);
         classify(P.pos, v3.set(tC, 0, 0, 0));
         code = G.found && G.rho - Math.hypot(P.pos[0], P.pos[2]) <= 0.6 ? OK : FALL;
@@ -619,7 +672,7 @@ H.phys = (() => {
     P.attached = g.platformId;
     P.platform = g.platformId;
     P.grounded = true;
-    v3.set(P.relVel, 0, 0, 0);
+    v3.set(P.relVel, 0, 0, 0); v3.set(P.drift, 0, 0, 0);
     if (g.hasVelocity) v3.copy(P.platVel, g.velocity); else v3.set(P.platVel, 0, 0, 0);
     H.m4.transformPoint(P.pos, ATT.frame, ATT.local);
     reorthoHeading();
@@ -721,8 +774,8 @@ H.phys = (() => {
   }
   function beginFloat(vol) {
     v3.addScaled(fB, P.pos, P.up, FLOAT.CEN);
-    v3.add(fC, P.relVel, P.platVel);
-    P.platform = null; v3.set(P.platVel, 0, 0, 0); v3.set(P.lastPlatVel, 0, 0, 0);
+    v3.add(fC, P.relVel, P.platVel); v3.add(fC, fC, P.drift);
+    P.platform = null; v3.set(P.platVel, 0, 0, 0); v3.set(P.lastPlatVel, 0, 0, 0); v3.set(P.drift, 0, 0, 0);
     useVol(vol, fB, fC);
     // Note: teleported straight into a room: take its preferred up at once instead of slowly rolling over.
     if (FL.snap && vol.up) {
@@ -951,7 +1004,7 @@ H.phys = (() => {
     if (s.platform) {
       const q = s.platform;
       if (!fin3(q.local)) return 'platform pose unreadable';
-      P.teleport(s.pos, null);
+      P.teleport(s.pos, null, q.id);
       if (P.attached !== q.id) return 'platform ' + q.id + ' does not carry the saved pose';
       ATT.local[0] = q.local[0]; ATT.local[1] = 0; ATT.local[2] = q.local[2];
       H.m4.transformPoint(P.pos, ATT.frame, ATT.local);
@@ -973,6 +1026,7 @@ H.phys = (() => {
       const d = v3.dot(P.relVel, P.up);
       v3.addScaled(P.relVel, P.relVel, P.up, -d);
       v3.add(P.vel, P.relVel, P.platVel);
+      driveLanded = true; // Note: the saved ground-frame velocity may hold the belt part; the first step moves it into the drift.
       return settle();
     }
     // Note: airborne (jump, fall): the pose must have ground below and must not be inside a solid; velocity is kept in the station frame.
@@ -989,6 +1043,7 @@ H.phys = (() => {
   }
 
   function step() {
+    api.simT += DT;
     const inp = H.input;
     const mx = inp.move[0], my = inp.move[1];
     const hasInput = Math.abs(mx) + Math.abs(my) > 0.01;
@@ -1041,11 +1096,12 @@ H.phys = (() => {
       P.airTime += DT;
     }
     v3.copy(P.lastPlatVel, P.platVel);
+    floorDriveStep();
 
-    // Note: platform carry first; blocking below only undoes the player's own motion.
+    // Note: platform carry first; blocking below only undoes the player's own motion and the floor drift (obstacles, steps and doors treat the belt as motion, not as a platform).
     P.pos[0] += P.platVel[0] * DT; P.pos[1] += P.platVel[1] * DT; P.pos[2] += P.platVel[2] * DT;
     v3.copy(tOld, P.pos);
-    P.pos[0] += P.relVel[0] * DT; P.pos[1] += P.relVel[1] * DT; P.pos[2] += P.relVel[2] * DT;
+    P.pos[0] += (P.relVel[0] + P.drift[0]) * DT; P.pos[1] += (P.relVel[1] + P.drift[1]) * DT; P.pos[2] += (P.relVel[2] + P.drift[2]) * DT;
 
     applyObstacles();
     applyWalls();
@@ -1070,6 +1126,43 @@ H.phys = (() => {
     afterStep();
   }
 
+  // Note: floor drive: the drift follows the active drive's floor velocity at its ease rate and decays at the ground friction elsewhere; a jump or fall folds it into the own velocity (momentum is kept), a landing on a drive moves the matching part back.
+  const driveOut = { v: [0, 0, 0], ease: 0 };
+  let driveLanded = false;
+  function floorDriveStep() {
+    const dr = P.drift;
+    if (!P.grounded || P.attached !== null || P.platform !== null) {
+      if (dr[0] || dr[1] || dr[2]) { v3.add(P.relVel, P.relVel, dr); v3.set(dr, 0, 0, 0); }
+      if (P.attached !== null || P.platform !== null) driveLanded = false;
+      return;
+    }
+    let on = false;
+    for (let i = 0; i < floorDrives.length && !on; i++) {
+      driveOut.v[0] = 0; driveOut.v[1] = 0; driveOut.v[2] = 0; driveOut.ease = 0;
+      try { on = !!floorDrives[i].fn(P, P.groundId, P.groundRho, driveOut); } catch (e) { H.error('floor drive ' + floorDrives[i].id, e); on = false; }
+    }
+    const up = H.geo.up(P.pos, tUp), B = C.BELT || {};
+    const dUp = v3.dot(dr, up);
+    v3.addScaled(dr, dr, up, -dUp);
+    if (driveLanded) {
+      driveLanded = false;
+      const dl = on ? v3.len(driveOut.v) : 0;
+      if (dl > 1e-6) {
+        const k = M.clamp(v3.dot(P.relVel, driveOut.v) / dl, 0, dl);
+        v3.addScaled(dr, dr, driveOut.v, k / dl);
+        v3.addScaled(P.relVel, P.relVel, driveOut.v, -k / dl);
+      }
+    }
+    if (on) {
+      const rate = (driveOut.ease > 0 ? driveOut.ease : B.driftEase || 6) * DT;
+      const ex = driveOut.v[0] - dr[0], ey = driveOut.v[1] - dr[1], ez = driveOut.v[2] - dr[2];
+      const el = Math.hypot(ex, ey, ez), k = el > rate ? rate / el : 1;
+      dr[0] += ex * k; dr[1] += ey * k; dr[2] += ez * k;
+    } else {
+      const l = v3.len(dr), cut = (B.exitFriction || 18) * DT;
+      if (l <= cut) v3.set(dr, 0, 0, 0); else v3.scale(dr, dr, (l - cut) / l);
+    }
+  }
   // Note: airborne landing; a raised solid entered from the side undoes the tangential part of the step; ceilings stop the head.
   function airborne() {
     let feetRho = Math.hypot(P.pos[0], P.pos[2]);
@@ -1118,7 +1211,7 @@ H.phys = (() => {
 
   function afterStep() {
     reorthoHeading();
-    v3.add(P.vel, P.relVel, P.platVel);
+    v3.add(P.vel, P.relVel, P.platVel); v3.add(P.vel, P.vel, P.drift);
     const vUp2 = v3.dot(P.relVel, P.up);
     P.speed = Math.sqrt(Math.max(0, v3.lenSq(P.relVel) - vUp2 * vUp2));
     // Note: g-meter readings: spin gravity at the feet and the apparent weight (0 in free fall; floating counts as free fall).
@@ -1163,6 +1256,7 @@ H.phys = (() => {
       const up = H.geo.up(P.pos, tC);
       const d = v3.dot(P.relVel, up);
       v3.addScaled(P.relVel, P.relVel, up, -d);
+      driveLanded = true;
     }
   }
   function leavePlatform() {
@@ -1240,7 +1334,8 @@ H.phys = (() => {
   };
 
   // ---------------------------------------------------------------- interaction
-  let lastPrompt = null;
+  let lastPrompt = null, noteText = '', noteUntil = 0;
+  api.notice = (text, secs) => { noteText = String(text || ''); noteUntil = api.simT + (secs > 0 ? secs : 3); };
   const eye = [0, 0, 0];
   const cur = { id: '', prompt: '', def: null };
   function updateInteraction() {
@@ -1260,12 +1355,14 @@ H.phys = (() => {
     // Note: zero-g push-off hint (key W, not an E interaction) shows when no E prompt is up.
     const hint = !best && H.input.enabled && H.camera.mode === 'walk' && api.canPushOff() ? 'Push off' : '';
     I.hint = hint;
-    const text = best ? best.prompt : hint;
-    const key = best ? 'E' : 'W';
+    // Note: a notice (api.notice) shows in the prompt line without a key while no E prompt is up, for its seconds of physics time.
+    const note = !best && noteText && noteUntil > api.simT ? noteText : '';
+    const text = best ? best.prompt : note || hint;
+    const key = best ? 'E' : note ? '' : 'W';
     if (text !== lastPrompt) {
       lastPrompt = text;
       const el = document.getElementById('hud-prompt');
-      if (el && !I.customPrompt) el.innerHTML = text ? '<span class="key">' + key + '</span>' + escapeHtml(text) : '';
+      if (el && !I.customPrompt) el.innerHTML = text ? (key ? '<span class="key">' + key + '</span>' : '') + escapeHtml(text) : '';
       H.events.emit('prompt', { text, key: text ? key : '' });
     }
     if (H.input.interactQueued) {

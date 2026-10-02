@@ -183,10 +183,10 @@ class World {
     res.end = this.cur();
     return res;
   }
-  // Note: sprint crossing of one gate leaf lane: o = {gi, y (lane), speed (needs boot({sprintSpeed}) above 14), dt (frame length), phase (s of extra plant time = tick phase), lag (s per direction: presence command out, leaf snapshot back, emulating the worker bridge), approach (m before the gate)}.
-  // Note: result {passed, minSpeed, openMargin (m before the collider box when it reported open; negative = capsule was already stopped), tRequest/tOpen}; the capsule is the real 08-physics body at constant sprint input.
+  // Note: sprint crossing of one gate leaf lane: o = {gi, y (lane), dir (+1 toward +s, -1 toward -s; default +1), belt (m/s of the powered lane belt under the walker, fed through the real H.beltDrive mirror at 4 Hz; default 0), dt (frame length), phase (s of extra plant time = tick phase), lag (s per direction: presence command out, leaf snapshot back, emulating the worker bridge), approach (m before the gate)}.
+  // Note: result {passed, minSpeed (ground-frame speed), openMargin (m before the leaf collider face when the leaves cleared the lane at y; negative = capsule was already stopped), tRequest/tOpen, collisions (door-blocked events)}; the capsule is the real 08-physics body at constant sprint input and the leaf collider is the real leaf-following door record.
   sprintCross(o) {
-    const H = this.H, O = this.O, P = H.player, R = this.R, gi = o.gi, th = H.C.GATE_THETA[gi], sG = th * R, dt = o.dt || 1 / 60, lag = o.lag || 0;
+    const H = this.H, O = this.O, P = H.player, R = this.R, gi = o.gi, th = H.C.GATE_THETA[gi], sG = th * R, dt = o.dt || 1 / 60, lag = o.lag || 0, dir = o.dir || 1, belt = o.belt || 0;
     const tag = H.C.GATE_TAGS[gi], door = H.phys.doors.find((d) => d.id === 'structure-gate-' + gi + '-1');
     const q = [], origPresence = O.atmo.presence, origGate = O.world.gate, hist = [];
     // Note: command lag: the presence message reaches the plant lag seconds later; leaf lag: the main thread reads the leaf state as it was lag seconds ago.
@@ -194,29 +194,38 @@ class World {
     O.atmo.presence = (id, on, src) => { q.push({ t: now + lag, id, on, src }); };
     O.world.gate = (i) => { const g = origGate.call(O.world, i); if (i !== gi) return g; const want = now - lag; let h = null; for (let k = hist.length - 1; k >= 0; k--) if (hist[k].t <= want) { h = hist[k]; break; } return h ? h.g : g; };
     const snap = () => { const g = origGate.call(O.world, gi); hist.push({ t: now, g: JSON.parse(JSON.stringify(g)) }); if (hist.length > 400) hist.shift(); };
+    let blocked = 0;
+    const onBlocked = (e) => { if (e.id === door.id) blocked++; };
+    H.events.on('door-blocked', onBlocked);
+    // Note: the mirror of the plant machines reaches the physics at the snapshot rate (4 Hz); every unit runs at the given speed.
+    let beltT = -1;
+    const feed = () => { if (belt && now - beltT >= 0.25 - 1e-9) { beltT = now; for (const r of H.beltDrive.rows) H.beltDrive.set(r.n, belt, 0); } };
+    const clearAt = () => door.leaf() >= Math.abs(o.y - door.y) + RADIUS + MARGIN;
     try {
-      this.place({ s: sG - (o.approach || 90), y: o.y, rho: R }, 0);
+      this.place({ s: sG - dir * (o.approach || 90), y: o.y, rho: R }, dir > 0 ? 0 : Math.PI);
       if (o.phase) O.advance(o.phase, 16);
       H.input.sprint = true;
-      const res = { passed: false, minSpeed: Infinity, frames: 0, tRequest: undefined, tOpen: undefined, openMargin: undefined, speedAtGate: undefined };
-      const ds0 = () => this.wrap(this.cur().s - sG);
+      const res = { passed: false, minSpeed: Infinity, frames: 0, tRequest: undefined, tOpen: undefined, openMargin: undefined, speedAtGate: undefined, collisions: 0 };
+      const ds0 = () => dir * this.wrap(this.cur().s - sG);
+      const gs = () => Math.hypot(P.vel[0], P.vel[1], P.vel[2]);
       for (let f = 0; f < 60 * 40 / (dt * 60); f++) {
         while (q.length && q[0].t <= now + 1e-9) { const m = q.shift(); origPresence.call(O.atmo, m.id, m.on, m.src); if (m.on && res.tRequest === undefined) res.tRequest = now; }
-        snap();
+        snap(); feed();
         this.frame(dt, true);
         now += dt;
         res.frames++;
         const ds = ds0();
-        if (door.isOpen() && res.tOpen === undefined) { res.tOpen = now; res.openMargin = -0.75 - ds; }
-        if (ds > -2 && ds < 2) res.minSpeed = Math.min(res.minSpeed, P.speed);
-        if (ds > -0.8 && ds < -0.6 && res.speedAtGate === undefined) res.speedAtGate = P.speed;
+        if (clearAt() && res.tOpen === undefined) { res.tOpen = now; res.openMargin = -0.75 - ds; }
+        if (ds > -2 && ds < 2) res.minSpeed = Math.min(res.minSpeed, gs());
+        if (ds > -0.8 && ds < -0.6 && res.speedAtGate === undefined) res.speedAtGate = gs();
         if (ds > 3) { res.passed = true; break; }
-        if (ds > -2 && ds < 0 && P.speed < 0.3) break;
+        if (ds > -2 && ds < 0 && gs() < 0.3) break;
       }
       res.end = +ds0().toFixed(2);
+      res.collisions = blocked;
       return res;
     } finally {
-      O.atmo.presence = origPresence; O.world.gate = origGate; H.input.sprint = false;
+      O.atmo.presence = origPresence; O.world.gate = origGate; H.input.sprint = false; H.events.off && H.events.off('door-blocked', onBlocked);
     }
   }
   doorRec(res, id) { let r = res.doors.get(id); if (!r) { r = {}; res.doors.set(id, r); } return r; }

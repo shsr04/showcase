@@ -53,11 +53,14 @@ H.input = (() => {
     else if (code === 'KeyE') inp.interactQueued = true;
     else if (code === 'KeyH') H.events.emit('help', {});
     else if (code === 'KeyM') H.events.emit('mute', {});
+    // Note: Q raises or lowers the handheld Ops tablet (C-034); the tablet module owns the rules (walk mode, no console).
+    else if (code === 'KeyQ') H.events.emit('tablet', {});
   }
   // Note: virtual buttons for touch UI or tests: 'jump' | 'interact'.
   inp.press = (action) => {
     if (action === 'jump') inp.jumpQueued = true;
     else if (action === 'interact') inp.interactQueued = true;
+    else if (action === 'tablet') H.events.emit('tablet', {});
   };
   inp.consumeLook = (out) => {
     out[0] = inp.lookDX; out[1] = inp.lookDY;

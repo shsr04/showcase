@@ -82,6 +82,53 @@ H.C = (() => {
     { id: 'haven_d', ringKey: 'havenD', name: 'Haven D lift', room: 'Haven D · Alt Ops', sector: 3 },
     { id: 'spares', ringKey: 'spares', name: 'Spares Vault lift', room: 'Spares Vault · Deck -2', sector: 5 },
   ];
+  // Note: the painted middle lane (30-ring pattern 40): halves[i].dir is the travel direction (+1 = +s) of the half at y = halves[i].y; plate names the floor label of that half.
+  C.LANE = {
+    half: 3.0, edge: [3.0, 3.2], passage: 3.9,
+    halves: [{ y: -1.5, dir: 1, plate: 'floor+' }, { y: 1.5, dir: -1, plate: 'floor-' }],
+    // Note: E-037: two 0.22 m route lines per side between the shifted lamp dashes and the gate jamb.
+    bundle: { inner: 3.38, slot: 0.22, gap: 0.04, outer: 3.86 },
+    spokeClear: 10,
+  };
+  // Note: provisional belt defaults (tunable at the H12 playtest, E-022); stop distances: service v^2/(2 brake).
+  C.BELT = {
+    speed: 8, accelUp: 0.8, brakeService: 1.0, brakeFailSafe: 1.5, brakeEstop: 2.5, driftEase: 6, exitFriction: 18, exitMargin: 1.0,
+    estopSpacing: 250, kWperM: 0.06, idleFraction: 0.4, priority: 4, idleStop: 90, detectLead: 60, gateLeaf: 1,
+    speedSteps: [0.25, 0.5, 0.75, 1],
+  };
+  // Note: C.BELTS is derived: per spoke-to-spoke span k, the free runs of the lane between spoke clearances and gate planes (lobby_a | sector | lobby_b), times the two lane halves; adding a comparable unit needs data only.
+  C.BELTS = (() => {
+    const rows = [], L = C.SPOKE_LABELS, R = C.R_FLOOR, B = C.BELT;
+    const clear = C.LANE.spokeClear + (B.speed * B.speed) / (2 * B.exitFriction) + B.exitMargin;
+    const parts = [
+      { key: 'lobby_a', gate: [null, 0] }, { key: 'sector', gate: [0, 1] }, { key: 'lobby_b', gate: [1, null] },
+    ];
+    const dirName = ['fwd', 'back'];
+    for (let k = 0; k < C.N_SPOKES; k++) {
+      const sP = [C.SPOKE_THETA[k] * R, (k + 1) * (C.TAU / C.N_SPOKES) * R];
+      const g = [C.GATE_THETA[2 * k] * R, C.GATE_THETA[2 * k + 1] * R];
+      const spokeA = L[k], spokeB = L[(k + 1) % C.N_SPOKES];
+      const gTag = [C.GATE_TAGS[2 * k], C.GATE_TAGS[2 * k + 1]];
+      parts.forEach((pt, pi) => {
+        const s0 = pi === 0 ? sP[0] + clear : g[pt.gate[0]], s1 = pi === 2 ? sP[1] - clear : g[pt.gate[1]];
+        // Note: lobby halves ride the bus of the spoke they border; the sector unit the bus of its own sector.
+        const busN = pi === 2 ? (k + 1) % C.N_SPOKES + 1 : k + 1;
+        C.LANE.halves.forEach((h, hi) => {
+          const lo = pt.gate[0] === null ? null : 'bnd.gate_' + gTag[pt.gate[0]] + '_door_' + B.gateLeaf;
+          const hiG = pt.gate[1] === null ? null : 'bnd.gate_' + gTag[pt.gate[1]] + '_door_' + B.gateLeaf;
+          const place = pi === 0 ? 'Spoke ' + spokeA + ' lobby' : pi === 2 ? 'Spoke ' + spokeB + ' lobby' : 'sector hall';
+          rows.push({
+            id: 'transport.belt_s' + (k + 1) + '_' + pt.key + '_' + dirName[hi], n: rows.length,
+            label: 'Belt ' + spokeA + '-' + spokeB + ' ' + place + ' to Spoke ' + (h.dir > 0 ? spokeB : spokeA),
+            span: k, part: pt.key, half: hi, dir: h.dir, y: h.y, s0, s1, mid: (s0 + s1) / 2, len: s1 - s0, sector: k,
+            bus: 'power.bus.s' + busN, gateDown: h.dir > 0 ? hiG : lo, gateUp: h.dir > 0 ? lo : hiG,
+            spokeEnd: [pi === 0, pi === 2],
+          });
+        });
+      });
+    }
+    return rows;
+  })();
   // Note: every level ride is the depth from the ring deck to the level floor.
   C.LEVEL_RIDE_D = C.HOME_CORE.floorRho - C.R_FLOOR;
   // Note: central lift chord p(s) = CLIFT_MID + s * CLIFT_DIR in the plane y = 0, s in [-CLIFT_HALF, CLIFT_HALF].

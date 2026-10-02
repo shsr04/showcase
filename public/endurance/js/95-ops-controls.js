@@ -45,6 +45,8 @@ window.__halcyonFile = "95-ops-controls.js";
     WTR_TANK: ['water.potable', 'water.grey', 'water.condensate', 'water.reservoir', 'water.reserve'],
     HULLVENT: ['bnd.room.mh1_hullvent', 'bnd.room.mh2_hullvent', 'bnd.room.pwr_hullvent', 'bnd.room.switch_hullvent', 'bnd.room.eclss_hullvent', 'bnd.room.ops_hullvent', 'bnd.room.fab_hullvent', 'bnd.room.galley_hullvent', 'bnd.room.datahall_a_hullvent', 'bnd.room.datahall_d_hullvent', 'bnd.room.pipeway_a_hullvent', 'bnd.room.pipeway_c_hullvent', 'bnd.room.pipeway_d_hullvent'],
   };
+  // Note: C-031: the belt circuit breaker of every bus that carries a belt unit, derived from the unit table (never typed).
+  KNOWN.PWR_CB.push(...[...new Set((H.C.BELTS || []).map((r) => 'power.cb.' + r.bus.split('.')[2] + '.belts'))]);
   const liveOf = (code) => (safe(() => OPS.equip.list((e) => !e.control && (e.interfaces || []).some((i) => i.code === code)), []) || []).map((e) => e.id);
   const eqOf = (code) => [...new Set((KNOWN[code] || []).concat(liveOf(code)))];
   const UP = (s) => String(s).toUpperCase().replace(/_/g, ' ');
@@ -134,7 +136,8 @@ window.__halcyonFile = "95-ops-controls.js";
   const RADS = eqOf('THM_RAD').map((r) => r.slice(17));
   // Note: hull mission routes as the docking sequencer documents them (84 MISSION values).
   const ROUTES = { s4: ['HULL SURVEY', 'SECTOR 4'], s6: ['HULL SURVEY', 'SECTOR 6'], radiator_b: ['SURVEY', 'RADIATOR B'], spindle: ['SURVEY', 'SPINDLE'] };
-  const survey = (k) => B('docking.sequencer.survey_' + k + '_button', ROUTES[k].join('|'), 'Hull crawler · ' + ROUTES[k].join(' ').toLowerCase() + ' mission', 'ctl.docking', 'docking', 'white');
+  // Note: C-034: the hull crawler survey missions are the first controls that accept a networked tablet contact (non-hazard missions; the docking programming terminal covers them).
+  const survey = (k) => B('docking.sequencer.survey_' + k + '_button', ROUTES[k].join('|'), 'Hull crawler · ' + ROUTES[k].join(' ').toLowerCase() + ' mission', 'ctl.docking', 'docking', 'white', { remote: true });
   const lockCycle = (lock, legend, label, host, sub) => B(lock + '.cycle_button', legend, label, host, sub, 'yellow', { lamp: lockLamp(lock) });
   // Note: records replication (REC_DRV.replicate) per store to the Haven D backup; Haven D replicates to Haven A.
   const STORES = eqOf('REC_DRV');
@@ -156,6 +159,34 @@ window.__halcyonFile = "95-ops-controls.js";
     return { id: 'station.gate_' + tag + '_' + f, label: 'Gate ' + nm + ' · emergency release · side ' + f.toUpperCase(), area: 'Ring Deck · gate ' + nm, fixed: gatePose(gi, f), style: 'release', gate: gi, rows: 1, powered: () => true, controls: [
       B(id, 'EMERGENCY|RELEASE', 'Gate ' + nm + ' · emergency release (side ' + f.toUpperCase() + ')', null, 'boundaries', 'red', { guard: true, powered: () => true, lampCol: 'yellow', lamp }),
     ] };
+  }));
+  // Note: C-031 G15.7: belt control stations at both ends of every unit and emergency-stop pull stations along both lane edges, all generated from the unit table (H.C.BELTS, H.opsBelts.ctlIds); fixed poses beside the lane at |y| = passage + 0.55, facing the lane.
+  const BELT_Y = 0.55, BELT_END_IN = 9, BELT_ALT = [2, -2, 4, -4, 6, -6, 8, -8, 12, -12, 16, -16];
+  const beltPose = (row, s, alt) => {
+    const sg = row.y < 0 ? -1 : 1, base = { s: ((s % (2 * Math.PI * H.C.R_FLOOR)) + 2 * Math.PI * H.C.R_FLOOR) % (2 * Math.PI * H.C.R_FLOOR), y: sg * (H.C.LANE.passage + BELT_Y), n: [0, -sg], base: H.C.R_FLOOR };
+    return { fixed: base, fixedAlt: alt ? BELT_ALT.map((d) => Object.assign({}, base, { s: base.s + d })) : [] };
+  };
+  const beltTag = (row) => 'BELT ' + (row.n + 1);
+  const beltLamp = (row) => devLamp(row.id, 'state', (v) => v === 'running' || v === 'starting');
+  const BELT_STATIONS = (!H.opsBelts ? [] : H.C.BELTS.flatMap((row) => {
+    const ids = H.opsBelts.ctlIds(row), up = row.dir > 0 ? row.s0 + BELT_END_IN : row.s1 - BELT_END_IN, down = row.dir > 0 ? row.s1 - BELT_END_IN : row.s0 + BELT_END_IN;
+    const tag = beltTag(row), eLamp = devLamp(row.id, 'estop', (v) => v === true);
+    const pulls = Array.from({ length: H.opsBelts.estopCount(row) }, (_, k) => Object.assign({ id: 'station.' + row.id.replace('transport.', '') + '.pull_' + (k + 1), label: row.label + ' · emergency stop pull station ' + (k + 1), area: 'Ring Deck · middle lane', style: 'release', rows: 1, powered: () => true, controls: [
+      ADOPT(ids.estops[k], tag + '|E-STOP', 'red', { powered: () => true, lamp: eLamp, lampCol: 'yellow' }),
+    ] }, beltPose(row, H.opsBelts.estopPos(row, k), true)));
+    return [
+      Object.assign({ id: 'station.' + row.id.replace('transport.', '') + '.up', label: row.label + ' · control station (entry)', area: 'Ring Deck · middle lane', rows: 2, controls: [
+        ADOPT(ids.service, tag + '|SERVICE', 'black', { lamp: beltLamp(row), lampCol: 'green' }),
+        ADOPT(ids.start, tag + '|START', 'green', { lamp: beltLamp(row), lampCol: 'green' }),
+        ADOPT(ids.speed, tag + '|SPEED', 'white'),
+        ADOPT(ids.reset, tag + '|E-STOP RESET', 'blue', { guard: true, powered: () => true, lamp: () => (eLamp() ? 2 : 0), lampCol: 'yellow' }),
+      ] }, beltPose(row, up, true)),
+      Object.assign({ id: 'station.' + row.id.replace('transport.', '') + '.down', label: row.label + ' · control station (exit)', area: 'Ring Deck · middle lane', rows: 1, controls: [
+        ADOPT(ids.stop, tag + '|STOP', 'red', { lamp: () => 0 }),
+        ADOPT(ids.estops[ids.estops.length - 1], tag + '|E-STOP', 'red', { powered: () => true, lamp: eLamp, lampCol: 'yellow' }),
+      ] }, beltPose(row, down, true)),
+      ...pulls,
+    ];
   }));
   const sciLamp = (s) => devLamp(s, 'state', (v) => v && v !== 'idle' && v !== 'parked');
   // Note: station = {id, label, anchor (terminal, panel or HAZ station id to stand beside) | anchorZone (walkway fire stations of that compartment), rows, controls (null = empty cell)}; ids agreed in notes/ops-requests.md.
@@ -259,6 +290,7 @@ window.__halcyonFile = "95-ops-controls.js";
     ] },
     ...CALLPOINTS,
     ...GATE_STATIONS,
+    ...BELT_STATIONS,
   ];
   const DOC_OF = { thermal: 'doc.thermal', power: 'doc.power', lighting: 'doc.power', lifesupport: 'doc.lifesupport', radiation: 'doc.lifesupport', water: 'doc.water', garden: 'doc.garden', robotics: 'doc.robotics', fabrication: 'doc.robotics', science: 'doc.science', docking: 'doc.docking', comms: 'doc.ops', computers: 'doc.ops', transport: 'doc.ops', flight: 'doc.ops', boundaries: 'doc.lifesupport' };
   const PROG_OF = { thermal: 'term.thermal.prog', power: 'term.power.prog', lighting: 'term.power.prog', lifesupport: 'term.lifesupport.prog', radiation: 'term.lifesupport.prog', water: 'term.water.prog', garden: 'term.garden.prog', robotics: 'term.robotics.prog', fabrication: 'term.robotics.prog', science: 'term.science.prog', docking: 'term.docking.prog', comms: 'term.comms.prog', computers: 'term.computers.prog', transport: 'term.transport.prog', flight: 'term.flight.prog', boundaries: 'term.lifesupport.prog' };
@@ -308,7 +340,7 @@ window.__halcyonFile = "95-ops-controls.js";
       const a = OPS.term.get(c.station.anchor);
       OPS.controls.add({
         id: c.id, label: c.label, kind: c.kind, values: c.kind === 'selector' ? c.values.slice() : undefined, initial: c.initial,
-        host: c.host, bus: c.station.bus, subsystem: c.sub, station: c.station.id, guard: !!c.guard, legend: c.legend.replace('|', ' · '), legendLines: c.legend.split('|'),
+        host: c.host, bus: c.station.bus, subsystem: c.sub, station: c.station.id, guard: !!c.guard, remote: c.remote || false, legend: c.legend.replace('|', ' · '), legendLines: c.legend.split('|'),
         location: { area: a ? a.area : c.station.area || null, room: (a ? a.room + ' · ' : '') + c.station.label, pos: c.pos || null },
         powered: c.powered || c.station.powered || undefined,
         pos: c.pos || null, normal: c.normal || null, docTerminal: DOC_OF[c.sub] || null, progTerminal: PROG_OF[c.sub] || null,
@@ -392,6 +424,8 @@ window.__halcyonFile = "95-ops-controls.js";
     if (!(c.powered ? safe(c.powered, false) : stationPowered(c.station))) return mkStatus('blocked', 'No supply', { detail: 'The panel has no supply.' });
     const s = OPS.controls && OPS.controls.state ? OPS.controls.state(c.id) : null;
     const ev = s && s.last && OPS.events && OPS.events.get ? OPS.events.get(s.last) : null;
+    // Attention: a pressed control whose event is not mirrored yet (worker answer pending) must not read Ready.
+    if (!ev && s && s.last) return mkStatus('accepted', 'Press sent', { detail: 'The simulation has not reported the result yet.', event: s.last });
     if (!ev) return mkStatus('ready', 'Ready');
     const fmt = (t) => OPS.clock.fmt(t);
     const pulse = viewedAt.get(c.id) === ev.id ? 0 : reducedMotion() ? 1 : 2;
@@ -450,8 +484,12 @@ window.__halcyonFile = "95-ops-controls.js";
     const b = OPS.power && OPS.power.bus ? safe(() => OPS.power.bus(st.bus), null) : null;
     return !b || !!b.energised;
   }
+  // Note: the physical reach of a plate, shared by the aim test and the Ops tablet: inside the station envelope (wide boards widen it) and on the front side of the plate.
+  const reachDist = (eye, st) => { const w = 2 + (st.hw || 0); return (eye[0] - st.pos[0]) ** 2 + (eye[1] - st.pos[1]) ** 2 + (eye[2] - st.pos[2]) ** 2 <= w * w; };
+  const reachSide = (eye, st, p) => (p[0] - eye[0]) * st.normal[0] + (p[1] - eye[1]) * st.normal[1] + (p[2] - eye[2]) * st.normal[2] <= 0;
   OPS.panelControls = {
-    stations: () => STATIONS.map((s) => ({ dbg: s.dbg || null, id: s.id, label: s.label, anchor: s.anchor, bus: s.bus, placed: !!s.pos, pos: s.pos || null, normal: s.normal || null, stand: s.standPos || null, s: s.s, y: s.y, base: s.base, hw: s.hw || null, rows: s.rows, pz: s.pz || 'ring', controls: s.controls.map((c) => c.id) })),
+    reachDist, reachSide,
+    stations: () => STATIONS.map((s) => ({ dbg: s.dbg || null, id: s.id, label: s.label, anchor: s.anchor, bus: s.bus, placed: !!s.pos, fixed: !!s.fixed, wallClear: s.wallClear === undefined ? null : s.wallClear, pos: s.pos || null, normal: s.normal || null, stand: s.standPos || null, s: s.s, y: s.y, base: s.base, hw: s.hw || null, rows: s.rows, pz: s.pz || 'ring', controls: s.controls.map((c) => c.id) })),
     list: () => [...ALL.values()].filter((c) => !c.missing).map((c) => ({ id: c.id, kind: c.kind, station: c.station.id, label: c.label, values: c.values || null, guard: !!c.guard, pos: c.pos || null, foreign: !!c.foreign, adopted: !!c.adopt })),
     operate,
     lamp: (id) => { const c = ALL.get(id); return c ? lampOf(c) : null; },
@@ -686,10 +724,16 @@ window.__halcyonFile = "95-ops-controls.js";
   // Note: G16: a fixed-pose station (gate release) gets the same footprint and operator-zone tests as a searched one; a blocked spot is reported, never silently moved.
   function placeFixed(st) {
     useZone('ring');
-    const f = st.fixed, cols = Math.ceil(st.cells.length / st.rows), hw = Math.max(0.2, (cols * CELL_W + 0.1) / 2 + 0.03);
-    const c = { s: f.s, y: f.y, n: f.n.slice() }, why = footWhy(c, f.base, hw);
-    st.dbg = why ? [why] : [];
-    if (why) { H.warn('ops-controls: ' + st.id + ' fixed spot blocked (' + why + ')'); return false; }
+    // Note: a fixed station may list alternative poses (fixedAlt, tried in order); a blocked primary is reported only when every alternative fails.
+    let f = null, c = null, hw = 0, cols = 0, why = null;
+    for (const cand of [st.fixed, ...(st.fixedAlt || [])]) {
+      cols = Math.ceil(st.cells.length / st.rows); hw = Math.max(0.2, (cols * CELL_W + 0.1) / 2 + 0.03);
+      c = { s: cand.s, y: cand.y, n: cand.n.slice() }; why = footWhy(c, cand.base, hw);
+      if (!why) { f = cand; break; }
+      if (cand === st.fixed) st.dbg = [why];
+    }
+    if (!f) { H.warn('ops-controls: ' + st.id + ' fixed spot blocked (' + st.dbg[0] + ')'); return false; }
+    st.dbg = [];
     const box = { s: c.s, y: c.y, n: c.n, w: [-c.n[1], c.n[0]], hw, hd: HD, base: f.base };
     placedBoxes.push(box);
     Object.assign(st, { s: c.s, y: c.y, n: c.n, base: f.base, hw, cols, box, pz: PZ });
@@ -927,14 +971,14 @@ window.__halcyonFile = "95-ops-controls.js";
     let best = -1;
     for (const st of STATIONS) {
       // Note: wide switchboards are walked along, so the reach test widens with the cabinet.
-      if (!st.pos || v3.distSq(eye, st.pos) > (2 + st.hw) * (2 + st.hw)) continue;
+      if (!st.pos || !reachDist(eye, st)) continue;
       for (const c of st.controls) {
         if (!c.pos || c.foreign || c.missing) continue;
         v3.sub(tmp, c.pos, eye);
         const d = Math.hypot(tmp[0], tmp[1], tmp[2]);
         if (d > 1.5 || d < 0.15) continue;
         // Note: operated from the front only.
-        if (v3.dot(tmp, st.normal) > 0) continue;
+        if (!reachSide(eye, st, c.pos)) continue;
         const cs = v3.dot(tmp, look) / d;
         // Note: a 5 cm aim radius around the control at arm's length; the best-aligned control wins.
         if (cs < Math.cos(Math.atan2(0.05, d)) || cs <= best) continue;

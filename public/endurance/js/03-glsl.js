@@ -33,6 +33,8 @@ layout(std140) uniform Frame {
   vec4 uLamp;
   vec4 uDay;
   vec4 uAreaLight[4];
+  vec4 uBeltPh[${Math.max(1, Math.ceil(C.BELTS.length / 4))}];
+  vec4 uBeltAmt[${Math.max(1, Math.ceil(C.BELTS.length / 4))}];
 };
 // Note: never set, so always 0; loops starting at LOOP_ZERO have a bound FXC cannot fold, so they stay real loops.
 // Note: keep derivatives and implicit-LOD texture() out of such loops (FXC would have to unroll them).
