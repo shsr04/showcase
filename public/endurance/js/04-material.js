@@ -977,15 +977,17 @@ void main() {
   function drawStatus(ctx, w, h, opts = {}) {
     const S = STYLE, st = H.status, where = opts.where || 'ring';
     const u = h / 10;
+    // Note: RC-S9: headK < 1 shrinks the header band so the rows get more height; labelK and valueK scale the row type (defaults keep every other panel unchanged).
+    const hk = opts.headK || 1, hu = u * hk, labelK = opts.labelK || 0.36, valueK = opts.valueK || 0.5;
     ctx.fillStyle = S.bg; ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = S.card; ctx.fillRect(u * 0.3, u * 0.3, w - u * 0.6, h - u * 0.6);
     ctx.fillStyle = S.accent; ctx.fillRect(u * 0.3, u * 0.3, u * 0.18, h - u * 0.6);
     ctx.fillStyle = S.ink; ctx.textBaseline = 'middle';
-    ctx.font = `300 ${Math.round(u * 0.85)}px ${S.sans}`;
-    ctx.fillText(String(opts.title || 'ENDURANCE').toUpperCase().split('').join(String.fromCharCode(8202)), u, u * 1.25);
-    ctx.fillStyle = S.dim; ctx.font = `400 ${Math.round(u * 0.42)}px ${S.mono}`;
-    ctx.fillText(st.shipTime() + '  SHIP TIME', w - u * 5.2, u * 1.25);
-    ctx.fillStyle = S.rule; ctx.fillRect(u, u * 2.0, w - u * 2, Math.max(1, u * 0.03));
+    ctx.font = `300 ${Math.round(hu * 0.85)}px ${S.sans}`;
+    ctx.fillText(String(opts.title || 'ENDURANCE').toUpperCase().split('').join(String.fromCharCode(8202)), u, u * 0.3 + hu * 0.95);
+    ctx.fillStyle = S.dim; ctx.font = `400 ${Math.round(hu * 0.42)}px ${S.mono}`;
+    ctx.fillText(st.shipTime() + '  SHIP TIME', w - u * 5.2 * hk - u * 0.6 * (1 - hk), u * 0.3 + hu * 0.95);
+    ctx.fillStyle = S.rule; ctx.fillRect(u, u * 0.3 + hu * 1.7, w - u * 2, Math.max(1, u * 0.03));
     const rows = opts.rows || [
       ['PRESSURE', st.pressureKPa(where).toFixed(1), 'kPa'],
       ['O2', st.o2Pct(where).toFixed(1), '%'],
@@ -998,11 +1000,17 @@ void main() {
     const cw = cwLine();
     const cwH = cw ? u * 1.55 : 0;
     if (cw) drawCW(ctx, w, h, u, cw);
-    const rh = (h - u * 2.8 - cwH) / rows.length;
+    const top0 = u * 0.3 + hu * 2.3, rh = (h - top0 - u * 0.2 - cwH) / rows.length;
     rows.forEach((r, i) => {
-      const y = u * 2.6 + rh * (i + 0.5);
-      ctx.fillStyle = S.dim; ctx.font = `500 ${Math.round(rh * 0.36)}px ${S.sans}`; ctx.fillText(r[0], u, y);
-      ctx.fillStyle = r[3] ? S.accent : S.ink; ctx.font = `400 ${Math.round(rh * 0.5)}px ${S.mono}`;
+      const y = top0 + rh * (i + 0.5);
+      ctx.fillStyle = S.dim; ctx.font = `500 ${Math.round(rh * labelK)}px ${S.sans}`; ctx.textAlign = 'left'; ctx.fillText(r[0], u, y);
+      const labW = ctx.measureText(r[0]).width;
+      ctx.fillStyle = r[3] ? S.accent : S.ink;
+      // Note: a value wider than the space right of its label shrinks to fit instead of running into the label.
+      let vs = Math.round(rh * valueK);
+      ctx.font = `400 ${vs}px ${S.mono}`;
+      const room = w - u * 3 - u - labW - u * 0.4, vw = ctx.measureText(String(r[1])).width;
+      if (vw > room && room > 0) { vs = Math.max(6, Math.floor(vs * room / vw)); ctx.font = `400 ${vs}px ${S.mono}`; }
       ctx.textAlign = 'right'; ctx.fillText(r[1], w - u * 3, y);
       ctx.fillStyle = S.dim; ctx.font = `400 ${Math.round(rh * 0.34)}px ${S.mono}`; ctx.textAlign = 'left'; ctx.fillText(r[2], w - u * 2.7, y);
     });

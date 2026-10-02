@@ -690,10 +690,14 @@ void main() {
 
   // ---------- pressure gates ----------
   const gateDoors = [];
-  const gateEmerg = new Array(12).fill(false);
+  const gateEmerg = new Array(C.GATE_TAGS.length).fill(false);
   // Note: gate door lamp states: 0 green (open / auto), 1 amber (moving or blocked), 2 red (sealed / closed), -1 dark (no supply).
   const LAMP_COLS = [0x40ff80, 0xffb020, 0xff3a2a], LAMP_M = m4.create();
   const DOOR_SPANS = [[-47.7, -42.3, 3.2], [-3.9, 3.9, 3.8], [42.3, 47.7, 3.2]];
+  // Note: wall furniture beside the main leaf on both faces: the dP gauge disc (lateral gaugeY, radius gaugeR, height gaugeH) and the status panel (lateral panelY, width panelW, centre height panelH); shared with the release-cabinet placement so nothing overlaps.
+  const GATE_KIT = { gaugeY: DOOR_SPANS[1][1] + 0.75, gaugeR: 0.2, gaugeH: 1.55, panelY: 7.2, panelW: 1.6, panelH: 2.1 };
+  // Note: RC-S9: square canvas px, slim header and larger row type for the ten-row unpowered panel.
+  const GATE_PANEL = { px: 288, w: GATE_KIT.panelW, headK: 0.7, labelK: 0.44, valueK: 0.52 };
   let leafMain = null, leafSide = null;
   // Note: gate membranes: the stowed cassette deploys a sheet down the whole arch (drawn in MEM_LEVELS steps); with it deployed the arch is sealed and the door passages are blocked.
   const MEM_LEVELS = 8, gateMem = [];
@@ -782,9 +786,9 @@ void main() {
         A0.setColor(0x1d2226, 0.3).setMat(0.2, 0, 0, Z_RING);
         withY(A0, at(yc, h + 0.45, sg * 0.47), nrm, () => A0.cylinder(0.115, 0.045, 10));
         LAMP_COLS.forEach((col, k) => { const mb = lampB[k]; mb.setColor(col, 0.4).setMat(0, 0.8, 0, Z_RING); withY(mb, at(yc, h + 0.45, sg * 0.47), nrm, () => mb.cylinder(0.12, 0.05, 10)); });
-        const gp = at(b + 0.75, 1.55, sg * 0.4);
+        const gp = at(b + (GATE_KIT.gaugeY - DOOR_SPANS[1][1]), GATE_KIT.gaugeH, sg * 0.4);
         withY(A0, gp, nrm, () => {
-          A0.setColor(0x2b3036, 0.4).setMat(0.6, 0, 2, Z_RING); A0.cylinder(0.2, 0.06, 16);
+          A0.setColor(0x2b3036, 0.4).setMat(0.6, 0, 2, Z_RING); A0.cylinder(GATE_KIT.gaugeR, 0.06, 16);
           A0.setColor(0xf2f4f5, 0.6).setMat(0, 0.12, 0, Z_RING); A0.cylinder(0.17, 0.08, 16);
           A0.setColor(0xff7a1a, 0.5).setMat(0, 0.3, 0, Z_RING); A0.box([0.05, 0.085, 0.03], [0.1, 0.006, 0.012]);
         });
@@ -820,19 +824,20 @@ void main() {
     for (const [a, b] of [[-51.2, -47.95], [-42.05, -4.15], [4.15, 42.05], [47.95, 51.2]]) obs.push({ type: 'box', s, y: (a + b) / 2, hw: 0.45, hd: (b - a) / 2, angle: 0, hMax: 7, tag: 'structure-gates' });
     H.phys.addObstacles('ring', obs);
     // Note: gate status panel on both faces.
-    const pn = H.panel.create(256, 160, (ctx, w, h, S) => H.panel.drawStatus(ctx, w, h, {
-      title: name,
+    // Note: RC-S9: the panel holds up to ten rows (unpowered gate); a square 1.5 m panel with a slim header and larger row type reads at 2 m at 960x540.
+    const pn = H.panel.create(GATE_PANEL.px, GATE_PANEL.px, (ctx, w, h, S) => H.panel.drawStatus(ctx, w, h, {
+      title: name, headK: GATE_PANEL.headK, labelK: GATE_PANEL.labelK, valueK: GATE_PANEL.valueK,
       rows: gatePanelRows(gi, th) || [['STATE', (H.status.gateStates[gi] || 'open').toUpperCase(), ''], ['ΔP', (0.012 * Math.sin(H.time.real * 0.21 + gi * 1.7)).toFixed(3), 'kPa'],
         ['PRESSURE', H.status.pressureKPa('ring').toFixed(1), 'kPa'], ['MEMBRANE', 'STOWED', ''], ['O2', H.status.o2Pct('ring').toFixed(1), '%']],
     }));
-    const f = geo.frameAt(th), o = geo.cyl(th, 7.2, C.R_FLOOR - 1.9), bez = m4.fromBasis(m4.create(), [0, 1, 0], f.up, f.t, [0, 0, 0]);
+    const f = geo.frameAt(th), o = geo.cyl(th, GATE_KIT.panelY, C.R_FLOOR - GATE_KIT.panelH), bez = m4.fromBasis(m4.create(), [0, 1, 0], f.up, f.t, [0, 0, 0]);
     for (const sg of [-1, 1]) {
       const pos = [o[0] + f.t[0] * sg * 0.43, o[1], o[2] + f.t[2] * sg * 0.43];
-      H.panel.place(pn, { pos, normal: [f.t[0] * sg, 0, f.t[2] * sg], up: f.up, width: 1.3, zone: Z_RING });
+      H.panel.place(pn, { pos, normal: [f.t[0] * sg, 0, f.t[2] * sg], up: f.up, width: GATE_PANEL.w, zone: Z_RING });
       // Note: dark bezel plate between the wall face (0.4) and the panel quad (0.43), so the panel reads as mounted, not floating.
       bez[12] = o[0] + f.t[0] * sg * 0.4125; bez[13] = o[1]; bez[14] = o[2] + f.t[2] * sg * 0.4125;
       A0.setColor(0x2a2e33, 0.5).setMat(0.4, 0, 2, Z_RING);
-      A0.box([0, 0, 0], [0.7, 0.45, 0.0125], bez);
+      A0.box([0, 0, 0], [GATE_PANEL.w / 2 + 0.05, GATE_PANEL.w / 2 + 0.05, 0.0125], bez);
     }
   }
 
@@ -840,6 +845,12 @@ void main() {
   const bndId = (d) => 'bnd.gate_' + H.C.GATE_TAGS[d.gi] + '_door_' + d.di;
   const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
   function reqOpen(r) { return r === true || r === 'open' || (typeof r === 'number' && r > 0.5); }
+  // Note: F-OPS-10: the release hold and battery are read from world.gateRelease, not from the unthrottled collision view world.gate.
+  function releaseOf(gi) {
+    const W = H.ops && H.ops.world;
+    if (!W || typeof W.gateRelease !== 'function') return null;
+    try { return W.gateRelease(gi) || null; } catch (e) { return null; }
+  }
   function gateModel(d) {
     const W = H.ops && H.ops.world;
     if (!W || typeof W.gate !== 'function') return null;
@@ -854,8 +865,9 @@ void main() {
   // Note: lamp above a door from the model: dark without supply, red when the leaf is commanded closed or the arch is sealed/deployed, amber while leaf or membrane travels or the boundary is blocked, else green.
   function lampState(d, m) {
     const g = m.gate, leaf = Array.isArray(g.doors) && g.doors[d.di] ? g.doors[d.di] : g;
-    // Note: G16: while the battery release drives the leaf, the lamp shows amber even without gate supply.
-    if (g.release && g.release.state === 'released') return 1;
+    // Note: G16: while the battery release drives the leaf, the lamp shows amber even without gate supply; the release state is its own throttled view (F-OPS-10).
+    const rel = releaseOf(d.gi);
+    if (rel && rel.state === 'released') return 1;
     if (leaf.powered === false || g.powered === false) return -1;
     const mode = leaf.mode || g.mode || 'auto';
     if (g.sealed || m.sealed || m.membrane > 0.98) return 2;
@@ -917,15 +929,17 @@ void main() {
     const mem = Number.isFinite(g.membrane) ? (g.membrane < 0.02 ? 'DEPLOYED' : g.membrane > 0.98 ? 'STOWED' : 'MOVING') : 'STOWED';
     const rows = [['ARCH', state + (g.mode && g.mode !== 'auto' ? ' · ' + String(g.mode).toUpperCase() : ''), '', state !== 'OPEN'], ['LEAVES', leaves, '', hold], ['ΔP', dp === null ? '—' : dp.toFixed(3), 'kPa'],
       ['PRESSURE', p0 === null ? '—' : 'A ' + p0.toFixed(1) + ' · B ' + p1.toFixed(1) + (q0 === 'good' ? '' : ' ?'), 'kPa'], ['MEMBRANE', mem, ''], ['O2', Number.isFinite(o2) ? o2.toFixed(1) : '—', '%']];
-    // Note: unpowered leaves trade the ΔP and O2 rows for the supplying breaker and where to operate it (the pressure samples stay).
+    // Note: F-OPS-5: unpowered leaves add the computed cause, the supplying breaker and where to operate it; the pressure rows (ΔP, PRESSURE, O2) stay whenever the sample is measurable, because the release decision depends on them.
     if (supply) {
-      // Note: RC-2: the computed cause (open breaker, dead bus, load shed, severed cable) is shown; the pressure samples make room for it.
-      rows[3] = ['CAUSE', String(supply.causeText || supply.cause || 'NO SUPPLY').toUpperCase(), '', true];
-      rows[2] = ['SUPPLY', 'CB ' + String(supply.breaker).replace(/^power\.cb\./, '').replace(/\./g, '/').toUpperCase() + (supply.breakerState && supply.breakerState !== 'closed' ? ' ' + String(supply.breakerState).toUpperCase() : ''), '', true];
-      rows[5] = ['CB AT', supply.control ? supply.control.room + (supply.control.sector ? ' · S' + supply.control.sector : '') : String(supply.area || '—').toUpperCase(), ''];
+      const cause = ['CAUSE', String(supply.causeText || supply.cause || 'NO SUPPLY').toUpperCase(), '', true];
+      const cb = ['SUPPLY', 'CB ' + String(supply.breaker).replace(/^power\.cb\./, '').replace(/\./g, '/').toUpperCase(), '', true]; // Note: the breaker state is the CAUSE row's job; the short SUPPLY value keeps the row at full type size.
+      const at = ['CB AT', supply.control ? supply.control.room + (supply.control.sector ? ' · S' + supply.control.sector : '') : String(supply.area || '—').toUpperCase(), ''];
+      const keep = rows.filter((r) => !((r[0] === 'ΔP' && dp === null) || (r[0] === 'PRESSURE' && p0 === null) || (r[0] === 'O2' && !Number.isFinite(o2))));
+      rows.length = 0;
+      rows.push(keep[0], keep[1], cause, cb, at, ...keep.slice(2));
     }
     // Note: G16: the gate has a battery-backed emergency release on both faces; the row shows its battery state (cycles left, time held, or depleted), with the truthful refusal while one applies.
-    const rel = g.release;
+    const rel = releaseOf(gi);
     if (rel) {
       const word = rel.state === 'released' ? 'HELD ' + Math.ceil(rel.holdLeft) + ' s · ' + rel.cycles + '/' + rel.capacity : rel.state === 'depleted' ? 'BATTERY DEPLETED' : rel.cycles + '/' + rel.capacity + ' CYCLES' + (rel.state === 'charging' ? ' · CHARGING' : '');
       rows.push(['RELEASE', word, '', rel.state === 'depleted']);
@@ -1564,6 +1578,7 @@ void main() {
     spokeDoorAmt(k, end) { for (const d of spokeDoors) if (d.k === k && d.end === end) return d.amt; return 1; },
     gateDoors,
     gatePanelRows,
+    gateKit: Object.assign({}, GATE_KIT, { panel: GATE_PANEL }),
     gateMem,
     spokeDoors,
     tubePoint,
@@ -1609,7 +1624,7 @@ void main() {
       // Note: C&W: door lamps of a gate bounding a compartment with an annunciated emergency flash red at 1 Hz (lamp dark between flashes).
       const cw = H.ops && H.ops.cw && typeof H.ops.cw.gateEmergency === 'function' ? H.ops.cw : null;
       const blink = Math.floor(H.time.real * 2) % 2 === 0;
-      for (let g = 0; g < 12; g++) { let e = false; if (cw) { try { e = cw.gateEmergency(g); } catch (err) { e = false; } } gateEmerg[g] = e; }
+      for (let g = 0; g < gateEmerg.length; g++) { let e = false; if (cw) { try { e = cw.gateEmergency(g); } catch (err) { e = false; } } gateEmerg[g] = e; }
       for (let i = 0; i < gateDoors.length; i++) {
         const d = gateDoors[i], m = gateModel(d);
         // Note: the ops boundary model owns the leaves' actual position when present (collision reads amt); otherwise the local proximity controller animates them.

@@ -43,6 +43,8 @@ window.__halcyonFile = "96-ops-sim-host.js";
   const VIEW_INTERVAL = 0.5;
   // Warning: door leaf positions drive main-thread collision every frame; they stay unthrottled (small payload, push only on change).
   const REALTIME_VIEW = new Set(['world.gate']);
+  // Note: F-OPS-9: these views never fall back to the replica's value while the worker has not answered yet (the replica's event ids and plant are not the worker's); they read null until then.
+  const WORKER_ONLY = new Set(['events.get']);
   const intervalOf = (path) => REALTIME_VIEW.has(path) ? 0 : VIEW_INTERVAL;
   const physiology = {};
   const restore = [];
@@ -205,7 +207,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
       }
     }
     const views = {
-      world: ['lighting', 'lamp', 'misting', 'fountain', 'irrigation', 'springFlow', 'streamFlow', 'fallFlow', 'riverSpeed', 'waterDesign', 'gate', 'areaPowered', 'hum', 'pumpRpm', 'damage', 'glass'],
+      world: ['lighting', 'lamp', 'misting', 'fountain', 'irrigation', 'springFlow', 'streamFlow', 'fallFlow', 'riverSpeed', 'waterDesign', 'gate', 'gateRelease', 'areaPowered', 'hum', 'pumpRpm', 'damage', 'glass'],
       atmo: ['reading', 'boundary', 'compartmentAt', 'exposure', 'breach', 'doseRate'],
       flight: ['state', 'orbitPhase', 'eclipse', 'sunFrac', 'windows', 'link', 'targets'],
       fire: ['list', 'at', 'risk', 'detections', 'mistZones'],
@@ -231,6 +233,8 @@ window.__halcyonFile = "96-ops-sim-host.js";
       content: ['docIndex', 'packageFor', 'packageCount'],
       // Note: the diagnostics log is read-only here and re-read by the worker at most twice a second (VIEW_INTERVAL).
       diag: ['log'],
+      // Note: F-OPS-9: a control press runs on the replica too, so its event (leaf released, Battery depleted, kPa text) must come from the worker, the authority; see WORKER_ONLY.
+      events: ['get'],
     };
     for (const [root, methods] of Object.entries(views)) {
       const api = O[root];
@@ -244,7 +248,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
           let key;
           try { key = path + ':' + JSON.stringify(args); } catch (error) { return original.apply(this, args); }
           if (viewCache.has(key)) return viewCache.get(key);
-          const initial = original.apply(this, args);
+          const initial = WORKER_ONLY.has(path) ? null : original.apply(this, args);
           if (!viewPending.has(key)) {
             viewPending.add(key);
             request('watch', { key, path, args, volatile: VOLATILE_KEY.test(key), every: intervalOf(path) }).catch((error) => H.warn('simulation view ' + path + ': ' + error.message)).finally(() => viewPending.delete(key));

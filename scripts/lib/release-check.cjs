@@ -9,7 +9,7 @@ const relId = (H, gi, f) => 'bnd.gate_' + H.C.GATE_TAGS[gi] + '.release_' + f + 
 const relLeaf = (H, gi) => 'bnd.gate_' + H.C.GATE_TAGS[gi] + '_door_1';
 const fr = (W, sec) => { for (let k = 0; k < Math.round(sec * 60); k++) W.frame(1 / 60, false); };
 const adv = (O, sec) => { if (sec > 0) O.advance(sec, Math.ceil(sec / O.clock.DT) + 2); };
-const relView = (W, gi) => W.O.world.gate(gi).release;
+const relView = (W, gi) => W.O.world.gateRelease(gi); // Note: F-OPS-10: the release state is its own view, not part of world.gate.
 const relRows = (W, gi) => W.H.structure.gatePanelRows(gi, W.H.C.GATE_THETA[gi]) || [];
 const rowOf = (rows, k) => (rows.find((r) => r[0] === k) || [])[1];
 // Note: press = the player's two actions (lift the guard, press) through the same operate path as the E key.
@@ -21,10 +21,10 @@ function walkTo(W, to, sec, cell) {
   if (!r.ok) return { ok: false, plan: r, stalls: [] };
   return Object.assign({ plan: r }, W.walk(r.points, { maxSec: sec }));
 }
-// Note: (5) all 24 stations: floor under the footprint, no ring obstacle in footprint or operator zone (same samples as 95 footWhy), stand point reachable from the walkway lane of its face.
+// Note: (5) all stations (2 per gate): floor under the footprint, no ring obstacle in footprint or operator zone (same samples as 95 footWhy), stand point reachable from the walkway lane of its face.
 function releaseGeometry(ck, W) {
   const H = W.H, O = W.O, R = W.R, HD = 0.14, hw = 0.2, P = O.panelControls;
-  ck('station poses are exposed for all 12 gates x 2 faces', typeof P.gatePose === 'function' && typeof H.phys.obstaclesNear === 'function');
+  ck('station poses are exposed for every gate of the table x 2 faces', typeof P.gatePose === 'function' && typeof H.phys.obstaclesNear === 'function');
   let own = null;
   const hit = (s, y, m) => {
     for (const o of H.phys.obstaclesNear('ring', s, y, 3) || []) {
@@ -36,9 +36,9 @@ function releaseGeometry(ck, W) {
     return null;
   };
   const placed = P.stations().filter((x) => /^station\.gate_/.test(x.id));
-  ck('all 24 release stations are placed (position published, collider registered)', placed.length === 24 && placed.every((x) => x.placed), placed.filter((x) => !x.placed).map((x) => x.id));
+  ck('all ' + 2 * H.C.GATE_TAGS.length + ' release stations are placed (position published, collider registered)', placed.length === 2 * H.C.GATE_TAGS.length && placed.every((x) => x.placed), placed.filter((x) => !x.placed).map((x) => x.id));
   const bad = [];
-  for (let gi = 0; gi < 12; gi++) for (const f of ['a', 'b']) {
+  for (let gi = 0; gi < H.C.GATE_TAGS.length; gi++) for (const f of ['a', 'b']) {
     const p = P.gatePose(gi, f), n = p.n, w = [-n[1], n[0]], sG = H.C.GATE_THETA[gi] * R;
     own = p;
     let why = null;
@@ -56,13 +56,47 @@ function releaseGeometry(ck, W) {
     }
     if (why) bad.push(H.C.GATE_NAMES[gi] + f + ': ' + why);
   }
-  ck('(5) all 24 release stations: on the floor, clear of ring obstacles, operator zone free, stand point reachable from the lane', bad.length === 0, bad.slice(0, 6));
+  // Note: RC-S6: the header plate (2 x hw + 0.6 m wide, centred on the cabinet) must not overlap the dP gauge disc nor the status panel of its face.
+  const kit = H.structure.gateKit, overl = [];
+  for (const x of placed) {
+    if (plateOverlaps(x, kit)) overl.push(x.id + ' plate ' + (x.y - x.hw - 0.3).toFixed(2) + '..' + (x.y + x.hw + 0.3).toFixed(2));
+  }
+  ck('RC-S6: no release header plate overlaps the dP gauge disc (' + (kit.gaugeY - kit.gaugeR).toFixed(2) + '..' + (kit.gaugeY + kit.gaugeR).toFixed(2) + ') or the status panel (from ' + (kit.panelY - kit.panelW / 2 - 0.05).toFixed(2) + ' m)', overl.length === 0, overl.slice(0, 4));
+  ck('(5) all release stations: on the floor, clear of ring obstacles, operator zone free, stand point reachable from the lane', bad.length === 0, bad.slice(0, 6));
+}
+// Note: RC-S9 / F-OPS-5: the real drawStatus is run against a recording canvas; every row keeps its label and value apart and the type reaches the legibility floor (em height in metres on the wall).
+// Note: floor = 0.05 m value type and 0.04 m label type, i.e. about 12 px / 9 px at 2 m on a 960x540 view with a 60 degree vertical field (234 px/m); a tunable regression guard, not a measurement of a rendered frame.
+// Note: the header plate is 2 x hw + 0.6 m wide, centred on the cabinet's lateral position y.
+const plateOverlaps = (x, kit) => x.y - x.hw - 0.3 < kit.gaugeY + kit.gaugeR || x.y + x.hw + 0.3 > kit.panelY - kit.panelW / 2 - 0.05;
+const EM_VALUE_MIN = 0.05, EM_LABEL_MIN = 0.04;
+// Note: the headless VM stubs H.panel, so the real drawStatus (+ cwLine, drawCW) is cut out of 04-material.js by brace matching and run against a recording canvas.
+function loadDrawStatus(cwLine) {
+  const text = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../public/endurance/js/04-material.js'), 'utf8');
+  const a = text.indexOf('function drawStatus('), b0 = text.indexOf('function drawCW(');
+  if (a < 0 || b0 < a) throw new Error('drawStatus / drawCW not found in 04-material.js');
+  let i = text.indexOf('{', text.indexOf(')', b0)), depth = 0, j = i;
+  for (; j < text.length; j++) { if (text[j] === '{') depth++; else if (text[j] === '}' && --depth === 0) break; }
+  const code = text.slice(a, j + 1);
+  const STYLE = { bg: '#000', card: '#111', accent: '#f80', ink: '#fff', dim: '#999', rule: '#444', sans: 'sans', mono: 'mono' };
+  const H = { status: { shipTime: () => '00:00:00' }, ops: { cw: { line: () => cwLine || null } }, time: { real: 0 } };
+  return new Function('H', 'STYLE', code + '; return drawStatus;')(H, STYLE);
+}
+function panelLegibility(ck, W, rows, nm, cwLine, kitOver) {
+  const H = W.H, kit = kitOver || H.structure.gateKit, pn = kit.panel, calls = [], drawStatus = loadDrawStatus(cwLine);
+  const pxOf = (f) => +(/(\d+(?:\.\d+)?)px/.exec(f) || [0, 0])[1];
+  const ctx = { font: '', fillStyle: '', strokeStyle: '', lineWidth: 1, textBaseline: '', textAlign: 'left', fillRect() {}, strokeRect() {}, measureText(t) { return { width: String(t).length * pxOf(this.font) * 0.6 }; }, fillText(t, x, y) { calls.push({ t: String(t), px: pxOf(this.font), x, y, al: this.textAlign, w: String(t).length * pxOf(this.font) * 0.6 }); } };
+  drawStatus(ctx, pn.px, pn.h || pn.px, { title: 'GATE', rows, headK: pn.headK, labelK: pn.labelK, valueK: pn.valueK });
+  const m = kit.panelW / pn.px, byRow = rows.map((r) => ({ lab: calls.find((c) => c.t === r[0] && c.al === 'left'), val: calls.find((c) => c.t === String(r[1]) && c.al === 'right') }));
+  const bad = byRow.map((x, i) => (!x.lab || !x.val ? rows[i][0] + ': not drawn' : x.lab.x + x.lab.w + 2 > x.val.x - x.val.w ? rows[i][0] + ': label and value overlap' : x.val.y > (pn.h || pn.px) ? rows[i][0] + ': below the canvas' : null)).filter(Boolean);
+  const emV = Math.min(...byRow.map((x) => (x.val ? x.val.px * m : 0))), emL = Math.min(...byRow.map((x) => (x.lab ? x.lab.px * m : 0)));
+  ck(nm + ': ' + rows.length + ' rows all drawn with label and value apart', bad.length === 0, bad);
+  ck(nm + ': value type >= ' + EM_VALUE_MIN + ' m and label type >= ' + EM_LABEL_MIN + ' m on the wall (' + (emV * 1000).toFixed(0) + ' / ' + (emL * 1000).toFixed(0) + ' mm)', emV >= EM_VALUE_MIN - 1e-9 && emL >= EM_LABEL_MIN - 1e-9, { emV, emL, rows: rows.length });
 }
 // Note: (1)(2) A56: the enclosed-cell fixture. mutant: null | 'handler' (release handler removed) | 'powered' (release replaced by an ordinary open request that needs gate power).
 async function releaseEnclosed(ck, mutant, quick) {
   const W = await boot(), H = W.H, O = W.O, R = W.R, sG = (gi) => H.C.GATE_THETA[gi] * R;
   const subId = (gi, f) => 'native.gate_release.' + relId(H, gi, f);
-  if (mutant) for (let gi = 0; gi < 12; gi++) for (const f of ['a', 'b']) {
+  if (mutant) for (let gi = 0; gi < H.C.GATE_TAGS.length; gi++) for (const f of ['a', 'b']) {
     O.events.unsubscribe(subId(gi, f));
     if (mutant === 'powered') O.events.subscribe(relId(H, gi, f), 'PRESSED', () => { const s = O.plant.S.bnd[relLeaf(H, gi)]; s.mode = 'open'; s.req = 1; return { note: 'ordinary open request' }; }, { id: subId(gi, f), kind: 'native' });
   }
@@ -86,13 +120,25 @@ async function releaseEnclosed(ck, mutant, quick) {
     const w0 = W.walk(reach.points, { maxSec: 300 });
     W.solidGates = null;
     ck(nm + ': capsule walked to the release', w0.ok, { stalls: w0.stalls.length });
-    const before = O.atmo.boundary(leaf), cyc0 = relView(W, c.gi).cycles;
+    const before = O.atmo.boundary(leaf), cyc0 = relView(W, c.gi).cycles, rowsDead = relRows(W, c.gi); // Note: the cause rows exist while the leaf is shut with no supply, so they are read before the press.
     const ev = pressRelease(W, id), t0 = O.clock.t;
     ck(nm + ': press delivered and accepted by the release unit (no error)', !!ev && ev.status === 'delivered' && !errOf(ev) && /released/.test(resOf(ev) || ''), { status: ev && ev.status, res: resOf(ev), err: errOf(ev) });
     fr(W, 3);
     const rows = relRows(W, c.gi);
     ck(nm + ': leaf opened on the battery while the breaker is open (leaf still reports no supply)', O.atmo.boundary(leaf).position > 0.95 && before.powered === false && O.atmo.boundary(leaf).powered === false, { pos: O.atmo.boundary(leaf).position });
     ck(nm + ': F3 panel shows the RELEASE row with held time', /HELD/.test(rowOf(rows, 'RELEASE') || ''), rowOf(rows, 'RELEASE'));
+    if (!mutant && c === cases[0]) {
+      ck(nm + ': F-OPS-5 unpowered shut gate: the panel keeps the pressure rows (dP, PRESSURE, O2) and adds CAUSE, SUPPLY, CB AT', ['ΔP', 'PRESSURE', 'O2', 'CAUSE', 'SUPPLY', 'CB AT', 'RELEASE'].every((k) => rowOf(rowsDead, k) !== undefined), rowsDead.map((r) => r[0]));
+      panelLegibility(ck, W, rowsDead, nm + ': unpowered panel');
+      panelLegibility(ck, W, rowsDead, nm + ': unpowered panel with a C&W strip', { cls: 'caution', text: 'CAUTION · PRESSURE DIFFERENCE · SECTOR 1', flash: false, more: 1 });
+      // Note: mutants of the RC-S6/S9 asserts: the Thread 013 panel (256x160 px, 1.3 m, small type) and the Thread 013 cabinet row (lateral 4.9 m) must both be reported.
+      let f = 0; const loc = (n, ok) => { if (!ok) f++; };
+      panelLegibility(loc, W, rowsDead, 'old panel', null, Object.assign({}, W.H.structure.gateKit, { panelW: 1.3, panel: { px: 256, h: 160, headK: 1, labelK: 0.36, valueK: 0.5 } }));
+      ck('RC-S9 mutant: the old 256x160 / 1.3 m panel with ' + rowsDead.length + ' rows is rejected by the legibility asserts (' + f + ' failing)', f > 0, f);
+      const kit0 = W.H.structure.gateKit; let g = 0;
+      for (const x of W.O.panelControls.stations().filter((q) => /^station\.gate_/.test(q.id))) if (plateOverlaps({ y: 4.9, hw: x.hw }, kit0)) g++;
+      ck('RC-S6 mutant: a cabinet at the old lateral position 4.9 m is reported as overlapping the dP gauge disc (' + g + ' of 24)', g === 2 * W.H.C.GATE_TAGS.length, g);
+    }
     const to = { s: sG(c.gi) + c.dir * 6, y: 0, rho: R }, w = walkTo(W, to, 40, 0.2), ds = W.wrap(W.cur().s - sG(c.gi));
     ck(nm + ': capsule passed the leaf (crossed to the other side, no stall)', !!w.ok && Math.sign(ds) === Math.sign(c.dir) && Math.abs(ds) > 1.5 && w.stalls.length === 0, { ds: +ds.toFixed(1), stalls: w.stalls && w.stalls.length });
     adv(O, Math.max(0, t0 + 100 - O.clock.t));
@@ -177,7 +223,7 @@ async function releasePersist(ck) {
   await w1.jump(30);
   ev(w1, `(() => { const P = H.ops.panelControls, id = 'bnd.gate_a1.release_b_button'; P.operate(id, 'lift', { by: 'player' }); P.operate(id, undefined, { by: 'player' }); })()`);
   await w1.jump(20);
-  const view = (w) => JSON.parse(ev(w, `JSON.stringify((() => { const r = H.ops.world.gate(0).release; return { cycles: r.cycles, state: r.state, hold: Math.round(r.holdLeft), pos: +H.ops.atmo.boundary('bnd.gate_a1_door_1').position.toFixed(2) }; })())`));
+  const view = (w) => JSON.parse(ev(w, `JSON.stringify((() => { const r = H.ops.world.gateRelease(0); return { cycles: r.cycles, state: r.state, hold: Math.round(r.holdLeft), pos: +H.ops.atmo.boundary('bnd.gate_a1_door_1').position.toFixed(2) }; })())`));
   const before = view(w1);
   await w1.command('save.now', ['release-check']);
   const storage = w1.storage(); w1.close();
@@ -200,13 +246,105 @@ async function releasePersist(ck) {
     ck('(6) old save without the release state loads with full batteries (3 of 3, ready)', old.cycles === 3 && old.state !== 'released', old);
   } finally { w3.close(); }
 }
+// Note: E-026 realistic release semantics, simulation only (the plant is the authority; no walking). mutant: null | 'press-cost' | 'abort' | 'travel-free', each a source copy of the js directory with one edit.
+//   - the charge is spent by battery-driven leaf travel (a full open plus close on the battery is exactly 1 of 3 cycles);
+//   - a press that moves nothing (leaf already open, gate healthy and powered) costs nothing; a press during a hold re-arms it for free;
+//   - a running hold cannot be aborted by a close request or mode closed.
+const MUTANTS = {
+  // Attention: the weak version charges a third at every press, moving or not.
+  'press-cost': [['    if (!held) g.n++;', '    g.n++; g.ch = Math.max(0, g.ch - 1 / REL.cycles);']],
+  // Attention: the weak version lets mode closed end a running hold.
+  abort: [['if (gr.hold > ops.clock.t) { target = 1; batt = true; }', "if (gr.hold > ops.clock.t && s.mode !== 'closed') { target = 1; batt = true; }"]],
+  // Attention: the weak version drives the leaf from the battery for free.
+  'travel-free': [['gr.ch = Math.max(0, gr.ch - relTravelCost(Math.abs(to - s.pos)));', '/* mutant: no charge */']],
+  // Attention: the weak version takes the fresh hold time (-1) for a running hold while the clock is still negative (opening pre-roll).
+  'hold-at-boot': [['const relHeld = (g, t) => !!g.cyc && g.hold > t;', 'const relHeld = (g, t) => g.hold > t;'], ['hold: -1e9, cyc: false', 'hold: -1, cyc: false']],
+};
+async function releaseSemantics(ck, mutant) {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), vm = require('node:vm');
+  const { createSimulation } = require('./simulation.cjs');
+  let directory, tmp = null;
+  if (mutant) {
+    const src = path.join(__dirname, '../../public/endurance/js');
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rel-mutant-' + mutant + '-'));
+    fs.cpSync(src, tmp, { recursive: true });
+    const f = path.join(tmp, '83-ops-plant.js');
+    let text = fs.readFileSync(f, 'utf8');
+    for (const [from, to] of MUTANTS[mutant]) {
+      if (text.split(from).length !== 2) throw new Error('mutant ' + mutant + ': anchor text not found exactly once in 83-ops-plant.js: ' + from);
+      text = text.replace(from, () => to);
+    }
+    fs.writeFileSync(f, text);
+    directory = tmp;
+  }
+  const w = createSimulation({ seed: 731, search: '?newrun=1', directory });
+  const ev = (src) => JSON.parse(vm.runInContext('JSON.stringify((() => { ' + src + ' })())', w.sandbox));
+  const press = (id) => ev(`const P = H.ops.panelControls; P.operate(${JSON.stringify(id)}, 'lift', { by: 'player' }); const e = P.operate(${JSON.stringify(id)}, undefined, { by: 'player' }); const d = e && e.delivered && e.delivered[0]; return { status: e && e.status, res: d && d.result, err: d && d.error };`);
+  const view = (gi) => ev(`const r = H.ops.world.gateRelease(${gi}), b = H.ops.atmo.boundary(r.leaf); return { charge: r.charge, cycles: r.cycles, state: r.state, hold: r.holdLeft, pos: b.position, powered: b.powered, uses: r.uses };`);
+  const set = (src) => ev(src);
+  try {
+    await w.init();
+    const tag = (gi) => ev(`return H.C.GATE_TAGS[${gi}];`), id = (gi, f) => 'bnd.gate_' + tag(gi) + '.release_' + f + '_button';
+    // 0. Opening pre-roll: the world clock is negative; a first press is a fresh release, never a "restarted" hold.
+    await w.jump(5);
+    const b0 = view(2), pb = press(id(2, 'a')); await w.jump(2); const b1 = view(2);
+    ck('E-026 first press while the clock is still negative (pre-roll): a fresh release (no hold before the press), hold running ~120 s', b0.hold === 0 && b0.state === 'ready' && !pb.err && /leaf released/.test(pb.res || '') && b1.hold > 100 && b1.hold <= 120, { b0, pb, b1 });
+    await w.jump(301);
+    // 1. Healthy powered gate A3: the circuit drives the leaf, the battery pays nothing.
+    const a3 = view(2);
+    const p1 = press(id(2, 'a')); await w.jump(3); const m1 = view(2);
+    ck('E-026 healthy powered gate: press accepted, leaf opens on the circuit, battery untouched', !p1.err && /released/.test(p1.res || '') && m1.pos > 0.95 && m1.charge === a3.charge && m1.cycles === 3, { p1, a3, m1 });
+    await w.jump(125); const m2 = view(2);
+    ck('E-026 healthy powered gate: leaf shut again after the hold, still 3 of 3 cycles, charge unchanged', m2.pos < 0.05 && m2.cycles === 3 && m2.charge === a3.charge && m2.state === 'ready', m2);
+    // 2. Leaf already open (mode open): the press moves nothing and costs nothing.
+    set(`const T = H.ops.term.list().find((t) => (t.caps || []).includes('boundaries')).id; H.ops.dispatch.set('bnd.gate_' + H.C.GATE_TAGS[2] + '_door_1', 'mode', 'open', { terminal: T }); return 0;`);
+    await w.jump(8); const o0 = view(2);
+    const p2 = press(id(2, 'b')); await w.jump(2); const o1 = view(2);
+    ck('E-026 leaf already open: press accepted as "already open", no movement, no charge spent', o0.pos > 0.98 && !p2.err && /already open/.test(p2.res || '') && o1.charge === o0.charge && o1.cycles === 3, { o0, p2, o1 });
+    set(`const T = H.ops.term.list().find((t) => (t.caps || []).includes('boundaries')).id; H.ops.dispatch.set('bnd.gate_' + H.C.GATE_TAGS[2] + '_door_1', 'mode', 'auto', { terminal: T }); return 0;`);
+    await w.jump(130);
+    // 3. Dead circuit on the Sector 1 cell: battery drives every move.
+    set(`const O = H.ops, cb = O.power.circuit(O.power.circuitOf('bnd.gate_a1_door_1')).feeder; O.dispatch.call(cb, 'open', {}, { terminal: 'term.power.prog' }); return 0;`);
+    await w.jump(30);
+    const d0 = view(0);
+    ck('E-026 dead circuit: leaf A1 shut, unpowered, battery full', d0.powered === false && d0.pos < 0.05 && d0.cycles === 3 && d0.charge === 100, d0);
+    const q1 = press(id(0, 'b')); await w.jump(3); const d1 = view(0);
+    const open = 100 / 3 / 2;
+    ck('E-026 dead circuit: the opening on the battery cost half a cycle (' + open.toFixed(2) + ' %), 2 of 3 cycles shown, hold running', !q1.err && d1.pos > 0.95 && Math.abs((d0.charge - d1.charge) - open) < 0.2 && d1.cycles === 2 && d1.hold > 100, { q1, d0, d1 });
+    await w.jump(27); const hb = view(0);
+    const q2 = press(id(0, 'a')); const hc = view(0);
+    ck('E-026 press during the hold re-arms it for free (charge identical, hold back to ~120 s, "hold restarted")', !q2.err && /restarted/.test(q2.res || '') && hc.charge === hb.charge && hc.hold > hb.hold + 20 && hc.hold <= 120.01, { q2, hb, hc });
+    // 4. A running hold is not abortable: mode closed, request closed.
+    set(`const O = H.ops, T = O.term.list().find((t) => (t.caps || []).includes('boundaries')).id, leaf = 'bnd.gate_a1_door_1'; O.dispatch.set(leaf, 'mode', 'closed', { terminal: T }); const s = O.plant.S.bnd[leaf]; s.mode = 'closed'; s.req = 0; return 0;`);
+    await w.jump(60); const hd = view(0);
+    ck('E-026 running hold not abortable: mode closed and request closed for 60 s, leaf still open, state released', hd.pos > 0.98 && hd.state === 'released' && hd.hold > 30, hd);
+    await w.jump(Math.ceil(hd.hold) + 10); const he = view(0);
+    ck('E-026 after the hold: leaf closed on the battery; one full cycle cost exactly 1 of 3 (charge 66.67 %, cycles 2), not released', he.pos < 0.05 && he.state !== 'released' && Math.abs(he.charge - 100 * 2 / 3) < 0.3 && he.cycles === 2, he);
+    set(`const O = H.ops, T = O.term.list().find((t) => (t.caps || []).includes('boundaries')).id; O.dispatch.set('bnd.gate_a1_door_1', 'mode', 'auto', { terminal: T }); return 0;`);
+    // 5. Depleted battery: refused only when the battery would have to move a shut leaf.
+    for (let k = 0; k < 2; k++) { press(id(0, 'a')); await w.jump(125); }
+    const dz = view(0), qz = press(id(0, 'a'));
+    ck('E-026 three cycles used: 0 cycles, depleted, the next press on the shut leaf refused E-BND-0410', dz.cycles === 0 && dz.state === 'depleted' && qz.err === 'E-BND-0410', { dz, qz });
+    // FIXTURE: leaf forced open on the dead circuit with an empty battery: nothing to move, so the press is accepted and costs nothing.
+    set(`const s = H.ops.plant.S.bnd['bnd.gate_a1_door_1']; s.pos = 1; s.req = 1; return 0;`);
+    const qo = press(id(0, 'b')); const dq = view(0);
+    ck('E-026 depleted battery, leaf already open (FIXTURE): press accepted without a battery, no charge', !qo.err && /already open/.test(qo.res || '') && dq.charge === dz.charge, { qo, dq });
+  } finally { w.close(); if (tmp) fs.rmSync(tmp, { recursive: true, force: true }); }
+}
 async function runRelease(want) {
   log('\n=== RELEASE (C-032, A56, H13) ===');
-  await releaseEnclosed(check, null, false);
-  await releaseRefusals(check);
-  await releasePersist(check);
+  // Note: the word `semantics` runs the E-026 part alone (about 1 min) for quick iteration; plain `release` runs everything.
+  const only = want.includes('semantics');
+  if (!only) { await releaseEnclosed(check, null, false); await releaseRefusals(check); await releasePersist(check); }
+  await releaseSemantics(check, null);
   if (want.includes('mutants')) {
-    for (const m of ['handler', 'powered']) {
+    for (const m of Object.keys(MUTANTS)) {
+      let fails = 0; const local = (name, ok, detail) => { if (!ok) fails++; log('  [mutant ' + m + '] ' + (ok ? 'pass ' : 'FAIL ') + name + (ok || detail === undefined ? '' : ' :: ' + (typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 160))); };
+      log('\n--- MUTANT ' + m + ' (E-026 semantics) ---');
+      await releaseSemantics(local, m);
+      check('mutation proof: E-026 mutant "' + m + '" is caught by the semantics checks (' + fails + ' failing checks)', fails > 0, fails);
+    }
+    if (!only) for (const m of ['handler', 'powered']) {
       let fails = 0; const local = (name, ok, detail) => { if (!ok) fails++; log('  [mutant ' + m + '] ' + (ok ? 'pass ' : 'FAIL ') + name + (ok || detail === undefined ? '' : ' :: ' + (typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 160))); };
       log('\n--- MUTANT ' + m + ' (first enclosed-cell case only) ---');
       await releaseEnclosed(local, m, true);

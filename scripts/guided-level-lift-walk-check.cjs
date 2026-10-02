@@ -3,7 +3,7 @@
 // Note: no-browser walk proof for the physical below-deck level lifts (61-level-lifts.js). Usage: node scripts/guided-level-lift-walk-check.cjs [--json] [--mutate=hole|opendoor]. Exit 0 = all PASS, 1 = any FAIL.
 // Note: the real geometry, ops plant and 08-physics capsule run headless (scripts/lib/walkgrid.cjs); cars are posed from the real lift machine, which this check sets directly (hold()) for deterministic stops.
 // Warning: evidence class is simulation + geometric; no render, no browser. The ride (A5) uses the real controller via the cab button.
-// Attention: --mutate=hole removes the 'level-lift-cars' ground and must FAIL; --mutate=opendoor forces the level door collider open and must FAIL A3.
+// Attention: --mutate=hole removes the 'level-lift-cars' ground and must FAIL; --mutate=opendoor forces the level door collider open and must FAIL A3; --mutate=norestore drops the car re-pose on load and must FAIL A7; --mutate=nocall drops the docked-landing call memory and must FAIL A8; --mutate=nolabels drops the cab stencil text and must FAIL A9.
 const { boot } = require('./lib/walkgrid.cjs');
 
 const JSON_OUT = process.argv.includes('--json');
@@ -22,6 +22,8 @@ async function main() {
 
   // ---------------------------------------------------------------- mutations
   if (MUTATE === 'hole') H.phys.removeGround('level-lift-cars');
+  if (MUTATE === 'nocall') for (const l of H.opsBind.lifts) if (l.level) Object.defineProperty(l, 'hereCall', { get: () => -Infinity, set() {} });
+  if (MUTATE === 'nolabels') H.ringKit.text = () => {};
   if (MUTATE === 'opendoor') for (const d of H.phys.doors) if (/^level-lift-.*-level$/.test(d.id)) d.isOpen = () => true;
 
   // ---------------------------------------------------------------- machine fixtures
@@ -210,6 +212,105 @@ async function main() {
     const c = W.cur();
     const ok = r.ok && c.rho > RL - 0.4 && P.grounded;
     record('A6.' + row.id, 'stairs from deck head (u -9.4) down to the landing (u 12), car doors closed', ok, ok ? [] : [r.why, 'end=' + JSON.stringify(c) + ' grounded=' + P.grounded]);
+  }
+
+  // ---------------------------------------------------------------- A7 RR-1: save mid-ride, restore, rider resumes aboard the moving car
+  for (const { row, key, sh } of rows) {
+    const bad = [], L = mach(key), aid = 'platform-level-' + row.id;
+    hold = park(key, 'deck'); hold();
+    W.place(cabPt(sh, R), 0);
+    hold = null;
+    for (let i = 0; i < 30; i++) W.frame(1 / 60, false);
+    H.opsBind.lift.press('transport.' + key + '.cab.button_level', { by: 'player' });
+    let moving = false;
+    for (let f = 0; f < 60 * 60 && !moving; f++) { W.frame(1 / 60, false); if (L.m.x > 4 && L.m.v > 0.8) moving = true; }
+    if (!moving) bad.push('car never reached mid-ride speed: x=' + f2(L.m.x) + ' v=' + f2(L.m.v));
+    const lsave = H.opsBind.lift.save(), pose = H.phys.poseState();
+    if (!pose.platform || pose.platform.id !== aid) bad.push('saved pose is not attached to ' + aid + ': ' + JSON.stringify(pose.platform));
+    const xSaved = L.m.x;
+    // Note: a fresh boot: machine docked at the deck with closed doors, the player elsewhere; then the save is loaded and the pose restored (as 99-main placeStart does).
+    Object.assign(L.m, { x: 0, v: 0, a: 0, tq: 0, brake: 1, door: 0, ring: 0, hub: 0 }); Object.assign(L.m.cmd, { door: 'close', brake: 'applied', torque: 0 }); L.target = 'none'; H.levelLifts.poseNow();
+    W.place({ s: sh.sCab - 30, y: sh.yc, rho: R }, 0);
+    for (let i = 0; i < 5; i++) W.frame(1 / 60, false);
+    // Note: the norestore mutant blinds the car re-pose only while the save loads (the other fixtures need poseNow).
+    const poseKeep = H.levelLifts.poseNow;
+    if (MUTATE === 'norestore') H.levelLifts.poseNow = () => {};
+    H.opsBind.lift.load(lsave);
+    H.levelLifts.poseNow = poseKeep;
+    const why = H.phys.restorePose(pose);
+    if (why) bad.push('restorePose: ' + why);
+    if (P.attached !== aid) bad.push('not attached to ' + aid + ' after restore (attached=' + P.attached + ')');
+    if (Math.abs(L.m.x - xSaved) > 0.05) bad.push('machine x ' + f2(L.m.x) + ' vs saved ' + f2(xSaved));
+    for (let i = 0; i < 120; i++) W.frame(1 / 60, false);
+    const g = H.levelLifts.get(key);
+    if (P.attached !== aid || !P.grounded || Math.abs(W.cur().rho - g.cabRho) > 0.05) bad.push('2 s after restore: attached=' + P.attached + ' grounded=' + P.grounded + ' rho ' + f2(W.cur().rho) + ' vs car ' + f2(g.cabRho));
+    // Note: the ride must still finish: the rider arrives at the level with the doors open.
+    let docked = false;
+    for (let f = 0; f < 60 * 150 && !docked; f++) { W.frame(1 / 60, false); const h = H.levelLifts.get(key); if (h.at === 'level' && h.state === 'docked' && h.door > 0.9) docked = true; }
+    // Note: a docked car no longer carries the rider (attach follows the riding state), so the rider must stand on the cab floor.
+    for (let i = 0; i < 30; i++) W.frame(1 / 60, false);
+    if (!docked || !P.grounded || !nearCab(sh, RL)) bad.push('ride after restore did not finish on the cab floor at the level: docked=' + docked + ' grounded=' + P.grounded + ' at ' + JSON.stringify(W.cur()));
+    record('A7.' + row.id, 'RR-1: save mid-ride, restore: restorePose is valid, rider aboard the moving car, ride finishes at the level', !bad.length, bad);
+  }
+
+  // ---------------------------------------------------------------- A8 RC-S8: a call at the docked landing opens the doors for a caller who is not yet in the presence zone
+  for (const { row, key, sh } of rows) {
+    const bad = [], L = mach(key);
+    for (const end of ['deck', 'level']) {
+      hold = null;
+      Object.assign(L.m, { x: end === 'deck' ? 0 : D, v: 0, a: 0, tq: 0, brake: 1, door: 0, ring: 0, hub: 0 }); Object.assign(L.m.cmd, { door: 'close', brake: 'applied', torque: 0 }); L.target = 'none'; H.levelLifts.poseNow();
+      W.place({ s: sh.sCab - 40, y: sh.yc, rho: R }, 0);
+      for (let i = 0; i < 180; i++) W.frame(1 / 60, false);
+      if (L.m.door > 0.01) bad.push(end + ': doors not closed before the call (nobody waiting): door=' + f2(L.m.door));
+      const r = H.opsBind.lift.press('transport.' + key + '.landing_' + end + '.call_button', { by: 'player' });
+      if (!r || r.status !== 'delivered') bad.push(end + ': call button press not delivered: ' + JSON.stringify(r && r.status));
+      let open = -1, maxDoor = 0;
+      for (let f = 0; f < 60 * 12; f++) { W.frame(1 / 60, false); maxDoor = Math.max(maxDoor, L.m.door); if (L.m.door > 0.9 && open < 0) open = f / 60; }
+      if (open < 0) bad.push(end + ': doors never opened within 12 s of the call (max door ' + f2(maxDoor) + ')');
+      for (let i = 0; i < 60 * 40; i++) W.frame(1 / 60, false);
+      if (L.m.door > 0.01) bad.push(end + ': doors did not close again 40 s after the call (door=' + f2(L.m.door) + ')');
+    }
+    record('A8.' + row.id, 'RC-S8: call button at the docked landing (deck and level): doors open within 12 s, close again when nobody comes', !bad.length, bad);
+  }
+
+  // ---------------------------------------------------------------- A9 RC-S10: the cab interior is lit and labelled (source data: the cab mesh drawn into a recording builder; no render)
+  {
+    const bad = [], seen = { boxes: [], quads: [], texts: [] };
+    class Rec {
+      constructor() { this.m = null; this.c = 0; }
+      setColor(c) { this.c = c; return this; }
+      setMat(metal, emis, pat, flags) { this.m = { c: this.c, metal, emis, pat, flags }; return this; }
+      box() { seen.boxes.push(this.m); }
+      quad() { seen.quads.push(this.m); }
+      pushTransform() {} popTransform() {}
+      upload() { return {}; }
+    }
+    const kept = H.ringKit.text;
+    H.ringKit.text = (mb, str, ...rest) => { seen.texts.push(str); return kept.call(H.ringKit, mb, str, ...rest); };
+    H.levelLifts.buildCabWith(Rec);
+    H.ringKit.text = kept;
+    const lamp = seen.boxes.filter((m) => m && m.emis >= 0.9 && m.pat === 0);
+    if (!lamp.length) bad.push('no always-on lamp material (emissive >= 0.9, flat) in the cab mesh');
+    const liner = seen.boxes.filter((m) => m && m.pat === 0 && m.metal <= 0.2 && m.emis >= 0.4);
+    if (liner.length < 7) bad.push('lit matt liner boxes: ' + liner.length + ' (need back, two sides, front pieces, ceiling-facing set >= 7)');
+    const want = ['deck', 'level', 'deck', 'level'];
+    if (JSON.stringify(seen.texts.slice().sort()) !== JSON.stringify(want.slice().sort())) bad.push('cab labels ' + JSON.stringify(seen.texts) + ' vs wanted one per landing for the car panel and for the indicator rows ' + JSON.stringify(want));
+    if (seen.quads.length < 40) bad.push('label glyph quads: ' + seen.quads.length + ' (need >= 40)');
+    if (seen.quads.some((m) => !m || !(m.emis > 0))) bad.push('label ink is not emissive in some quads');
+    record('A9', 'RC-S10: cab interior lit (always-on lamp, lit matt liner) and labelled (car panel buttons and indicator rows)', !bad.length, bad);
+  }
+
+  // ---------------------------------------------------------------- A10 RR-8: the call station plates are published for the wall-label overlap audit
+  {
+    const bad = [], sg = H.levelLifts.signage();
+    if (sg.length !== 2 * rows.length) bad.push('signage entries ' + sg.length + ' vs ' + 2 * rows.length);
+    for (const e of sg) {
+      const fin = (v) => v.length === 3 && v.every(Number.isFinite);
+      if (!fin(e.centre) || !fin(e.normal) || !fin(e.along) || !fin(e.up) || !(e.w > 0) || !(e.h > 0)) bad.push(e.control + ': non-finite rectangle');
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      if (Math.abs(dot(e.normal, e.along)) > 1e-6 || Math.abs(dot(e.normal, e.up)) > 1e-6 || Math.abs(dot(e.along, e.up)) > 1e-6) bad.push(e.control + ': axes are not orthogonal');
+    }
+    record('A10', 'RR-8: levelLifts.signage() lists both call station plates of every level lift as wall-plane rectangles', !bad.length, bad);
   }
 
   // ---------------------------------------------------------------- report

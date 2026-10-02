@@ -119,7 +119,7 @@ window.__halcyonFile = "86-ops-content.js";
   const linkTable = () => ({ t: 'table', columns: ['Service connection', 'Controller', 'Role', 'Location', 'Repair control'], rows: linkSlots().map(([sid, s]) => [sid, s.controller || '—', slotRoleWord(s), s.room || '—', slotLegend(sid, s)]) });
 
   man({
-    id: 'THERM-SERVICE', rev: 10, title: 'Thermal plant service manual', kind: 'service', terminal: 'doc.thermal', canonical: true,
+    id: 'THERM-SERVICE', rev: 11, title: 'Thermal plant service manual', kind: 'service', terminal: 'doc.thermal', canonical: true,
     covers: { equipment: ['thermal.controller_a', 'thermal.controller_b', 'thermal.controller_c', 'thermal.controller_d', 'thermal.loop_b', 'thermal.pump_b', 'thermal.radiator_b'].concat(linkSlots().map(([sid]) => sid)), interfaces: ['THM_CTL@1', 'THM_LOOP@1', 'PUMP_CTL@1'] },
     legacy: { '1': 'operation', '2': 'controls', '3': 'procedure', '4': 'troubleshooting.radiator', '5': 'troubleshooting.radiator', '6': 'troubleshooting', '7': 'troubleshooting.receiver-protection', '8': 'reference' },
     sections: [
@@ -295,7 +295,7 @@ window.__halcyonFile = "86-ops-content.js";
   const REPLACE_SOURCE = 'PROCEDURE replace_service_link\n\nSETTINGS\n  robot           : ROB_SVC         = robots.service_unit_a\n  slot            : SLOT<CTL_LINK>  = comms.service_connection_b\n  spare           : STOCK<CTL_LINK> = stores.locker_a.link_03\n  service_timeout : DURATION        = 45 min\n\nSTEPS\n  010  robot.replace_module\n         target = slot\n         replacement = spare\n         RESULT job\n\n  020  WAIT  job.done\n         TIMEOUT service_timeout\nEND';
 
   man({
-    id: 'ROBOT-SERVICE', rev: 7, title: 'Service robots · operation and supported work', kind: 'service', terminal: 'doc.robotics', canonical: true,
+    id: 'ROBOT-SERVICE', rev: 8, title: 'Service robots · operation and supported work', kind: 'service', terminal: 'doc.robotics', canonical: true,
     covers: { equipment: ['robots.service_unit_a'].concat(linkSlots().map(([sid]) => sid)), interfaces: ['ROB_SVC@1'] },
     legacy: { '1': 'operation', '2': 'controls', '3': 'controls', '4': 'procedure', '5': 'during-work', '6': 'completion', '7': 'troubleshooting', '8': 'operation', '8.1': 'during-work', '8.2': 'before-starting', '8.3': 'procedure.replace', '9': 'reference' },
     sections: [
@@ -800,7 +800,7 @@ The trace of every run started from a control begins with the event, the control
   });
 
   man({
-    id: 'POWER-SERVICE', rev: 7, title: 'Power distribution service manual', kind: 'service', terminal: 'doc.power', canonical: true,
+    id: 'POWER-SERVICE', rev: 8, title: 'Power distribution service manual', kind: 'service', terminal: 'doc.power', canonical: true,
     covers: { interfaces: ['PWR_BUS@1', 'PWR_STORE@1', 'PWR_CB@1', 'PWR_CABLE@1'], equipment: ['power.cb.s4.hull', 'power.cable.s4.hull', 'bnd.hull_door_4'] },
     legacy: { '1': 'operation', '2': 'operation.loads', '3': 'troubleshooting.tripped-breakers', '4': 'eclipse', '5': 'load-shedding', '6': 'troubleshooting.transients' },
     sections: [
@@ -890,7 +890,7 @@ The trace of every run started from a control begins with the event, the control
   });
 
   man({
-    id: 'PWR-DIST', rev: 3, title: 'Distribution schedule · sector circuits and buses', kind: 'service', terminal: 'doc.power',
+    id: 'PWR-DIST', rev: 4, title: 'Distribution schedule · sector circuits and buses', kind: 'service', terminal: 'doc.power',
     covers: { equipment: ['power.bus.s1', 'power.bus.s4', 'power.bus.garden', 'power.cb.s4.hull'] },
     sections: [
       { n: '1', h: '§1  Bus list', blocks: [
@@ -902,7 +902,7 @@ The trace of every run started from a control begins with the event, the control
           ['power.bus.s5', 'Sector 5 · Spoke E · ECLSS-A/B, water recovery'],
           ['power.bus.s6', 'Sector 6 · Spoke F · fabrication, spares vault, hull access'],
           ['power.bus.garden', 'Hub feeders · garden pumps, lighting, central lift'],
-          ['power.bus.spokes', 'Spoke feeders · spoke lifts, spoke lighting'],
+          ['power.bus.spokes', 'Spoke feeders · spoke lighting'],
         ] },
       ] },
       { n: '2', h: '§2  Circuits by function', blocks: [
@@ -910,7 +910,7 @@ The trace of every run started from a control begins with the event, the control
         { t: 'table', columns: ['Function', 'Serves', 'Priority'], rows: [
           ['control', 'Controller hosts and field controllers', '1'], ['thermal', 'Loop pumps', '1'], ['eclss', 'Life support', '1'], ['boundaries', 'Gate doors, membranes, ducts', '2'], ['water', 'Water plant pumps and masts', '2'], ['garden', 'Garden care and crop bay services', '2'], ['lighting', 'Area lighting', '3'], ['hull', 'Hull service door, conduit lights and heaters (sectors 4 and 6)', '2'], ['transport', 'Lift machines (level lifts on their sector bus, LIFT-OPS §7)', '2'], ['aux', 'Habitat and convenience', '4'],
         ] },
-        { t: 'p', text: 'Spoke lift machines are on power.bus.spokes (about 40 kW each while travelling); each level lift machine is a small load on the transport circuit of its sector bus and keep a battery rescue drive that finishes a trip at reduced speed if supply is lost (LIFT-OPS §5). Circuit assignment and reclose are done at the Power programming terminal in Switchgear & Storage.' },
+        { t: 'p', text: 'Every lift machine is a load on the transport circuit of one bus: a spoke lift on the sector bus of its spoke (spoke A on power.bus.s1 to spoke F on power.bus.s6), the central lift and the transfer pod on power.bus.garden, a level lift on the bus of its sector (LIFT-OPS §7). No lift is on power.bus.spokes. A machine draws 2 kW at rest and, while the motor works at full power, up to 180 kW more (spoke lift), 60 kW (central lift), 30 kW (transfer pod) or 8 kW (level lift). Each machine keeps a battery rescue drive that finishes a trip at reduced speed if supply is lost (LIFT-OPS §5). Circuit assignment and reclose are done at the Power programming terminal in Switchgear & Storage.' },
       ] },
     ],
   });
@@ -1015,36 +1015,100 @@ mode needs the lifesupport capability (Life Support programming terminal). power
     ],
   });
 
-  man({
-    id: 'BOUNDARY-SERVICE', rev: 5, title: 'Pressure boundaries · doors, gates, seals, ducts', kind: 'service', terminal: 'doc.lifesupport',
-    covers: { interfaces: ['BND_CTL@1', 'GATE_REL@1'] },
-    sections: [
-      S(1, 'Boundary types', `Pedestrian door pairs (auto-sliding leaves), gate arch membranes (12 portal arches, cassette-stowed), stack doors at spoke ends, duct dampers, hull service doors (robot airlocks), containment pressure-step doors.`),
-      S(2, 'Gate arches', `A gate arch isolates only when its membrane is deployed and sealed. Door leaves in the arch are a separate boundary. The membrane deploys by gravity from its cassette on the local pressure-differential trigger or on command.`),
-      S(3, 'Commanded isolation', `Commands go to each boundary's controller. A boundary without supply holds position. A leaf reporting blocked has stopped against an obstruction or a mechanical fault and must be cleared locally or by robot. Isolation is complete only when every boundary in the group reports sealed; partial isolation is reported as such.`),
-      S(4, 'Airlocks', `Hull service door 4 (robot airlock, atm.lock.hull_4, 12 m³), hull access 6 (robots and cargo, atm.lock.hull_6, 80 m³) and the spindle docking ports A and B (vestibules atm.lock.port_a / port_b, 15 m³) each have an inner hatch, an outer hatch, a vent valve, an equalisation valve and a depress pump as separate devices (bnd.<airlock>_inner, _outer, _vent, _equal, _pump). The lock sequencer runs them in order and checks the seals by pressure holds; its cycle and the per-part software interlocks are described in the BND_CTL manual. The hatches are pressure-seated and their drives stall above about 3 kPa. A hatch whose seal is damaged leaks: the outer seal to space, the inner seal from the cabin into the lock. Hull door 4 is sequenced by ctl.lifesupport, hull access 6 and the ports by docking.sequencer (DOCK-SERVICE §4).`),
+  // Note: RD-5/RD-7: canonical page; the release numbers (cycles, hold, recharge, pressure threshold) come from O.plant.REL, read when the page is registered (plant init runs before this module).
+  const boundarySections = (R) => [
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Operate the pressure boundaries of the ring: doors, gate arches, seals, duct dampers and airlocks. Pedestrian door pairs (auto-sliding leaves), gate arch membranes (' + H.C.GATE_TAGS.length + ' portal arches, cassette-stowed), stack doors at spoke ends, duct dampers, hull service doors (robot airlocks) and containment pressure-step doors are the boundary types.' },
+        { t: 'h', n: 'gate-arches', text: 'Gate arches' },
+        { t: 'p', text: 'A gate arch isolates only when its membrane is deployed and sealed. Door leaves in the arch are a separate boundary. The membrane deploys by gravity from its cassette on the local pressure-differential trigger or on command.' },
+        { t: 'h', n: 'isolation', text: 'Commanded isolation' },
+        { t: 'p', text: 'Commands go to each boundary\'s controller. A boundary without supply holds position. A leaf reporting blocked has stopped against an obstruction or a mechanical fault and must be cleared locally or by robot. Isolation is complete only when every boundary in the group reports sealed; partial isolation is reported as such.' },
+        { t: 'h', n: 'airlocks', text: 'Airlocks' },
+        { t: 'p', text: 'Hull service door 4 (robot airlock, atm.lock.hull_4, 12 m³), hull access 6 (robots and cargo, atm.lock.hull_6, 80 m³) and the spindle docking ports A and B (vestibules atm.lock.port_a / port_b, 15 m³) each have an inner hatch, an outer hatch, a vent valve, an equalisation valve and a depress pump as separate devices (bnd.<airlock>_inner, _outer, _vent, _equal, _pump). The lock sequencer runs them in order and checks the seals by pressure holds; its cycle and the per-part software interlocks are described in the BND_CTL manual. The hatches are pressure-seated and their drives stall above about 3 kPa. A hatch whose seal is damaged leaks: the outer seal to space, the inner seal from the cabin into the lock. Hull door 4 is sequenced by ctl.lifesupport, hull access 6 and the ports by docking.sequencer (DOCK-SERVICE §4).' },
+      ]),
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['Supply to the boundary', 'The circuit breaker and bus of the boundary (POWER-SERVICE).', 'No supply: the boundary holds its position (E-BND-0403).'],
+          ['Leaf state', 'The boundary reports blocked, jammed or damaged.', 'A blocked leaf stays put until cleared locally or by robot (E-BND-0401, E-BND-0413).'],
+          ['Pressure difference', 'The pressure across the boundary. A gate release refuses above ' + R.dpKPa + ' kPa, a hatch drive stalls above about 3 kPa.', 'Above the limit: E-BND-0402, E-BND-0411.'],
+          ['Membrane of the gate arch', 'The membrane state of the arch.', 'Deployed or moving: the release refuses (E-BND-0412).'],
+          ['Gate release battery', 'The cycles left at the release unit or on the RELEASE row of the gate panel. Needed only when the battery has to move the leaf.', 'No complete cycle left: E-BND-0410.'],
+        ] },
+      ]),
       // Note: G16: the gate release controls are generated from the gate table, so a gate added to the table appears here without editing this page.
       C('controls', 'Controls', [
         { t: 'p', text: 'Every pedestrian gate has an EMERGENCY RELEASE pushbutton (guarded; lift the cover, then press) on both faces of the arch, against the wall beside the main pedestrian leaf: side A on the low-s face, side B on the high-s face. Either button drives the main leaf (door_1) open from the gate release unit own battery. The battery is independent of the gate circuit breaker, the bus and every program; no installed program can disable or unbind the release. The control is not programmable and is documented here and at the Life Support terminal.' },
         { t: 'table', columns: ['Gate', 'Side A control', 'Side B control', 'Release unit'], rows: (H.C.GATE_TAGS || []).map((tag, i) => ['Gate ' + H.C.GATE_NAMES[i], 'bnd.gate_' + tag + '.release_a_button', 'bnd.gate_' + tag + '.release_b_button', 'bnd.gate_' + tag + '.release']) },
-        { t: 'h', n: 'release-operation', text: 'Using the emergency release' },
+        { t: 'h', n: 'release-battery', text: 'Battery and hold' },
         { t: 'list', items: [
-          'When a gate leaf will not open (breaker open, bus dead, load shed) and you are enclosed, go to the face you are on, lift the cover of EMERGENCY RELEASE and press it.',
-          'The leaf opens on battery, stays open for 120 s so you can pass, then closes by the gate normal policy (a running presence program keeps it open while you stand in the opening).',
-          'The battery holds 3 open/close cycles. It recharges one cycle per 600 s while the gate circuit is supplied. Its charge, cycles left and state (ready, charging, released, depleted) are readable at the unit as observations; the gate panel shows the same on its RELEASE row.',
-          'A press while the leaf is already held open restarts the hold and costs no cycle.',
+          'The battery holds ' + R.cycles + ' open/close cycles. It recharges one cycle per ' + R.rechargeS + ' s while the gate circuit is supplied. Its charge, cycles left and state (ready, charging, released, depleted) are readable at the unit as observations; the gate panel shows the same on its RELEASE row.',
+          'The battery charge is used only when the battery actually moves the leaf: opening and closing under battery drive use it. One full open and close on battery uses 1 of the ' + R.cycles + ' cycles.',
+          'A press that causes no movement costs nothing: the leaf is already open, or the gate is powered and healthy so the circuit drives the leaf. Such a press is not refused for an empty battery (E-BND-0410 applies only when battery movement is needed).',
+          'A press during a hold restarts the ' + R.holdS + ' s hold at no cost.',
+          'A running hold cannot be aborted. No command, program, mode, fire-close policy or interlock closes the leaf during the hold; only the physical drive-force limit and a jam can stop it.',
         ] },
+      ]),
+      C('procedure', 'Procedure', [
+        { t: 'h', n: 'release-operation', text: 'Using the emergency release' },
+        { t: 'steps', items: [
+          'When a gate leaf will not open (breaker open, bus dead, load shed) and you are enclosed, go to the face you are on.',
+          'Lift the cover of EMERGENCY RELEASE and press it.',
+          'The leaf opens on battery and stays open for ' + R.holdS + ' s so you can pass. Walk through.',
+          'Leave the opening. The leaf then closes by the gate normal policy.',
+        ] },
+        { t: 'h', n: 'isolate', text: 'Commanded isolation of a group' },
+        { t: 'steps', items: [
+          'Command the isolation (ECLSS-SERVICE §4). The commands go to the controller of each boundary of the group.',
+          'Read the state of every boundary of the group.',
+          'Clear a leaf that reports blocked locally or by robot; restore the supply of a boundary that holds position for lack of supply (POWER-SERVICE).',
+          'Repeat until every boundary of the group reports sealed.',
+        ] },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'p', text: 'During a release the leaf stays open for the full ' + R.holdS + ' s hold; nothing closes it earlier. A running presence program keeps it open while you stand in the opening. A further press restarts the hold at no cost.' },
+        { t: 'p', text: 'Under commanded isolation a boundary without supply holds its position, and a blocked leaf stops where it is. Partial isolation is reported as such.' },
+        { t: 'p', text: 'An airlock runs its sequence by itself; the lock sequencer checks the seals by pressure holds. A hatch drive stalls above about 3 kPa.' },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'list', items: [
+          'Release: the leaf is open for the hold, then closed by the gate normal policy. The unit shows the cycles left and its state (ready, charging, released, depleted).',
+          'Isolation: complete only when every boundary in the group reports sealed.',
+          'Airlock: the lock sequencer has run its cycle (DOCK-SERVICE §4).',
+        ] },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
         { t: 'h', n: 'release-refusals', text: 'When the release refuses' },
         { t: 'table', columns: ['Code', 'Reason', 'What to do'], rows: [
-          ['E-BND-0410', 'Battery depleted.', 'Wait for the gate circuit to recharge it (one cycle per 600 s); restore the gate circuit breaker if you can reach it.'],
-          ['E-BND-0411', 'Pressure difference above the fixed 2 kPa hardware threshold (not the dp_limit setting, which programs can change).', 'Equalise through the supported boundary controls; the release is not a bypass of isolation.'],
+          ['E-BND-0410', 'Battery depleted and the leaf needs battery movement to open.', 'Wait for the gate circuit to recharge it (one cycle per ' + R.rechargeS + ' s); restore the gate circuit breaker if you can reach it.'],
+          ['E-BND-0411', 'Pressure difference above the fixed ' + R.dpKPa + ' kPa hardware threshold (not the dp_limit setting, which programs can change).', 'Equalise through the supported boundary controls; the release is not a bypass of isolation.'],
           ['E-BND-0412', 'Membrane deployed or moving.', 'The arch is sealed on purpose; use the sector isolation controls or another route.'],
           ['E-BND-0413', 'Leaf jammed or damaged.', 'The leaf cannot move; take another route or call for repair.'],
+        ] },
+        { t: 'h', n: 'boundary-faults', text: 'Boundary drives' },
+        { t: 'table', columns: ['Code', 'Reason', 'What to do'], rows: [
+          ['E-BND-0401', 'The drive stopped before the commanded position: pressure difference above the drive force, mechanical damage or an obstruction.', 'Clear the leaf locally or by robot; reduce the pressure difference.'],
+          ['E-BND-0402', 'The software pressure interlock (dp_limit) refused to open the boundary.', 'Equalise the pressure difference.'],
+          ['E-BND-0403', 'The drive has no supply and holds its position: circuit breaker open or bus not energised.', 'Restore the supply (POWER-SERVICE).'],
+          ['E-BND-0404', 'The boundary reports closed but the seal does not hold.', 'Seal or membrane damage: repair.'],
+          ['E-BND-0405', 'The commanded motion did not finish within the drive time limit: stall or no supply.', 'Check the supply and the leaf.'],
         ] },
       ]),
       C('reference', 'Technical reference', [
       ], { reference: ['GATE_REL'], errors: ['E-BND-0410', 'E-BND-0411', 'E-BND-0412', 'E-BND-0413'] }),
-    ],
+  ];
+  // Note: sections are built on first read; O.plant.REL exists once the plant module has initialised (docs register in the content init, later).
+  let boundaryBuilt = null;
+  man({
+    id: 'BOUNDARY-SERVICE', rev: 6, title: 'Pressure boundaries · doors, gates, seals, ducts', kind: 'service', terminal: 'doc.lifesupport', canonical: true,
+    covers: { interfaces: ['BND_CTL@1', 'GATE_REL@1'] },
+    legacy: { '1': 'operation', '2': 'operation.gate-arches', '3': 'operation.isolation', '4': 'operation.airlocks' },
+    get sections() {
+      if (boundaryBuilt) return boundaryBuilt;
+      const R = O.plant && O.plant.REL;
+      if (!R) return boundarySections({ cycles: '?', holdS: '?', dpKPa: '?', rechargeS: '?' });
+      boundaryBuilt = boundarySections(R);
+      return boundaryBuilt;
+    },
   });
 
   man({
@@ -1464,7 +1528,7 @@ uplink (TEXT): the neighbour the node currently uses as its uplink (primary or t
   });
 
   man({
-    id: 'LIFT-OPS', rev: 4, title: 'Lift operations', kind: 'service', terminal: 'doc.ops',
+    id: 'LIFT-OPS', rev: 5, title: 'Lift operations', kind: 'service', terminal: 'doc.ops',
     covers: { interfaces: ['LIFT_CTL@1', 'LIFT_DRV@1'], errors: ['E-LFT-0101', 'E-LFT-0102', 'E-LFT-0103', 'E-LFT-0104', 'E-LFT-0105', 'E-LFT-0106'] },
     sections: [
       S(1, 'Lifts', `Six spoke lifts transport.spoke_a … f (tilting sealed cabs, deck ↔ garden kiosk, about 92 s), the garden central lift transport.central (Station A · node · Station B through the full-height glass shaft, about 2 min) and the spindle transfer pod transport.pod (node dock ↔ traffic cupola, 432 m)${LVL.length ? '. The ' + LVL.length + ' below-deck level lifts (§7) connect the Ring deck with the room below: ' + lvList : ''}. Landing call buttons and car buttons are physical controls (CTL-PANEL): transport.<lift>.landing_<stop>.call_button and transport.<lift>.cab.button_<stop>. The Ops desk also has one garden call button per spoke lift (transport.spoke_<x>.garden_call_button), each bound to lift_landing_request with its lift and garden stop; level lifts have none.`),
@@ -1483,9 +1547,9 @@ uplink (TEXT): the neighbour the node currently uses as its uplink (primary or t
   lift_motion_<x>        4 Hz        torque request and brake (LIFT_DRV)
 
 A press is followed through this chain in the traces: button event, binding, request procedure, call register, dispatch target, door and motion controllers, drive requests. Changing a binding redirects the request; changing dispatch changes priority or parking; changing the motion controller changes the requested acceleration and braking, within what the machine can physically do.`, true),
-      S(3, 'Calls and arrival', `A call completes when the car is docked at the landing: door zone, stopped, brake applied (±1 cm levelling). A timeout in a waiting program does not stop the car; read position and state. A second press of a landing button while its call is registered joins the call already registered. LIFT_CTL.cancel removes a landing's calls (E-LFT-0106); a car already travelling keeps its target. In independent service landing calls are refused. E-LFT-0101 stop not served by the lift; E-LFT-0104 ctl.transport not running.`),
-      S(4, 'Machine', `The car machine is physics (LIFT_DRV): at 100 % torque a spoke car accelerates at 1.5 m/s² (central lift 1.2 m/s²), torque rises at most 3 m/s³, the lining brakes at about 2.5 m/s². The motion program asks for torque and releases the brake; how fast the car actually moves follows its mass, the load and the motor's limits. A level car accelerates at 1.0 m/s² at 100 % torque; its motion program cruises at up to 1.6 m/s (0.8 m/s² ramps) and levels at 0.12 m/s within 0.3 m.`),
-      S(5, 'Supply and rescue drive', `Each spoke lift machine is on its sector bus lift circuit (PWR-DIST §2); a level lift machine is on the transport circuit of its sector bus (§7). A call registers without drive supply (E-LFT-0102); the dispatch program decides whether the car travels. If supply is lost during travel, the battery rescue drive feeds the motor at limited power (E-LFT-0103; about 6 m/s cruise on a spoke, 2.4 m/s on the central lift; the level lift motion program caps cruise at 1.6 m/s) and the motion program decides where the car stops. Without supply the landing buttons are dark and their presses reach nothing.`),
+      S(3, 'Calls and arrival', `A call completes when the car is docked at the landing: door zone, stopped, brake applied (within 2 cm of the landing). A timeout in a waiting program does not stop the car; read position and state. A second press of a landing button while its call is registered joins the call already registered. LIFT_CTL.cancel removes a landing's calls (E-LFT-0106); a car already travelling keeps its target. In independent service landing calls are refused. E-LFT-0101 stop not served by the lift; E-LFT-0104 ctl.transport not running.`),
+      S(4, 'Machine', `The car machine is physics (LIFT_DRV): at 100 % torque a spoke car accelerates at 1.5 m/s² (central lift 1.2 m/s²), torque rises at most 3 m/s³, the lining brakes at about 2.5 m/s². The motion program asks for torque and releases the brake; how fast the car actually moves follows its mass, the load and the motor's limits. A level car accelerates at 1.0 m/s² at 100 % torque; its motion program cruises at up to 1.6 m/s, accelerates at 0.8 m/s² with a 1.2 s ramp, and levels at 0.1 m/s within 0.15 m of the landing.`),
+      S(5, 'Supply and rescue drive', `Every lift machine is on the transport circuit of one bus (PWR-DIST §2): a spoke lift on the bus of its sector, the central lift and the transfer pod on the garden bus, a level lift on the bus of its sector (§7). A call registers without drive supply (E-LFT-0102); the dispatch program decides whether the car travels. If supply is lost during travel, the battery rescue drive feeds the motor at limited power (E-LFT-0103; about 6 m/s cruise on a spoke, 2.4 m/s on the central lift; the level lift motion program caps cruise at 1.6 m/s) and the motion program decides where the car stops. Without supply the landing buttons are dark and their presses reach nothing.`),
       S(6, 'Safety chain', `The safety chain is hardware in series with the motor contactor: car door lock, hoistway doors within 12 m of the car, overspeed governor (23 m/s spoke, 9.6 m/s central, 2.6 m/s level lift) and the controller watchdog. On a level lift the landing door contacts are in the chain too: a landing door that is not closed while the car is away from that landing opens it. When it opens while the brake is released, the contactor drops and the spring brake stops the car (E-LFT-0105), whatever the motion program requests. No program can bridge it; closing the door or resetting the governor closes it again. The safety gear releases once the car has rested 5 s.`),
       S(7, 'Level lifts', `The level lifts carry a sealed cab ${lvRide} m straight down from the Ring deck to a room below the deck. Each has two stops, transport.level_<id>.stops.deck (Ring deck landing) and transport.level_<id>.stops.level (the room below), and is on the lift group transport.lifts and the group transport.levels.
 

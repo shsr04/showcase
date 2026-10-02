@@ -11,8 +11,8 @@ window.__halcyonFile = "61-level-lifts.js";
   const CAB = { half: 1.0, wall: 0.05, front: 0.1, h: 2.4, roof: 0.1, doorW: 1.1, doorH: 2.1 };
   const IN_X0 = -CAB.half + CAB.front, IN_X1 = CAB.half - CAB.wall, IN_Z = CAB.half - CAB.wall;
   const LAND_DOOR_W = 1.1, LAND_DOOR_H = 2.1;
-  const rad = 0.36;
-  const ease = (x) => x * x * (3 - 2 * x);
+  // Note: the matrix helpers below mirror 60-elevators.js; they are copies because the headless route worlds do not load that file (shared home would be 01-math, a later cleanup).
+  const ease = (x) => M.smoothstep(0, 1, x);
   const lerpM = (o, a, b, t) => { for (let i = 0; i < 16; i++) o[i] = a[i] + (b[i] - a[i]) * t; return o; };
   const wrapS = (s) => ((s % CIRC) + CIRC) % CIRC;
   const LB = () => (H.opsBind && H.opsBind.lift) || null;
@@ -33,7 +33,6 @@ window.__halcyonFile = "61-level-lifts.js";
 
   // ---------------------------------------------------------------- car records
   const cars = [];
-  const byId = {};
   function makeCar(row) {
     const sh = H.ring && H.ring.shafts && H.ring.shafts[row.ringKey];
     if (!sh) return null;
@@ -119,7 +118,7 @@ window.__halcyonFile = "61-level-lifts.js";
     return true;
   }
   // Note: cab shell: back and side walls, the front wall with the door opening (closed leaves fill it), floor edge and roof; pushes in cab-local axes.
-  function carWalls(p, r, pl) {
+  function carWalls(p, r) {
     const rho = Math.hypot(p[0], p[2]);
     if (rho < R - 1 || rho > R + C.LEVEL_RIDE_D + 3) return null;
     const q = nearCar(p);
@@ -155,11 +154,15 @@ window.__halcyonFile = "61-level-lifts.js";
   };
 
   // ---------------------------------------------------------------- meshes
-  function mk(cap, fn) { const mb = new H.MeshBuilder(cap); fn(mb); return mb.upload(); }
+  function mk(cap, fn, MB = H.MeshBuilder) { const mb = new MB(cap); fn(mb); return mb.upload(); }
   const col = (mb, c, rough = 0.5, metal = 0, emis = 0, pat = 0, flags = 0) => mb.setColor(c, rough).setMat(metal, emis, pat, ZR | flags);
   const NE = H.mat.FLAG.NIGHT_EMISSIVE;
-  function buildCabMesh() {
-    return mk(4096, (mb) => {
+  const DS = H.mat.FLAG.DOUBLE_SIDED;
+  // Note: landing names of the car panel and the position indicator (upper row first); the labels are written from these.
+  const STOPS = ['deck', 'level'];
+  // Note: RC-S10: the cab lights itself (an always-on lamp, a lit liner on the inner faces, matt white instead of brushed metal) because no scene light reaches the shaft; stencil-font labels name the car buttons and the indicator rows.
+  function buildCabMesh(MB) {
+    return mk(6144, (mb) => {
       const H1 = CAB.half, W = CAB.wall, F = CAB.front, hh = CAB.h, dz = CAB.doorW / 2;
       col(mb, 0x4a5058, 0.5, 0.5, 0, 2);
       mb.box([0, -0.04, 0], [H1, 0.04, H1]);
@@ -171,7 +174,7 @@ window.__halcyonFile = "61-level-lifts.js";
       col(mb, 0x9aa0a6, 0.5, 0.6, 0, 2);
       mb.box([0, hh + CAB.roof / 2, 0], [H1, CAB.roof / 2, H1]);
       // Note: ceiling lamp, handrail on the back wall, wall panel with the two car buttons on the left wall.
-      col(mb, 0xfff4e0, 0.3, 0, 0.9, 0, NE);
+      col(mb, 0xfff4e0, 0.3, 0, 1.0, 0);
       mb.box([0, hh - 0.015, 0], [0.55, 0.015, 0.4]);
       col(mb, 0xc9ced3, 0.35, 0.8, 0, 2);
       mb.box([IN_X1 - 0.05, 0.95, 0], [0.025, 0.02, 0.7]);
@@ -183,7 +186,25 @@ window.__halcyonFile = "61-level-lifts.js";
       // Note: position indicator housing above the door (inside face), two lamp windows are separate dynamic items.
       col(mb, 0x1b2127, 0.6);
       mb.box([IN_X0 + 0.015, 2.28, 0], [0.015, 0.1, 0.4]);
-    });
+      // Note: lit liner on the inner faces (0.008 m thick, matt, emissive) and a darker floor.
+      const xm = (IN_X0 + IN_X1) / 2, xh = (IN_X1 - IN_X0) / 2, T = 0.004;
+      col(mb, 0xe9e4d8, 0.8, 0.05, 0.45, 0);
+      mb.box([IN_X1 - T, hh / 2, 0], [T, hh / 2, IN_Z]);
+      for (const sg of [-1, 1]) mb.box([xm, hh / 2, sg * (IN_Z - T)], [xh, hh / 2, T]);
+      for (const sg of [-1, 1]) mb.box([IN_X0 + T, hh / 2, sg * (dz + (IN_Z - dz) / 2)], [T, hh / 2, (IN_Z - dz) / 2]);
+      mb.box([IN_X0 + T, (CAB.doorH + hh) / 2, 0], [T, (hh - CAB.doorH) / 2, dz]);
+      col(mb, 0x6b727a, 0.7, 0.1, 0.18, 0);
+      mb.box([xm, T, 0], [xh, T, IN_Z]);
+      // Note: car panel labels above the two buttons (upper button = first stop) and indicator row labels right of the lamp windows; light ink, double sided so the winding cannot hide them.
+      const K = H.ringKit;
+      if (K && K.text) {
+        col(mb, 0xf4f6f7, 0.5, 0, 0.7, 0, DS);
+        STOPS.forEach((st, i) => {
+          K.text(mb, st, m4.fromTranslation(m4.create(), [-0.5, 1.375 - 0.2 * i, -IN_Z + 0.033]), 0.006, 0);
+          K.text(mb, st, m4.fromBasis(m4.create(), [0, 0, -1], [0, 1, 0], [1, 0, 0], [IN_X0 + 0.034, 2.34 - 0.12 * i, -0.08], 1), 0.009, -1);
+        });
+      }
+    }, MB);
   }
   const leafCache = {};
   function leafMesh(w, h, c0 = 0xd8dbde) {
@@ -210,7 +231,6 @@ window.__halcyonFile = "61-level-lifts.js";
   const camNear = (p, r) => { const c = H.camera && H.camera.pos; return !c || v3.distSq(c, p) < r * r; };
 
   // ---------------------------------------------------------------- call stations (CTL_BUTTON controls of 89-ops-bind; the lamp shows a registered call)
-  const tmpF = m4.create();
   function stationFrame(q, end) {
     const sh = q.sh, rho = end === 'deck' ? R : sh.rhoLevel;
     const p = geo.cyl(wrapS(sh.sP + sh.button.u) / R, sh.yc + sh.button.d, rho);
@@ -289,7 +309,7 @@ window.__halcyonFile = "61-level-lifts.js";
   function updateCar(q) {
     const L = liftOf(q.k);
     if (!L) return;
-    const m = L.m, B = LB(), at = B.at(L), t = H.ops ? H.ops.clock.t : 0, pl = H.player, p = pl.pos;
+    const m = L.m, B = LB(), at = B.at(L), t = H.ops ? H.ops.clock.t : 0, p = H.player.pos;
     const inside = carInside(q, p), docked = q.state === 'docked';
     if (!inside) q.boardT = null; else if (!q.wasInside && docked) q.boardT = t;
     if (q.lastAt !== at && at !== 'between' && inside) q.boardT = null;
@@ -340,8 +360,20 @@ window.__halcyonFile = "61-level-lifts.js";
       for (const q of cars) lerpM(q.rframe, q.prevFrame, q.frame, a);
     },
     // Note: test hook: re-pose every car from its machine without events (after a restore or a direct machine edit).
+    // Note: RR-8: wall-plane rectangles of the call stations (plate 0.16 m wide, 0.28 m high) for the wall-label overlap audit: centre, wall normal (out of the wall), horizontal axis along the wall, up axis.
+    signage() {
+      const out = [];
+      for (const q of cars) {
+        for (const end of ['deck', 'level']) {
+          const F = stationFrame(q, end), y = q.sh.button.h;
+          out.push({ kind: 'lift-call-station', lift: q.k, end, control: 'transport.level_' + q.row.id + '.landing_' + end + '.call_button', centre: m4.transformPoint([0, 0, 0], F, [0.03, y, 0]), normal: m4.transformDir([0, 0, 0], F, [1, 0, 0]), along: m4.transformDir([0, 0, 0], F, [0, 0, 1]), up: m4.transformDir([0, 0, 0], F, [0, 1, 0]), w: 0.16, h: 0.28 });
+        }
+      }
+      return out;
+    },
+    // Note: test hook: the cab mesh drawn into a recording builder class (materials, boxes, text) without GL.
+    buildCabWith(MB) { return buildCabMesh(MB); },
     poseNow() { for (const q of cars) { readMachine(q, 0); snap(q); const L = liftOf(q.k); if (L) { q.evDoor = L.m.cmd.door; q.evRun = L.m.brake < 0.999; q.evAt = q.at; q.lastAt = q.at; } } },
-    isDoorOpen(k, end) { const q = cars.find((c) => c.k === k || c.row.id === k); return !!q && doorOpenAt(q, end); },
   };
 
   H.addModule({
@@ -353,7 +385,7 @@ window.__halcyonFile = "61-level-lifts.js";
       for (const row of rows) {
         const q = makeCar(row);
         if (!q) { H.warn('level-lifts: no shaft for ' + row.ringKey); continue; }
-        cars.push(q); byId[q.id] = q;
+        cars.push(q);
         readMachine(q, 0); snap(q);
         const L = liftOf(q.k);
         if (L) { q.evDoor = L.m.cmd.door; q.evRun = L.m.brake < 0.999; q.evAt = q.at; q.lastAt = q.at; }

@@ -68,6 +68,8 @@ window.__halcyonFile = "89-ops-bind.js";
   const LEVEL_ROWS = C.LEVEL_LIFTS || [];
   // Note: level cars were parked at the deck long before the run epoch (t starts near -300 s), so their dwell timer already exceeds the minimum dwell.
   const LEVEL_PARKED_T = -1000;
+  // Note: seconds a call at the already-docked landing holds the landing presence (the doors open and wait for the caller).
+  const HERE_CALL_HOLD = 10;
   const AT_VALUES = ['deck', 'garden', 'a', 'b', 'node', 'cupola', 'level', 'between'], TARGET_VALUES = ['deck', 'garden', 'a', 'b', 'node', 'cupola', 'level', 'none'];
   const lifts = [];
   const stops = new Map();
@@ -271,7 +273,7 @@ window.__halcyonFile = "89-ops-bind.js";
       case 'calls': return O.sample(pending.filter((p) => p.lift === L.id).length, src);
       case 'occupied': return O.sample(!!L.sense.inside, src);
       case 'boarded': return O.sample(O.qty('DURATION', L.sense.inside && L.sense.boardT !== null ? Math.max(0, t - L.sense.boardT) : 0, 's'), src);
-      case 'landing_presence': return O.sample(!!L.sense.landing && atOf(L) !== 'between', src);
+      case 'landing_presence': return O.sample((!!L.sense.landing || H.ops.clock.t - L.hereCall < HERE_CALL_HOLD) && atOf(L) !== 'between', src);
       case 'dwell': return O.sample(O.qty('DURATION', L.dockedAt !== null && atOf(L) !== 'between' ? Math.max(0, t - L.dockedAt) : 0, 's'), src);
       case 'zero_g': return O.sample(!!L.sense.zeroG, src);
       case 'node_clear': return O.sample(O.qty('DURATION', Math.max(0, t - (L.sense.nearT === null ? -1e9 : L.sense.nearT)), 's'), src);
@@ -331,7 +333,7 @@ window.__halcyonFile = "89-ops-bind.js";
       const id = liftId(k), pod = k === 'pod', central = k === 'central' || pod, U = central || row ? '' : L6[k].toUpperCase();
       const m = mkMachine(row ? 'level' : pod ? 'pod' : central ? 'central' : 'spoke');
       const stopList = row ? [{ name: 'deck', x: 0 }, { name: 'level', x: LEVEL_D }] : pod ? [{ name: 'node', x: 0 }, { name: 'cupola', x: POD_D }] : central ? [{ name: 'a', x: 0 }, { name: 'node', x: CL_S }, { name: 'b', x: 2 * CL_S }] : [{ name: 'deck', x: 0 }, { name: 'garden', x: SPOKE_D }];
-      const L = { k, id, central, pod, level: row || null, m, stopList, stopNames: stopList.map((s) => s.name), target: 'none', service: 'normal', dockedAt: row ? LEVEL_PARKED_T : 0, lastAt: stopList[0].name, power: null, rideRaised: false, noSupplyRaised: false, sense: { inside: false, boardT: null, landing: false, zeroG: false, nearT: null, obstructed: false } };
+      const L = { k, id, central, pod, level: row || null, m, stopList, stopNames: stopList.map((s) => s.name), target: 'none', service: 'normal', dockedAt: row ? LEVEL_PARKED_T : 0, hereCall: -Infinity, lastAt: stopList[0].name, power: null, rideRaised: false, noSupplyRaised: false, sense: { inside: false, boardT: null, landing: false, zeroG: false, nearT: null, obstructed: false } };
       lifts.push(L);
       const room = row ? row.room : pod ? 'Central lift node · transfer pod dock' : central ? 'Central lift · Station A' : 'Spoke ' + U + ' Lobby';
       const name = row ? row.name : pod ? 'Transfer pod' : central ? 'Central lift' : 'Spoke ' + U + ' lift', px = row ? k : pod ? 'pod' : central ? 'central' : L6[k];
@@ -363,6 +365,8 @@ window.__halcyonFile = "89-ops-bind.js";
               return;
             }
             pending.push({ op: op.id, lift: id, stop: st.id, name: st.name, t: O.clock.t, issued: true });
+            // Note: RC-S8: a call at the landing where the car already stands holds the landing presence, so the door program opens the doors.
+            if (atOf(L) === st.name && L.target === 'none') L.hereCall = O.clock.t;
             if (!L.m.supply) O.diag.raise({ code: 'E-LFT-0102', device: id, detail: 'call to ' + st.id + ' registered without drive supply at the machine' });
             O.op.update(op, { status: 'running', note: 'call registered for ' + st.id });
           },
@@ -1150,7 +1154,7 @@ window.__halcyonFile = "89-ops-bind.js";
     const L = lifts.find((q) => q.k === k || q.id === k);
     const O = H.ops;
     if (!L || !O || !O.dispatch) return 'refused';
-    if (atOf(L) === name && L.target === 'none') return 'here';
+    if (atOf(L) === name && L.target === 'none') { L.hereCall = O.clock.t; return 'here'; }
     if (!L.m.supply) return 'refused';
     const r = O.dispatch.call(L.id, 'call', { stop: L.id + '.stops.' + name }, Object.assign({ local: 'lift test hook', host: 'ctl.transport' }, ctx || {}));
     return r && r.ok ? 'registered' : 'refused';
@@ -1184,6 +1188,8 @@ window.__halcyonFile = "89-ops-bind.js";
     }
     // Note: 60-elevators re-poses the cars from the machines (and migrates a schema-1 car snapshot into them).
     if (d.elev && H.elevators && H.elevators.restore) H.elevators.restore(d.elev, d.v === 2);
+    // Note: RR-1: the level cars are re-posed from the restored machines too, so a rider saved mid-ride resumes aboard.
+    if (H.levelLifts && H.levelLifts.poseNow) H.levelLifts.poseNow();
   }
 
   H.opsBind = {

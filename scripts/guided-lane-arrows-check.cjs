@@ -2,8 +2,11 @@
 'use strict';
 // Note: A58: every arrow in each middle-lane half points the same way (right-hand: y<0 toward +s, y>0 toward -s); shader chevrons and painted stencils must agree.
 // Note: evidence class Simulation verified (Node, headless ring); evaluates the generated chevron expression numerically and reads the generated stencil data. No browser.
-// Note: a built-in mutant (the pre-Thread-013 expression) proves the detector fails on the old, opposite chevron direction.
-const { loadRing } = require('./lib/ring-headless.cjs');
+// Note: built-in mutants prove each detector can fail: old chevron expression, reversed shader arc, flipped plate face, widened half bound.
+const fs = require('node:fs');
+const path = require('node:path');
+const { loadRing, DIR } = require('./lib/ring-headless.cjs');
+const RING_SRC = fs.readFileSync(path.join(DIR, '30-ring.js'), 'utf8');
 
 let failed = 0;
 const ok = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); if (!cond) failed++; };
@@ -26,6 +29,23 @@ function chevronDirs(expr, yc) {
   }
   return out;
 }
+// Note: RR-2 the shader line that defines the arc coordinate `a`: it must grow with the arc s (a = mod(sa, 30) - 15 and sa = theta * R, theta growing with +s).
+function arcGrowth(src) {
+  const iChev = src.indexOf('float chev = ${CHEV_GLSL}');
+  const iA = src.lastIndexOf('float a = ', iChev);
+  if (iChev < 0 || iA < 0) return { found: false };
+  const aExpr = /float a = ([^;]+);/.exec(src.slice(iA))[1];
+  const iSa = src.lastIndexOf('float sa = ', iA);
+  const saExpr = /float sa = ([^;]+);/.exec(src.slice(iSa))[1];
+  // Note: sa must be thetaOf(wp) * R_FLOOR (theta grows with +s, see growth of the cylinder tangent below); a is then evaluated numerically.
+  const saPos = /^thetaOf\(wp\) \* R_FLOOR$/.test(saExpr.trim());
+  const f = new Function('sa', 'mod', 'return ' + aExpr + ';');
+  const mod = (x, y) => x - y * Math.floor(x / y);
+  const step = 0.5;
+  let min = Infinity;
+  for (let sa = 1; sa < 29; sa += 1) { const d = f(sa + step, mod) - f(sa, mod); min = Math.min(min, d); }
+  return { found: true, aExpr, saExpr, saPos, minGrowth: min };
+}
 const OLD_CHEV = 'ring_bnd(a - abs(y + 1.5) * 0.8, 0.0, 0.45, w) * step(abs(y + 1.5), 1.1) + ring_bnd(-a - abs(y - 1.5) * 0.8, 0.0, 0.45, w) * step(abs(y - 1.5), 1.1)';
 const wrongHalves = (expr, halves) => halves.filter((h) => chevronDirs(expr, h.y).some((d) => d.dir !== expectedDir(h.y))).map((h) => h.y);
 
@@ -34,6 +54,7 @@ const wrongHalves = (expr, halves) => halves.filter((h) => chevronDirs(expr, h.y
   const lane = H.ring.lane;
   ok('ring publishes lane data (halves, chevron expression, stencils)', !!(lane && lane.halves && lane.chevGlsl && lane.stencils), lane && Object.keys(lane));
   const halves = lane.halves;
+  const st0 = (l) => l.stencils;
   ok('two halves, one per sign of y', halves.length === 2 && halves.some((h) => h.y < 0) && halves.some((h) => h.y > 0), halves);
   ok('table directions follow the right-hand convention', halves.every((h) => h.dir === expectedDir(h.y)), halves);
 
@@ -42,9 +63,23 @@ const wrongHalves = (expr, halves) => halves.filter((h) => chevronDirs(expr, h.y
     const ds = chevronDirs(lane.chevGlsl, h.y);
     ok(`chevron at y=${h.y}: every sample points toward ${expectedDir(h.y) > 0 ? '+s' : '-s'}`, ds.every((d) => d.dir === expectedDir(h.y)), ds);
   }
-  // Note: the half selection is exclusive: outside a half the other half's chevron must not appear.
-  const f = compile(lane.chevGlsl);
-  ok('chevrons exist only inside their own half (|y - yc| < 1.1)', halves.every((h) => { let any = false; for (let a = -15; a <= 15; a += 0.05) if (f(a, h.y + 1.6, W) > 0.5 && Math.sign(h.y + 1.6) === Math.sign(h.y)) any = true; return !any; }), null);
+  // Note: M-5 the half selection is exclusive: each half's own term must produce no chevron anywhere in the other half's range (centre +-1.1), sampled densely.
+  ok('lane publishes one chevron term per half', Array.isArray(lane.chevTerms) && lane.chevTerms.length === halves.length, lane.chevTerms);
+  const outsideHits = (terms, hs) => hs.flatMap((h, i) => hs.filter((o) => o !== h).map((o) => {
+    const f = compile(terms[i]); let n = 0;
+    for (let y = o.y - 1.1; y <= o.y + 1.1; y += 0.05) for (let a = -15; a <= 15; a += 0.1) if (f(a, y, W) > 0.5) n++;
+    return { half: h.y, inOther: o.y, hits: n };
+  })).filter((r) => r.hits > 0);
+  ok('chevrons exist only inside their own half (zero hits across the other half)', outsideHits(lane.chevTerms, halves).length === 0, outsideHits(lane.chevTerms, halves));
+  ok('the published terms joined are the shader expression', lane.chevTerms.every((t) => lane.chevGlsl.includes(t)), null);
+
+  // ---- RR-2: the shader arc coordinate and the plate faces
+  const arc = arcGrowth(RING_SRC);
+  ok('shader arc coordinate a grows with s (a = ' + (arc.aExpr || '?') + ')', arc.found && arc.saPos && arc.minGrowth > 0, arc);
+  const th = 0.7, p0 = H.geo.cyl(th, 0, 100), p1 = H.geo.cyl(th + 1e-4, 0, 100), tg = H.geo.tangent(p0);
+  const fwd = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+  ok('+s (growing theta) is the cylinder tangent direction used by the plates', H.v3.dot(tg, fwd) > 0, { tg, fwd });
+  ok('stencil arrow glyph points along its half (plate matrix up vs +s)', st0(lane).every((x) => x.arrowDir === expectedDir(x.y)), st0(lane).filter((x) => x.arrowDir !== expectedDir(x.y)).slice(0, 3));
 
   // ---- generated stencils
   const st = lane.stencils;
@@ -58,6 +93,18 @@ const wrongHalves = (expr, halves) => halves.filter((h) => chevronDirs(expr, h.y
   // ---- mutant: the old chevron expression must be flagged in both halves
   const wrong = wrongHalves(OLD_CHEV, halves);
   ok('detector flags the old (pre-A58) chevron direction in both halves', wrong.length === 2, wrong);
+
+  // ---- mutants: each weak-check blind spot must be caught
+  const mutOk = (name, caught, detail) => ok('mutant caught: ' + name, caught, detail);
+  const revA = RING_SRC.replace('float a = mod(sa, 30.0) - 15.0;', 'float a = 15.0 - mod(sa, 30.0);');
+  mutOk('reversed shader arc coordinate', revA !== RING_SRC && !(arcGrowth(revA).minGrowth > 0), arcGrowth(revA));
+  const negSa = RING_SRC.replace('float sa = thetaOf(wp) * R_FLOOR;\n  float w = max', 'float sa = -thetaOf(wp) * R_FLOOR;\n  float w = max');
+  mutOk('negated sa in the lane pattern', negSa !== RING_SRC && !arcGrowth(negSa).saPos, arcGrowth(negSa));
+  const wide = lane.chevTerms.map((t) => t.replace('1.1)', '2.4)'));
+  mutOk('chevron half bound widened into the other half (the y=-1.5 half too)', wide[0] !== lane.chevTerms[0] && outsideHits(wide, halves).length === 2, outsideHits(wide, halves));
+  const flipped = await loadRing({ patch: (f, src) => (f === '30-ring.js' ? src.replace("{ y: -1.5, dir: 1, plate: 'floor+' }", "{ y: -1.5, dir: 1, plate: 'floor-' }") : src) });
+  const fl = flipped.H.ring.lane.stencils;
+  mutOk('flipped plate face on the y=-1.5 half', fl.length > 0 && fl.some((x) => x.arrowDir !== expectedDir(x.y)), fl.slice(0, 2));
 
   console.log(failed ? 'FAIL: ' + failed : 'ALL PASS');
   process.exit(failed ? 1 : 0);

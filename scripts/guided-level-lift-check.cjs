@@ -3,6 +3,7 @@
 // Evidence class: Simulation verified (Node, candidate worker files via scripts/lib/simulation.cjs; the plant is driven through its own API and the installed programs).
 // Run: node scripts/guided-level-lift-check.cjs            (suite on the candidate files, then the mutants must FAIL)
 //      node scripts/guided-level-lift-check.cjs --no-mutants
+//      node scripts/guided-level-lift-check.cjs --baseline-only   (fast: former-lift baseline vs commit BASE_COMMIT plus its two mutants)
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,6 +22,9 @@ const ROWS = [
 const OLD_IDS = ['transport.spoke_a', 'transport.spoke_b', 'transport.spoke_c', 'transport.spoke_d', 'transport.spoke_e', 'transport.spoke_f', 'transport.central', 'transport.pod'];
 const D = 10.5, TOL = 0.02, ZONE = 0.2;
 const VERBOSE = process.argv.includes('--verbose');
+// Note: M-4 the baseline is the last commit before the level lifts exist (Thread 012 checkpoint), never HEAD: a HEAD baseline compares the tree with itself once the work is committed.
+const BASE_COMMIT = '03e7f72';
+const LEVEL_KIND = /\blevel: \{ rated\b/; // Note: the `level` machine kind line of 89-ops-bind.js exists only from the level-lift work on.
 
 // Note: one named verdict list per suite run; a mutant run must produce at least one FAIL.
 function makeSuite(dir, label, quiet) {
@@ -258,20 +262,27 @@ async function suite(dir, label, quiet, opts = {}) {
   } finally { for (const s of sims) s.close(); }
 }
 
-// Note: baseline equivalence: spoke, central and pod programs, equipment and controls must be byte-identical to the committed version.
-async function baseline(dirNew, quiet) {
+// Note: baseline equivalence: spoke, central and pod programs, equipment and controls must be byte-identical to the pre-level-lift commit BASE_COMMIT.
+// Note: a failed git lookup or a baseline that already contains the level lifts is a FAIL, never a skip.
+async function baseline(dirNew, quiet, baseRef = BASE_COMMIT) {
   const R = [];
-  const ok = (name, cond, detail) => { R.push({ name, pass: !!cond, detail }); console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); };
+  const ok = (name, cond, detail) => { R.push({ name, pass: !!cond, detail }); if (!quiet) console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); };
   let dirOld = null;
   try {
     dirOld = fs.mkdtempSync(path.join(os.tmpdir(), 'level-lift-base-'));
     fs.cpSync(REAL, dirOld, { recursive: true });
     const repo = path.resolve(__dirname, '..');
+    const top = cp.execFileSync('git', ['-C', repo, 'rev-parse', '--show-toplevel']).toString().trim();
+    const texts = {};
     for (const f of ['89-ops-bind.js', '00-namespace.js']) {
-      const rel = path.relative(cp.execFileSync('git', ['-C', repo, 'rev-parse', '--show-toplevel']).toString().trim(), path.join(REAL, f));
-      fs.writeFileSync(path.join(dirOld, f), cp.execFileSync('git', ['-C', repo, 'show', 'HEAD:' + rel], { maxBuffer: 1 << 26 }));
+      const rel = path.relative(top, path.join(REAL, f));
+      texts[f] = cp.execFileSync('git', ['-C', repo, 'show', baseRef + ':' + rel], { maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] });
+      fs.writeFileSync(path.join(dirOld, f), texts[f]);
     }
-  } catch (e) { console.log('SKIP baseline equivalence (git show failed): ' + String(e).split('\n')[0]); return R; }
+    const old = texts['89-ops-bind.js'].toString(), cur = fs.readFileSync(path.join(REAL, '89-ops-bind.js'), 'utf8');
+    ok(`baseline source (${baseRef}) predates the level lifts and differs from the tree`, !LEVEL_KIND.test(old) && old !== cur, { hasLevel: LEVEL_KIND.test(old), same: old === cur });
+  } catch (e) { ok(`baseline source ${baseRef} available from git (git show failed: ${String(e.message || e).split('\n')[0]})`, false, null); if (dirOld) fs.rmSync(dirOld, { recursive: true, force: true }); return R; }
+  if (R.some((r) => !r.pass)) { fs.rmSync(dirOld, { recursive: true, force: true }); return R; }
   const dump = async (dir) => {
     const sim = createSimulation({ seed: 731, directory: dir });
     try {
@@ -317,8 +328,24 @@ function mutantDir(mu) {
   return dir;
 }
 
+// Note: baseline mutants: HEAD (already contains the level lifts, i.e. a tree-versus-tree baseline) and an unreachable commit must both FAIL the baseline.
+async function baselineMutants() {
+  let bad = 0;
+  for (const [name, ref] of [['baseline taken from HEAD (tree compared with itself)', 'HEAD'], ['baseline commit unreachable (git show fails)', '0000000000000000000000000000000000000000']]) {
+    const f = (await baseline(REAL, true, ref)).filter((x) => !x.pass);
+    console.log((f.length ? 'PASS ' : 'FAIL ') + `mutant killed: ${name} (${f.length} check(s) failed${f[0] ? ', e.g. "' + f[0].name + '"' : ''})`);
+    if (!f.length) bad++;
+  }
+  return bad;
+}
+
 async function main() {
   const withMutants = !process.argv.includes('--no-mutants');
+  if (process.argv.includes('--baseline-only')) { // Note: fast path (about 10 s): baseline equivalence plus its two mutants, no ride suite.
+    const r = await baseline(REAL, false), bad = r.filter((x) => !x.pass).length + (await baselineMutants());
+    if (bad) { console.error(bad + ' problem(s)'); process.exitCode = 1; } else console.log('baseline checks passed');
+    return;
+  }
   const t0 = Date.now();
   const res = (await suite(REAL, 'candidate', false)).concat(await baseline(REAL, false));
   const fails = res.filter((r) => !r.pass);
@@ -338,6 +365,7 @@ async function main() {
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     }
   }
+  if (withMutants) bad += await baselineMutants();
   if (bad) { console.error(bad + ' problem(s)'); process.exitCode = 1; } else console.log('level lift checks passed' + (withMutants ? ' (all mutants killed)' : ''));
 }
 main().catch((e) => { console.error(e.stack); process.exitCode = 1; });

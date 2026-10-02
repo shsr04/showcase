@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Targeted RED/GREEN: diagnostics log is readable through the worker bridge (read-only, watched at <= 2 Hz).
-// Evidence class: Simulation verified (Node, candidate worker files).
+// Note: Targeted RED/GREEN: diagnostics log is readable through the worker bridge (read-only, watched at <= 2 Hz).
+// Note: Evidence class: Simulation verified (Node, candidate worker files).
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,7 +19,7 @@ async function main() {
     ok('diag.log is readable through the worker read bridge', Array.isArray(direct) && direct.some((d) => d.detail === 'worker-views-check'), direct && direct.length);
     await assertRejects(() => w.command('diag.raise', [{ code }]), 'diag.raise stays unwritable (read-only)');
     await assertRejects(() => w.read('diag.raise', [{ code }]), 'diag.raise is not a readable view');
-    // Watch with the same interval the main thread uses; count how often the value is re-sent.
+    // Note: Watch with the same interval the main thread uses; count how often the value is re-sent.
     const watch = await w.send('watch', { key: 'diag.log:[]', path: 'diag.log', args: [], every: 0.5 });
     ok('watch returns the current log', watch.value.some((d) => d.detail === 'worker-views-check'), watch.value.length);
     const dt = ev(`H.ops.clock.DT`);
@@ -35,10 +35,10 @@ async function main() {
     const seconds = n * dt;
     console.log('sent', sent, 'of', n, 'ticks');
     ok('re-send rate <= 2 Hz (+1 for the first sample)', sent <= Math.ceil(seconds * 2) + 1 && sent >= 1, { sent, seconds, n });
-    // Main-thread mirror wiring (source level): view registered and interval table present.
+    // Note: Main-thread mirror wiring (source level): view registered and interval table present.
     const host = fs.readFileSync(path.join(__dirname, '../public/endurance/js/96-ops-sim-host.js'), 'utf8');
     ok('host mirrors diag.log and pushes every mirrored view at most every 0.5 s (only world.gate is realtime)', /diag:\s*\['log'\]/.test(host) && /VIEW_INTERVAL = 0\.5/.test(host) && /REALTIME_VIEW = new Set\(\['world\.gate'\]\)/.test(host) && /every: intervalOf\(path\)/.test(host) && !/INTERVAL_VIEW\[/.test(host), null);
-    // E-020: five busy watches, 5 s of world time; unthrottled (every 0) versus the host's 0.5 s rule.
+    // Note: E-020: five busy watches, 5 s of world time; unthrottled (every 0) versus the host's 0.5 s rule.
     const terms = ev(`H.ops.term.list().map((t) => t.id)`);
     const thermTerm = terms.find((t) => /thermal/.test(t)) || terms[0], workTerm = terms.find((t) => /robotics/.test(t)) || terms[0];
     const five = [['work.list', [{ terminal: workTerm }]], ['thermview.summary', [thermTerm]], ['services.state', []], ['robots.list', []], ['runs.list', [{ limit: 60 }]]];
@@ -54,9 +54,27 @@ async function main() {
     console.log('bytes per 5 s, five watches: before (unthrottled) ' + before.bytes + ' in ' + before.pushes + ' pushes; after (0.5 s) ' + after.bytes + ' in ' + after.pushes + ' pushes');
     ok('five watches: throttled pushes <= 2 Hz per watch (<= 5 x 11 in 5 s)', after.pushes <= 5 * 11, after);
     ok('five watches: throttling cuts bytes per 5 s to at most 60 % of unthrottled', before.pushes > 0 && after.bytes <= before.bytes * 0.6, { before, after });
-    // Worker default: a watch with no interval is throttled as well.
+    // Note: Worker default: a watch with no interval is throttled as well.
     const dflt = await w.send('watch', { key: 'services.state:[]:default', path: 'services.state', args: [] });
     ok('worker applies the 0.5 s default when the watch names no interval', dflt && dflt.value !== undefined && /Number\.isFinite\(Number\(m\.every\)\)[^;]*: 0\.5/.test(fs.readFileSync(path.join(__dirname, '../public/endurance/js/sim-worker-runtime.js'), 'utf8')), null);
+    // Note: F-OPS-9: control feedback text comes from the worker's event (the authority), not from the replica's own press result.
+    const hostSrc = fs.readFileSync(path.join(__dirname, '../public/endurance/js/96-ops-sim-host.js'), 'utf8');
+    const wired = (src) => /events:\s*\['get'\]/.test(src) && /WORKER_ONLY = new Set\(\[[^\]]*'events\.get'/.test(src) && /WORKER_ONLY\.has\(path\) \? null : original\.apply/.test(src);
+    ok('F-OPS-9 host mirrors events.get and never falls back to the replica event for it', wired(hostSrc), null);
+    ok('F-OPS-9 mutants: dropping the view, the worker-only rule or the null fallback is detected', !wired(hostSrc.replace("events: ['get'],", '')) && !wired(hostSrc.replace("new Set(['events.get'])", 'new Set([])')) && !wired(hostSrc.replace('WORKER_ONLY.has(path) ? null : original.apply', 'original.apply')), null);
+    const cb = ev(`H.ops.power.circuit(H.ops.power.circuitOf('bnd.gate_a1_door_1')).feeder`), rid = 'bnd.gate_a1.release_a_button';
+    await w.command('dispatch.call', [cb, 'open', {}, { terminal: 'term.power.prog' }]);
+    await w.send('jump', { seconds: 30 });
+    const press = async () => { await w.command('panelControls.operate', [rid, 'lift', { by: 'player' }]); await w.command('panelControls.operate', [rid, undefined, { by: 'player' }]); const s = await w.read('controls.state', [rid]); const e = await w.read('events.get', [s.last]); const wt = await w.send('watch', { key: 'events.get:' + JSON.stringify([s.last]), path: 'events.get', args: [s.last], every: 0.5 }); return { e, wt: wt.value }; };
+    const first = await press();
+    const d1 = first.e && first.e.delivered && first.e.delivered[0];
+    ok('F-OPS-9 worker event of a release press is readable and carries the worker text (leaf released ... cycles left)', !!d1 && /released/.test(d1.result || '') && JSON.stringify(first.wt) === JSON.stringify(first.e), first.e);
+    for (let k = 0; k < 3; k++) { await w.send('jump', { seconds: 125 }); if (k < 2) await press(); }
+    const last = await press();
+    const d4 = last.e && last.e.delivered && last.e.delivered[0];
+    ok('F-OPS-9 worker event of the refused press names the depleted battery (E-BND-0410) through read and watch', !!d4 && d4.error === 'E-BND-0410' && /[Bb]attery depleted/.test(d4.result || '') && JSON.stringify(last.wt) === JSON.stringify(last.e), last.e);
+    const wr = await w.read('events.get', ['no-such-event']).catch((e) => e);
+    ok('F-OPS-9 unknown event id reads as null (no replica fallback)', wr === null, wr);
   } finally { w.close(); }
   if (failed) { console.error(failed + ' check(s) failed'); process.exitCode = 1; } else console.log('worker views checks passed');
 }

@@ -66,6 +66,13 @@ async function main() {
   const vault = hallPl.filter((g) => g.label === 'RECEIVING · RFID');
   if (vault.length !== 1 || !partner(vault[0])) fails.push('L2 Spares Vault RECEIVING door lacks a plate on one side (hall-side ' + vault.length + ')');
   if (unpaired.length) fails.push('L2 hall-side door plates without room-side plate: ' + unpaired.map((g) => g.label).join(', '));
+  // Note: G18/RR-8: the wall-plate placement rule flags a plate that found no clear spot (blocked); gate and level-entry signage register through the same sign() and are counted per site.
+  const bySite = {}; for (const g of H.ring.signs) bySite[g.site] = (bySite[g.site] || 0) + 1;
+  notes.push('registered labels per site: ' + Object.entries(bySite).sort().map(([k, v]) => k + ' ' + v).join(', '));
+  const stuck = H.ring.signs.filter((g) => g.blocked);
+  notes.push(stuck.length + ' wall plates without a clear spot' + (stuck.length ? ': ' + stuck.map((g) => g.label).join(', ') : ''));
+  for (const g of stuck) fails.push('L3 wall plate "' + g.label + '" [' + g.site + '] found no clear spot (see scripts/guided-wall-label-check.cjs)');
+  for (const need of ['gate-legend', 'level-entry']) if (!bySite[need]) fails.push('L4 no ' + need + ' labels registered (signage left out of the audit)');
   const rep = { notes, fails };
   if (JSON_OUT) console.log(JSON.stringify(rep, null, 1));
   else { console.log(notes.join('\n')); for (const f of fails) console.log('FAIL ' + f); console.log(fails.length ? 'FAIL (' + fails.length + ')' : 'PASS'); }

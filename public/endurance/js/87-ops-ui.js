@@ -2952,9 +2952,16 @@ window.__halcyonFile = "87-ops-ui.js";
     for (let k = 1; k < n && los; k++) { const [i, j] = ci(a0[0] + ((st[0] - a0[0]) * k) / n, a0[1] + ((st[1] - a0[1]) * k) / n); if (!(i === bi && j === bj) && !free(i, j)) los = false; }
     return { ok: true, len: dist[bi + bj * W], straight, los };
   }
+  // Note: G18: the console volume (half width hw + 0.3 for the header plates, half depth hd, floor to topH) must not cut any registered wall label, display or panel nor the 0.6 m in front of it; same rule as the station cabinets (H.ringKit.wallLabelCut).
+  function wallLabelHit(c, base, hw, hd, topH) {
+    if (!(H.ringKit && H.ringKit.wallLabelCut)) return null;
+    const [nT, nY] = c.n, wT = -nY, wY = nT, pts = [];
+    for (const a of [-(hw + 0.3), hw + 0.3]) for (const b of [-hd, hd]) for (const h of [0, topH]) pts.push(H.geo.cyl((c.s + wT * a + nT * b) / R, c.y + wY * a + nY * b, base - h));
+    return H.ringKit.wallLabelCut(pts, base);
+  }
   function choose(cands, base, label, small, room) {
     const near = (c) => taken.some((q) => Math.abs(q.base - base) < 1 && Math.hypot(wrapD(q.s - c.s), q.y - c.y) < 2.6);
-    const fits = (c) => !near(c) && (small ? spotFree(c, base, 0.42, 0.18) : spotFree(c, base));
+    const fits = (c) => !near(c) && !(small ? wallLabelHit(c, base, 0.42, 0.18, 2.1) : wallLabelHit(c, base, 0.62, 0.3, 2.5)) && (small ? spotFree(c, base, 0.42, 0.18) : spotFree(c, base));
     if (room) {
       const ok = [];
       const dbg = [];
@@ -2985,7 +2992,10 @@ window.__halcyonFile = "87-ops-ui.js";
       } else if (t.wing === 'core') {
         const sP = C.HOME_CORE.portal.theta * R;
         base = FR;
-        for (const u of [-28.8, -33.6, -60.5]) cands.push({ s: sP + u, y: -13 + 0.15 + 0.62, n: [0, 1] });
+        // Note: G18: the three preferred spots first, then the rest of the wall every 2.4 m, so a spot refused by the wall-label rule or an obstacle never leaves two consoles on one spot.
+        const us = [-28.8, -33.6, -60.5];
+        for (let u = -21.6; u >= -69.6; u -= 2.4) if (!us.some((v) => Math.abs(v - u) < 1.2)) us.push(u);
+        for (const u of us) cands.push({ s: sP + u, y: -13 + 0.15 + 0.62, n: [0, 1] });
       } else if (t.wing === 'lobbyA') {
         // Note: Spoke A lobby around the lift tower at s = 0; a free deck spot facing the tower.
         const sT = H.geo.spokeTheta ? H.geo.spokeTheta(0) * R : 0;

@@ -47,6 +47,20 @@ async function assertSurfaces(w, ev, say) {
   const faults = O.faults.build({ active: [], history: [], diag: [mk(spoke), ...LV.map((l) => mk('transport.level_' + l.id))], checks: {}, label: (id) => { const e = O.equip.get(id); return { label: e && e.label, room: e && e.location && e.location.room, doc: e && e.docTerminal || null }; } });
   ok('fault view lists one row per lift', faults.length === 1 + LV.length, faults.length);
   ok('fault rows carry device label and room', faults.every((f) => f.deviceLabel && f.where), faults.map((f) => [f.device, f.deviceLabel, f.where]));
+  // ---- RD-1: the manual's level lift figures equal the program and the machine constants (the program text and LEVEL_TOL are the source of truth)
+  {
+    const dh = O.docs.list().filter((m) => m.id === 'LIFT-OPS')[0];
+    const sec = (n) => String(((dh && dh.sections || []).find((x) => String(x.n) === String(n)) || {}).body || '');
+    const prog = ev("H.opsBind.lift.sources.motionSrc('level_" + LV[0].id + "', 'level')");
+    const num = (re, t) => { const m = re.exec(t); return m ? +m[1] : NaN; };
+    const code = { top: num(/top_speed\s*:\s*SPEED\s*=\s*([\d.]+) m\/s/, prog), accel: num(/\n\s*accel\s*:\s*ACCEL\s*=\s*([\d.]+) m\/s2/, prog), ramp: num(/ramp\s*:\s*DURATION\s*=\s*([\d.]+) s/, prog), speed: num(/level_speed\s*:\s*SPEED\s*=\s*([\d.]+) m\/s/, prog), zone: num(/level_zone\s*:\s*LENGTH\s*=\s*([\d.]+) m/, prog) };
+    const tolCm = ev('H.opsBind.lift.geom.LEVEL_TOL') * 100;
+    ok('level motion program constants parsed (top, accel, ramp, level speed, level zone)', Object.values(code).every(Number.isFinite), code);
+    const four = sec(4), three = sec(3);
+    const doc = { top: num(/cruises at up to ([\d.]+) m\/s/, four), accel: num(/motion program cruises at up to [\d.]+ m\/s, accelerates at ([\d.]+) m\/s²/, four), ramp: num(/with a ([\d.]+) s ramp/, four), speed: num(/levels at ([\d.]+) m\/s/, four), zone: num(/within ([\d.]+) m of the landing/, four) };
+    ok('LIFT-OPS section 4 level figures equal the motion program (RD-1)', JSON.stringify(doc) === JSON.stringify(code), { doc, code });
+    ok('LIFT-OPS section 3 levelling tolerance equals LEVEL_TOL (' + tolCm + ' cm)', num(/within ([\d.]+) cm of the landing/, three) === tolCm, three.slice(0, 160));
+  }
   // ---- the views contain no lift-specific id literal (data-driven)
   for (const f of ['90-ops-cw.js', '87b-ops-faults.js', '87w-ops-work.js', '86a-ops-docs.js', '88-ops-save.js']) {
     const src = fs.readFileSync(path.join(JS, f), 'utf8');
@@ -107,6 +121,11 @@ async function workRows(w, ev, say) {
     const m3 = await assertSurfaces(w, ev, quiet);
     man.sections.forEach((s, i) => { s.body = bodyKey[i]; });
     report('mutant: manual without a level lift id is detected', m3.length >= 1, m3);
+    // Note: the old wrong figures (0.12 m/s within 0.3 m) must be caught.
+    man.sections.forEach((x) => { if (typeof x.body === 'string') x.body = x.body.split('levels at 0.1 m/s within 0.15 m').join('levels at 0.12 m/s within 0.3 m'); });
+    const m4 = await assertSurfaces(w, ev, quiet);
+    man.sections.forEach((x, i) => { x.body = bodyKey[i]; });
+    report('mutant: manual with the old levelling figures is detected', m4.length >= 1, m4);
     report('manual restored', JSON.stringify(man.sections) === secSave);
     const bad1 = await assertSurfaces(w, ev, quiet);
     report('after mutants restored: all surface assertions pass again', bad1.length === 0, bad1);

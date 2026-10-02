@@ -1,6 +1,7 @@
 // Note: H2 route proof, no browser: real geometry + ops plant in one Node VM (lib/geometry.cjs), grid plan from the real colliders (lib/walkgrid.cjs), then the real 08-physics capsule walks every leg at 2.4 m/s in the settled post-impact world (t=2).
-// Note: evidence class: Simulation verified + geometric. It is NOT a browser route walk and NOT a fresh-player result; the worker-to-main snapshot latency of the app is not modelled.
-// Usage: node scripts/guided-routes-check.cjs [leg-name ... | extra | persist | register | homecore | power | negative | speed | speed22]
+// Note: evidence class: Simulation verified + geometric.
+// Note: It is NOT a browser route walk and NOT a fresh-player result; the worker-to-main snapshot latency of the app is not modelled.
+// Usage: node scripts/guided-routes-check.cjs [leg-name ... | extra | persist | register | homecore | power | negative | speed | speed22 | release [semantics] [mutants]]
 // Note: logs go to $ROUTES_LOG_DIR (default os.tmpdir()) as guided-routes-check[.<mode>].log, never into scripts/.
 // Note: `speed` = 14 m/s assertions only (about one boot per fps/lag pair, under 120 s); `speed22` = informational 22 m/s baseline, opt-in, not asserted.
 const fs = require('node:fs');
@@ -104,7 +105,8 @@ async function runLeg(def) {
 }
 
 
-// Note: I4/A05 negative check: the same gate under a REAL unsafe condition must still stop the real capsule and show its cause at the boundary. Cases: 'safe' control, 'closed' = the gate commanded closed through the ordinary dispatch path (sector isolation: membrane deployed, leaves held), 'pressure' = a real hull breach in the compartment before the gate (pressure difference above dp_limit).
+// Note: I4/A05 negative check: the same gate under a REAL unsafe condition must still stop the real capsule and show its cause at the boundary.
+// Note: Cases: 'safe' control, 'closed' = the gate commanded closed through the ordinary dispatch path (sector isolation: membrane deployed, leaves held), 'pressure' = a real hull breach in the compartment before the gate (pressure difference above dp_limit).
 async function runNegative(gi) {
   for (const mode of ['safe', 'closed', 'pressure']) {
     const W = await boot();
@@ -150,7 +152,8 @@ async function runNegative(gi) {
   }
 }
 
-// Note: F3 valid power loss (RED/GREEN): the leaf's supplying breaker is opened through the ordinary breaker call; the healthy-looking leaf must stay shut, name the missing actuator power and the breaker with its control location, stop the capsule, and the remedy (closing that breaker from the power terminal) must reopen the gate. Reachability of the control with the whole gate row solid is planned from both sides.
+// Note: F3 valid power loss (RED/GREEN): the leaf's supplying breaker is opened through the ordinary breaker call; the healthy-looking leaf must stay shut, name the missing actuator power and the breaker with its control location, stop the capsule, and the remedy (closing that breaker from the power terminal) must reopen the gate.
+// Note: Reachability of the control with the whole gate row solid is planned from both sides.
 async function runPower(gi) {
   for (const phase of ['control', 'loss', 'restored']) {
     const W = await boot();
@@ -189,9 +192,9 @@ async function runPower(gi) {
         const from = { s: sG + side * 12, y: 0, rho: R }, t0 = Date.now();
         const r = W.plan(from, { s: goal.s, y: 0, rho: R }, { cell: 1, yBand: [-12, 12], goalRho: R, tol: 1, maxExpand: 1.5e6 });
         log('  reach ' + T + ' from gate ' + name + ' side ' + (side < 0 ? 'A' : 'B') + ' with gates ' + gates.map((k) => H.C.GATE_NAMES[k]).join(',') + ' solid: ' + (r.ok ? 'path ' + r.length.toFixed(0) + ' m' : r.reason + ' nearest ' + JSON.stringify(r.nearest)) + ' (' + (Date.now() - t0) + ' ms)');
-        // Attention: the enclosed ring cell (side B for A1: Sector 1 between A1 and A2) has no reachable breaker control; recorded as GAP, accepted limit E-018 (user), not a pass or a silent skip.
+        // Note: the enclosed ring cell (side B for A1) has no breaker control reachable on foot; E-018 is closed by C-032: the battery-backed local release (mode 'release') is the way out, so this line is informational and not a pass.
         if (r.ok) check(name + ' loss: power terminal reachable from side ' + (side < 0 ? 'A' : 'B') + ' without crossing the unpowered gates', true, r.length.toFixed(0) + ' m');
-        else log('GAP (accepted limit E-018) ' + name + ' loss: power terminal NOT reachable from side ' + (side < 0 ? 'A' : 'B') + ' (' + r.reason + '): the occupied ring cell is enclosed by unpowered gates; battery-backed local release is item C-032 after the Checkpoint 2 Review, nothing implemented here');
+        else log('INFO (E-018 closed by C-032, covered by mode release) ' + name + ' loss: power terminal NOT reachable from side ' + (side < 0 ? 'A' : 'B') + ' (' + r.reason + '): the occupied ring cell is enclosed by unpowered gates; the way out is the emergency release of the gate station, asserted in mode release');
       }
       W.solidGates = null;
     }
@@ -199,6 +202,15 @@ async function runPower(gi) {
   }
 }
 
+// Note: RR-7 regression guard, not a spec limit: the smallest open margin (m of free path between the leaf reaching the open threshold and the capsule) of the 14 m/s sweep must stay >= 1.5 m.
+// Note: Measured 1.7 m under the assumed 100 ms bridge latency (1.4 m of it is that latency); tunable via GUIDED_MARGIN_FLOOR.
+const MARGIN_FLOOR = Number(process.env.GUIDED_MARGIN_FLOOR || 1.5);
+// Note: a missing margin counts as a failure, so a case that never measured one cannot hide.
+const marginFloorFails = (rows, floor) => rows.filter((r) => typeof r.openMarginM !== 'number' || !(r.openMarginM >= floor));
+(function marginSelfTest() {
+  const good = [{ openMarginM: 1.7 }, { openMarginM: 1.5 }], one = [{ openMarginM: 1.7 }, { openMarginM: 1.4 }], none = [{ openMarginM: 1.7 }, { openMarginM: null }], neg = [{ openMarginM: -0.2 }];
+  if (marginFloorFails(good, 1.5).length !== 0 || marginFloorFails(one, 1.5).length !== 1 || marginFloorFails(none, 1.5).length !== 1 || marginFloorFails(neg, 1.5).length !== 1) throw new Error('margin floor self-test failed');
+})();
 // Note: sprint-speed gate crossing (spec F3/H1 + A-series speed rule): healthy auto gate A1, sprinting capsule on both halves of the main leaf, every plant tick phase, 30 and 60 fps, emulated worker bridge lag. 14 m/s (the real sprint) must pass everywhere; 22 m/s is an informational baseline (patched constant in the vm, expected to fail in some phases; H12 owns that).
 async function runSpeed(speed, strict) {
   const fails = [], rows = [];
@@ -218,11 +230,14 @@ async function runSpeed(speed, strict) {
   }
   const n = rows.length, worst = rows.reduce((a, r) => (r.openMarginM !== null && r.openMarginM < a ? r.openMarginM : a), Infinity);
   log('speed ' + speed + ' m/s: ' + (n - fails.length) + '/' + n + ' crossings passed without slowing below 75 percent of speed; smallest open margin ' + worst + ' m');
+  if (strict) check('A1 sprint ' + speed + ' m/s: every case keeps an open margin >= ' + MARGIN_FLOOR + ' m (smallest ' + worst + ' m)', marginFloorFails(rows, MARGIN_FLOOR).length === 0, marginFloorFails(rows, MARGIN_FLOOR).slice(0, 4));
   if (strict) check('A1 sprint ' + speed + ' m/s: healthy gate passes in all ' + n + ' cases (30/60 fps x lag 0/100 ms x 2 lanes x 4 tick phases)', fails.length === 0, fails.slice(0, 4));
   else log('INFO (not asserted) A1 sprint ' + speed + ' m/s: ' + fails.length + ' of ' + n + ' cases blocked or slowed' + (fails.length ? ': ' + JSON.stringify(fails.slice(0, 6)) : ''));
 }
 
-// Note: Home Core exits (spec F1, H1, A57): from the cabin C-09 doorway both exits to the Ring Deck are walked with the real capsule. Stairs: planned over the 60 steps. Lift: the REAL level lift (scripts/lib/lift-route.cjs): walk to the Home Core call button, press it through the ops model, wait for car and doors, board, press the car button, ride, exit at the Ring Deck stop; then a second scenario trips the supplying breaker mid-ride.
+// Note: Home Core exits (spec F1, H1, A57): from the cabin C-09 doorway both exits to the Ring Deck are walked with the real capsule.
+// Note: Stairs: planned over the 60 steps.
+// Note: Lift: the REAL level lift (scripts/lib/lift-route.cjs): walk to the Home Core call button, press it through the ops model, wait for car and doors, board, press the car button, ride, exit at the Ring Deck stop; then a second scenario trips the supplying breaker mid-ride.
 // Usage: homecore [stairs] [lift] [trip] [mutant:instant-car | mutant:landing-door] (no scenario word = all three). Times at 2.4 m/s.
 // Note: stairs baseline from thread-012/implement-routes.md and the run before the lift conversion (94 m, 38.5 s, deck at 30.7 s, onward 798 m, 331.9 s); the stairs must stay within the tolerances.
 const HOME_BASE = { m: 94, sec: 38.5, deckSec: 30.7, onwardM: 798, onwardSec: 331.9, tol: { m: 3, sec: 3, onwardM: 6, onwardSec: 12 } };
@@ -314,7 +329,8 @@ async function runRegister() {
   for (const [id, key] of [['term.stores.vault', 'spares'], ['term.ops.alt', 'havenD']]) check('F2 ' + id + ' has a ring descent portal for its level (' + key + ')', !!H.ring.levels[key] && H.ring.walk.stairs.some((q) => Math.abs(q.sP - H.ring.levels[key].sP) < 5), H.ring.levels[key] && H.ring.levels[key].label);
 }
 
-// Note: H2 gate "save/load retain the same legitimate boundary states": uses the worker adapter (same worker files and save path as the app). A gate closed through the ordinary dispatch path and a default untouched gate must both survive save then restore.
+// Note: H2 gate "save/load retain the same legitimate boundary states": uses the worker adapter (same worker files and save path as the app).
+// Note: A gate closed through the ordinary dispatch path and a default untouched gate must both survive save then restore.
 async function runPersist() {
   const vm = require('node:vm');
   const { createSimulation } = require('./lib/simulation.cjs');

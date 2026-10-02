@@ -19,7 +19,8 @@ window.__halcyonFile = "30-ring.js";
   // Note: A58 right-hand traffic in the 6 m middle lane: the y<0 half carries +s, the y>0 half carries -s; shader chevrons and painted stencils both derive from this table.
   const LANE_HALVES = [{ y: -1.5, dir: 1, plate: 'floor+' }, { y: 1.5, dir: -1, plate: 'floor-' }];
   // Note: a chevron's apex lies ahead in the travel direction; a is the 30 m periodic arc coordinate, so the apex sits at larger a for dir +1.
-  const CHEV_GLSL = LANE_HALVES.map((h) => `ring_bnd(${(-h.dir).toFixed(1)} * a - abs(y - (${h.y.toFixed(1)})) * 0.8, 0.0, 0.45, w) * step(abs(y - (${h.y.toFixed(1)})), 1.1)`).join('\n             + ');
+  const CHEV_TERMS = LANE_HALVES.map((h) => `ring_bnd(${(-h.dir).toFixed(1)} * a - abs(y - (${h.y.toFixed(1)})) * 0.8, 0.0, 0.45, w) * step(abs(y - (${h.y.toFixed(1)})), 1.1)`);
+  const CHEV_GLSL = CHEV_TERMS.join('\n             + ');
   const LANE_STENCILS = [];
   const DECKB = {
     ops: { s: 122, side: 1, ls: 36, D: 18, h: 8.4, label: 'Operations Centre' },
@@ -418,7 +419,11 @@ bool ring_inBuilding(float s, float y, float hgt) {
   }
   // Note: debug list of every sign and panel (tests/r3-ring-signs.js renders a gallery from it): {site, label, pos, n, up, w, h, mount}.
   const signList = [];
-  function regSign(site, label, M, w, hh, mount, route) { signList.push({ site, label, pos: [M[12], M[13], M[14]], n: [M[8], M[9], M[10]], up: [M[4], M[5], M[6]], w, h: hh, mount, route: route || null }); }
+  // Note: wing = key of the wing being built (empty outside wings), base = ring radius of the floor the plate stands on; both feed the wall-label audit.
+  let CUR_WING = '';
+  // Note: G18: ceiling height of the room whose fill is being built (0 outside fills); wall plates are kept below it.
+  let CUR_CEIL = 0;
+  function regSign(site, label, M, w, hh, mount, route, base) { signList.push({ site, label, pos: [M[12], M[13], M[14]], n: [M[8], M[9], M[10]], up: [M[4], M[5], M[6]], w, h: hh, mount, route: route || null, wing: CUR_WING, base: base === undefined ? BASE : base }); }
   // Note: route anchors on the deck plane; Operations is the entry door of DECKB.ops (facade entry offset -20), Spoke B is the next spoke lobby.
   const ROUTE_OPS = { name: 'OPERATIONS', s: DECKB.ops.s - 20, y: DECKB.ops.side * YF };
   const ROUTE_SPOKE_B = { name: 'SPOKE B', s: SP, y: 0 };
@@ -448,10 +453,88 @@ bool ring_inBuilding(float s, float y, float hgt) {
     const glyph = signArrow(face, s, y, 2.2, base, anchor, viewer);
     sign(mb, s, y, 2.2, face, withArrow(glyph, 'RING DECK STAIRS'), 0.032, 0xf4f6f7, 0x1b2127, base, 0xc0282a, { depth: 0.05, site: 'core-exit', route: [{ to: 'RING DECK STAIRS', anchor, viewer, glyph }] });
   }
-  // Note: o.depth = board depth behind the face (0.13 bridges the usual 2-6 cm stand-off into the wall; free-standing plates pass 0.05), o.site labels the gallery.
+  // Note: G18/A59 placement rule for wall plates: nominal spot, then smaller type, then lifted/lowered, then shifted along the wall; the first rectangle that clears every registered label/panel and every triangle already built into its own builder wins. No per-label data.
+  const WALL_FIT = { scales: [1, 0.9, 0.8], lifts: [0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3], shifts: [0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45], z0: 0.02, depth: 0.5, inset: 0.02, area: 0.003 };
+  // Note: clipped area of the builder triangles listed in tris (local frame r, u, n at c) inside the rectangle hw x hh in front of the plate (z from z0 to depth).
+  function wallGeomArea(tris, c, r, u, n, hw, hh) {
+    const W = WALL_FIT, cut = (poly, ax, lim, below) => {
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const p = poly[i], q = poly[(i + 1) % poly.length], pi = below ? p[ax] <= lim : p[ax] >= lim, qi = below ? q[ax] <= lim : q[ax] >= lim;
+        if (pi) out.push(p);
+        if (pi !== qi) { const t = (lim - p[ax]) / (q[ax] - p[ax]); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]); }
+      }
+      return out;
+    };
+    let area = 0;
+    for (const T of tris) {
+      let p = T.map((v) => { const d0 = v[0] - c[0], d1 = v[1] - c[1], d2 = v[2] - c[2]; return [d0 * r[0] + d1 * r[1] + d2 * r[2], d0 * u[0] + d1 * u[1] + d2 * u[2], d0 * n[0] + d1 * n[1] + d2 * n[2]]; });
+      p = cut(p, 2, W.z0, false); if (p.length < 3) continue;
+      p = cut(p, 2, W.depth, true); if (p.length < 3) continue;
+      p = cut(p, 0, hw - W.inset, true); if (p.length < 3) continue;
+      p = cut(p, 0, -(hw - W.inset), false); if (p.length < 3) continue;
+      p = cut(p, 1, hh - W.inset, true); if (p.length < 3) continue;
+      p = cut(p, 1, -(hh - W.inset), false); if (p.length < 3) continue;
+      let a = 0; for (let i = 0; i < p.length; i++) { const e = p[i], f = p[(i + 1) % p.length]; a += e[0] * f[1] - f[0] * e[1]; }
+      area += Math.abs(a) / 2;
+    }
+    return area;
+  }
+  // Note: returns {px, M} for the first clear candidate, or null when none of the candidates clears (the plate then keeps its nominal spot and is flagged).
+  const kitTriCache = new WeakMap();
+  function wallSpot(mb, M0, str, px0, headroom) {
+    const W = WALL_FIT, c0 = [M0[12], M0[13], M0[14]], r = [M0[0], M0[1], M0[2]], u = [M0[4], M0[5], M0[6]], n = [M0[8], M0[9], M0[10]];
+    const w0 = textW(str, px0) + px0 * 6, reach = w0 / 2 + 0.6;
+    const regs = [];
+    for (const g of signList) if (Math.hypot(g.pos[0] - c0[0], g.pos[1] - c0[1], g.pos[2] - c0[2]) < reach + g.w / 2 + g.h / 2 + 0.6) regs.push({ c: g.pos, r: v3.cross([0, 0, 0], g.up, g.n), u: g.up, n: g.n, hw: g.w / 2, hh: g.h / 2 });
+    // Note: builder triangles whose box meets the region any candidate can cover.
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const z of [0, W.depth]) for (let a = 0; a < 3; a++) { const q = c0[a] + r[a] * sx * reach + u[a] * sy * 0.6 + n[a] * z; if (q < lo[a]) lo[a] = q; if (q > hi[a]) hi[a] = q; }
+    const tris = [];
+    // Note: G18: the plate's own builder plus every kit builder (merged props) and every pending instanced kit frame near the plate count as built geometry.
+    const scan = (m4b) => {
+      const f = m4b.f32, ix = m4b.idx;
+      if (f && ix) for (let i = 0; i < m4b.ni; i += 3) {
+        const a = ix[i] * 8, b = ix[i + 1] * 8, d = ix[i + 2] * 8;
+        let out = false;
+        for (let k = 0; k < 3 && !out; k++) { const x = f[a + k], y = f[b + k], z = f[d + k]; if (Math.min(x, y, z) > hi[k] || Math.max(x, y, z) < lo[k]) out = true; }
+        if (!out) tris.push([[f[a], f[a + 1], f[a + 2]], [f[b], f[b + 1], f[b + 2]], [f[d], f[d + 1], f[d + 2]]]);
+      }
+    };
+    scan(mb);
+    for (const kb of kitMBs.values()) if (kb !== mb) scan(kb);
+    if (KIT) for (const b of kitInst.values()) for (const fr of b.frames) {
+      if (Math.hypot(fr.pos[0] - c0[0], fr.pos[1] - c0[1], fr.pos[2] - c0[2]) > reach + 3) continue;
+      let T = kitTriCache.get(fr);
+      if (!T) {
+        T = [];
+        const sb = new H.MeshBuilder(256);
+        try { H.props.add(b.kind, sb, fr, Object.assign({}, b.opts, { area: undefined })); } catch (e) { /* Note: a prop that cannot be built here is simply not an obstacle. */ }
+        for (let i = 0; i < sb.ni; i += 3) { const a0 = sb.idx[i] * 8, b0 = sb.idx[i + 1] * 8, d0 = sb.idx[i + 2] * 8, f = sb.f32; T.push([[f[a0], f[a0 + 1], f[a0 + 2]], [f[b0], f[b0 + 1], f[b0 + 2]], [f[d0], f[d0 + 1], f[d0 + 2]]]); }
+        kitTriCache.set(fr, T);
+      }
+      for (const t of T) { let out = false; for (let k = 0; k < 3 && !out; k++) if (Math.min(t[0][k], t[1][k], t[2][k]) > hi[k] || Math.max(t[0][k], t[1][k], t[2][k]) < lo[k]) out = true; if (!out) tris.push(t); }
+    }
+    for (const sc of W.scales) for (const du of W.lifts) for (const dr of W.shifts) {
+      const px = px0 * sc, w = textW(str, px) + px * 6, hh = px * 11, c = [0, 1, 2].map((a) => c0[a] + r[a] * dr + u[a] * du);
+      if (du + hh / 2 > headroom) continue;
+      const R = { c, r, u, n, hw: w / 2, hh: hh / 2 };
+      if (regs.some((g) => plateClash(R, g, 0.02))) continue;
+      if (tris.length && wallGeomArea(tris, c, r, u, n, w / 2, hh / 2) >= W.area) continue;
+      const M = new Float32Array(M0); M[12] = c[0]; M[13] = c[1]; M[14] = c[2];
+      return { px, M };
+    }
+    return null;
+  }
+  // Note: o.depth = board depth behind the face (0.13 bridges the usual 2-6 cm stand-off into the wall; free-standing plates pass 0.05), o.site labels the gallery; o.fixed keeps the nominal spot.
   function sign(mb, s, y, h, face, str, px, board = 0xf4f6f7, ink = 0x1b2127, base, accent, o = {}) {
-    const w = textW(str.toUpperCase(), px) + px * 6, hh = px * 11, dz = o.depth || 0.13;
-    const M = plateM(s, y, h, face, base);
+    const dz = o.depth || 0.13, mount = o.mount || (dz > 0.1 ? 'wall' : 'free');
+    // Note: G18: a wall plate in a room fill never reaches into the ceiling slab (top at most 8 cm below the ceiling).
+    const headroom = mount === 'wall' && CUR_CEIL ? CUR_CEIL - 0.08 - h : Infinity;
+    if (headroom < px * 5.5) h = CUR_CEIL - 0.08 - px * 5.5;
+    let M = plateM(s, y, h, face, base), blocked = false;
+    if (mount === 'wall' && !o.fixed) { const sp = wallSpot(mb, M, str.toUpperCase(), px, mount === 'wall' && CUR_CEIL ? CUR_CEIL - 0.08 - h : Infinity); if (sp) { M = sp.M; px = sp.px; } else blocked = true; }
+    const w = textW(str.toUpperCase(), px) + px * 6, hh = px * 11;
     mb.pushTransform(M);
     mtRaw(mb, board, 0.5, 0, 0, 0);
     mb.box([0, 0, -0.005 - dz / 2], [w / 2, hh / 2, dz / 2]);
@@ -460,7 +543,8 @@ bool ring_inBuilding(float s, float y, float hgt) {
     mtRaw(mb, ink, 0.6);
     const M2 = m4.multiply(m4.create(), M, m4.fromTranslation(m4.create(), [accent ? px : 0, 0, 0.006]));
     text(mb, str, M2, px);
-    regSign(o.site || 'sign', str, M, w, hh, o.mount || (dz > 0.1 ? 'wall' : 'free'), o.route);
+    regSign(o.site || 'sign', str, M, w, hh, mount, o.route, base);
+    if (blocked) signList[signList.length - 1].blocked = true;
     return w;
   }
   // Note: role plates for service groups (F4), drawn in ring coordinates; n = [along t, along y] is the direction the operator stands in.
@@ -495,6 +579,17 @@ bool ring_inBuilding(float s, float y, float hgt) {
     return true;
   }
   const plateRect = (M, w, hh) => ({ c: [M[12], M[13], M[14]], r: [M[0], M[1], M[2]], u: [M[4], M[5], M[6]], n: [M[8], M[9], M[10]], hw: w / 2, hh: hh / 2 });
+  // Note: G18: first registered wall label, display or panel (on the floor of radius base, +-1.5 m) whose rectangle, or the 0.6 m in front of it, is cut by the world points `pts` (corners of a cabinet or console volume); station and console role plates, free and hanging signs do not count. Returns its label or null.
+  function wallLabelCut(pts, base) {
+    for (const g of signList) {
+      if (g.site === 'station-role' || g.site === 'console-role' || g.mount === 'free' || g.mount === 'hang' || Math.abs((g.base === undefined ? R : g.base) - base) > 1.5) continue;
+      const gr = v3.cross([0, 0, 0], g.up, g.n);
+      let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (const p of pts) { const d = [p[0] - g.pos[0], p[1] - g.pos[1], p[2] - g.pos[2]], l = [v3.dot(d, gr), v3.dot(d, g.up), v3.dot(d, g.n)]; for (let k = 0; k < 3; k++) { if (l[k] < lo[k]) lo[k] = l[k]; if (l[k] > hi[k]) hi[k] = l[k]; } }
+      if (lo[0] < g.w / 2 - 0.02 && hi[0] > -g.w / 2 + 0.02 && lo[1] < g.h / 2 - 0.02 && hi[1] > -g.h / 2 + 0.02 && lo[2] < 0.6 && hi[2] > 0.0) return g.label;
+    }
+    return null;
+  }
   // Note: would a plate (text str, size px, at s, y, h) overdraw one of the first `upto` registered signs?
   function plateHits(face, s, y, h, base, str, px, upto) {
     const R = plateRect(plateM(s, y, h, face, base), textW(str, px) + px * 6, px * 11);
@@ -517,7 +612,8 @@ bool ring_inBuilding(float s, float y, float hgt) {
     const hit = (ln, px, h) => plateHits(face, st.s, st.y, h, st.base, ln, px, others);
     // Note: more than two lines use a tighter pitch and a smaller type so the header stays under the terminal plates beside it.
     const place = (ls, lift) => {
-      const out = [], n = ls.length, pitch = lift === 'c' ? 0.147 : n > 2 ? 0.17 : 0.2, base0 = lift === 'c' ? 0.092 : n > 2 ? 0.12 : 0.2;
+      // Note: G18: the pitch is at least the plate height of the largest type this layout may use (11 px) plus 4 mm, so stacked line plates never overlap.
+      const n = ls.length, pxCap = lift === 'c' ? MIN_PX : n > 2 ? 0.0155 : 0.02, out = [], pitch = Math.max(lift === 'c' ? 0.147 : n > 2 ? 0.17 : 0.2, 11 * pxCap + 0.004), base0 = lift === 'c' ? 0.092 : n > 2 ? 0.12 : 0.2;
       for (let i = 0; i < n; i++) {
         const h = top + base0 + (n - 1 - i) * pitch + (lift === 'c' ? 0 : lift);
         let px = lift === 'c' ? MIN_PX : Math.min(n > 2 ? 0.0155 : 0.02, W / (ls[i].length * 6 + 6));
@@ -664,8 +760,10 @@ bool ring_inBuilding(float s, float y, float hgt) {
         for (const [h, label] of [[LANE_HALVES[0], fwd], [LANE_HALVES[1], back]]) {
           const aS = s + h.dir * (textW(label, 0.055) / 2 + 2.07);
           text(mb, label, plateM(s, h.y, 0.004, h.plate), 0.055, 0, 2.6);
-          text(mb, '↑', plateM(aS, h.y, 0.004, h.plate), 0.2, 0, 2);
-          LANE_STENCILS.push({ y: h.y, label, labelS: s, arrowS: aS });
+          const am = plateM(aS, h.y, 0.004, h.plate);
+          text(mb, '↑', am, 0.2, 0, 2);
+          // Note: arrowDir = sign of the glyph's up vector along +s at the plate, taken from the real plate matrix.
+          LANE_STENCILS.push({ y: h.y, label, labelS: s, arrowS: aS, arrowDir: Math.sign(v3.dot([am[4], am[5], am[6]], geo.tangent([am[12], am[13], am[14]]))) });
         }
         mt(mb, 0x2a2e33, 0.7);
         const code = `S${k % 6 + 1}-${String(i % 16).padStart(2, '0')}`;
@@ -1048,7 +1146,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     const e = o.entry || 0, vw = o.vw || 3.6, dw = o.dw || 2.4, hallU = o.hallU || [U0, U1];
     const mb = o.mb;
     const palPrev = PAL;
-    PAL = palOfS(o.s);
+    PAL = palOfS(o.s); CUR_WING = o.key;
     const fnCol = ROUTE_COL[WING_FUNC[o.key]] || o.stripe || 0x3f6e9a;
     const ext = deck ? { col: o.col || 0xeef1f3, pat: 44, t: 0.3 } : { col: BLUE, pat: 52, t: 0.3 };
     const hallWall = deck ? { col: 0xe9ecee, pat: 44 } : { col: BLUE, pat: 52 };
@@ -1168,7 +1266,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
       const hole = o.upper && o.upper.hole;
       // Note: a wide hall (> 4 m) gets a higher ceiling (4.2 m) than the front rooms; two-storey wings keep the slab height.
       const hallH = hB - hA > 4 && !o.upper ? Math.min(4.2, top - 0.35) : hc;
-      W.hallH = hallH;
+      W.hallH = hallH; W.hc = hc;
       if (hole) { ceil(S(hallU[0]), S(hole[0]), hA, hB, hc, 3); ceil(S(hole[1]), S(hallU[1]), hA, hB, hc, 3); }
       else ceil(S(hallU[0]), S(hallU[1]), hA, hB, hallH, 3);
       // Note: structural ribs on both hall walls under the ceiling beams (every 6 m, 0.12 m proud, no collider), skipped at doors; two-storey halls keep the slab ceiling and get the same ribs, skipped along the stair.
@@ -1194,7 +1292,9 @@ bool ring_inBuilding(float s, float y, float hgt) {
     // Note: the functional route line runs from the entrance vestibule along the hall, in the facility's route colour (F5); 0.34 m wide.
     mtRaw(mb, fnCol, 0.6); bxs(mb, S(hallU[0]) + 0.3, S(hallU[1]) - 0.3, W.hallY, 0.17, 0, 0.03);
     if (deck) bx(mb, S(e), (va + vb) / 2, 0.17, Math.abs(vb - va) / 2, 0, 0.03);
-    // Note: room name plates above each door, on the hallway side.
+    for (const r of rooms) if (r.fill) { THEME = roomTheme(r.label, WING_THEME[o.key]); ROOM = r.label || ''; WROOM = o.key + '/' + ROOM; CUR_CEIL = r.h; r.fill(mb, r, W); CUR_CEIL = 0; }
+    THEME = WING_THEME[o.key] || 'lobby'; ROOM = ''; WROOM = '';
+    // Note: room name plates above each door, on the hallway side; G18: placed after the room fills so the placement rule sees the props and kit parts already built.
     for (const r of rooms) {
       if (!r.label || r.noSign) continue;
       if (r.band === 'x') { const [q0, q1] = yr(hA, hB), pxX = Math.min(0.028, (q1 - q0 - 0.4) / (r.label.length * 6 + 5)); sign(mb, S(r.u0 < hallU[0] + 0.1 ? r.u1 : r.u0) + (r.u0 < hallU[0] + 0.1 ? 0.13 : -0.13), (q0 + q1) / 2, 2.62, r.u0 < hallU[0] + 0.1 ? 't+' : 't-', r.label, pxX, 0xf4f6f7, 0x1b2127, undefined, fnCol, { site: 'room-end' }); continue; }
@@ -1207,11 +1307,9 @@ bool ring_inBuilding(float s, float y, float hgt) {
       // Note: RC-S3: the same name plate on the room side of the doorway (generic: every room with a door and a ceiling over 2.9 m), so the way out is named from inside.
       if (hasDoor && (r.h || hc) >= 2.9) sign(mb, S(du), r.band === 'f' ? Y(hA) - dir * 0.13 : Y(hB) + dir * 0.13, 2.62, r.band === 'f' ? faceOut : faceHallF, r.label, px, 0xf4f6f7, 0x1b2127, undefined, fnCol, { site: 'room-inside' });
     }
-    for (const r of rooms) if (r.fill) { THEME = roomTheme(r.label, WING_THEME[o.key]); ROOM = r.label || ''; WROOM = o.key + '/' + ROOM; r.fill(mb, r, W); }
-    THEME = WING_THEME[o.key] || 'lobby'; ROOM = ''; WROOM = '';
     if (deck) wingExterior(o, W, U0, U1, e, dw, ya, yb);
     else wingPortalFace(o, W, e, dw);
-    PAL = palPrev;
+    PAL = palPrev; CUR_WING = '';
     return W;
   }
   // Note: deck exterior: roof, parapet and plant, plinth, entrance portal with canopy, signs, apron and crosswalk, LOD shells.
@@ -2017,7 +2115,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
 
   // ------------------------------------------------------------------ programs: one cluster per segment (SPEC 1.5 + 11.4, placements per research/GAPS.md; see notes/ring.md)
   const dyn = [], grounds = [], placeAt = {}, wingInfo = {};
-  const infoOf = (W, extra) => Object.assign({ entryS: W.entryS, exitS: W.exitS, hallY: W.hallY, y0: W.Y(0), dir: W.dir, hA: W.hA, hB: W.hB, hallH: W.hallH,
+  const infoOf = (W, extra) => Object.assign({ entryS: W.entryS, exitS: W.exitS, hallY: W.hallY, y0: W.Y(0), dir: W.dir, hA: W.hA, hB: W.hB, hallH: W.hallH, hc: W.hc,
     rooms: W.rooms.map((r) => ({ label: r.label, band: r.band, arch: !!r.arch, u1: r.u1, s0: r.s0, s1: r.s1, sc: r.sc, yc: r.yc, door: r.door === null || r.door === undefined || r.band === 'x' ? null : W.S(r.door), inw: r.inw, y1: r.at(1.5) })) }, extra);
   function deckWing(key, o) {
     const b = DECKB[key];
@@ -2595,7 +2693,8 @@ bool ring_inBuilding(float s, float y, float hgt) {
         }
       }
       H.veg.addMany('crops', pts, { zone: Z, scale: 0.55 });
-      const g = new H.MeshBuilder(512), half = rm.depth / 2 - 0.35;
+      // Note: G18: the gantry sweeps the whole bay, so its posts stay out of the wall-plate slab (WALL_FIT.depth) plus the post half width, the plate stand-off and 0.1 m.
+      const g = new H.MeshBuilder(512), half = rm.depth / 2 - (WALL_FIT.depth + 0.12 + 0.25);
       mt(g, 0xf4f6f7, 0.4, 0.3, 0, 3);
       for (const z of [-half, half]) g.box([0, 2.3, z], [0.12, 2.3, 0.12]);
       g.box([0, 4.65, 0], [0.15, 0.12, half + 0.1]);
@@ -2650,7 +2749,9 @@ bool ring_inBuilding(float s, float y, float hgt) {
       } },
       { u0: -10, u1: 20, band: 'b', label: 'SEED VAULT', door: 5, slide: true, glass: 'win', fill: (mb, rm) => {
         const yw = rm.at(rm.depth - 0.16);
-        for (let r = 0; r < 6; r++) for (let q = 0; q < 18; q++) {
+        // Note: G18: racks stop a sign band (plate 0.55 m, margins 0.1 m) below the ceiling, so the vault sign has a clear wall; at most 6 tiers.
+        const tiers = Math.min(6, Math.floor((rm.h - 0.08 - 0.55 - 0.1 - 0.88) / 0.55) + 1);
+        for (let r = 0; r < tiers; r++) for (let q = 0; q < 18; q++) {
           const ss = rm.s0 + 3.95 + q * 1.3, hh = 0.4 + r * 0.55;
           mt(mb, 0xc9ced3, 0.3, 0.8, 0, 2); bx(mb, ss, yw - rm.inw * 0.06, 0.6, 0.06, hh, hh + 0.48);
           mt(mb, 0x2a2e33, 0.5); bx(mb, ss, yw - rm.inw * 0.125, 0.18, 0.005, hh + 0.3, hh + 0.36);
@@ -3756,8 +3857,8 @@ void main() {
       buildDynamics();
       buildDoorLeaves();
       // Note: toolkit for js/37-routes.js (floor lines, labels); palettes and route colours stay the single source in this file.
-      H.ringKit = { text, textW, plateM, signArrow, withArrow, wrapS, mix3, ROUTE_COL, WING_FUNC, SECTOR_PAL, palOfS, SP, SPORT, ROUTE_OPS, REGISTER, sign, consolePlate, stationPlate };
-      H.ring = { stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, shafts, signs: signList, ops2, seats: seatList, lane: { halves: LANE_HALVES, chevGlsl: CHEV_GLSL, stencils: LANE_STENCILS }, robots, jog, get dimLevel() { return dimLevel; } };
+      H.ringKit = { text, textW, plateM, signArrow, withArrow, wrapS, mix3, ROUTE_COL, WING_FUNC, SECTOR_PAL, palOfS, SP, SPORT, ROUTE_OPS, REGISTER, sign, consolePlate, stationPlate, wallLabelCut };
+      H.ring = { stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, shafts, signs: signList, ops2, seats: seatList, lane: { halves: LANE_HALVES, chevGlsl: CHEV_GLSL, chevTerms: CHEV_TERMS, stencils: LANE_STENCILS }, robots, jog, get dimLevel() { return dimLevel; } };
       // Note: X28 seat API for other modules: add({pos (floor point under the seat), Y (facing), h (seat height), w?, both?, front?, label?}) → seat (static seats only; moving cabs need their own attach-based seating).
       H.seats = {
         list: seatList,

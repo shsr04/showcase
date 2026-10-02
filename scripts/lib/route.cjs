@@ -4,6 +4,7 @@ const walk = require('./walk.cjs');
 
 // Note: waypoint tables in (s, y), copied from the removed guided-h1-route-probe.cjs (see git 7f1257b); SPORT is the Home Core portal arc position.
 // Note: Operations hall rows mirror 92-ops-damage.js YF = 15.5 and HALLS = [5.5, 10.5]: hall centre 15.5 + 8.0 = 23.5, hall back wall and door ring-door-11 at 26.0.
+// Warning: guided-hall-sync-check.cjs asserts OPS_ANCHORS and the ops* rows against the real ring (RR-6); a hall change fails there by name, not as a stray leg.
 const OPS_YF = 15.5, OPS_HALLS = [5.5, 10.5];
 const OPS_HALL_Y = OPS_YF + (OPS_HALLS[0] + OPS_HALLS[1]) / 2, OPS_DOOR_Y = OPS_YF + OPS_HALLS[1];
 exports.OPS_ANCHORS = { hallY: OPS_HALL_Y, doorY: OPS_DOOR_Y, roomY: OPS_DOOR_Y + 1.5 };

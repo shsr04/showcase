@@ -142,9 +142,13 @@ window.__halcyonFile = "95-ops-controls.js";
   const LIFT_SPOKES = eqOf('LIFT_CTL').filter((l) => /^transport\.spoke_[a-f]$/.test(l)).map((l) => l.slice(16));
   const TANKS = ['RESERVE', 'RESERVOIR', 'POTABLE', 'GREY', 'CONDENSATE'].filter((t) => eqOf('WTR_TANK').includes('water.' + t.toLowerCase()));
   // Note: G16: one EMERGENCY RELEASE station per face of every gate, generated from the gate table (no gate special-cased); A = low-s face, B = high-s face; fixed pose against the wall beside the main pedestrian leaf (pure geometry, shared with the route check).
-  const GATE_REL_Y = 4.9, GATE_REL_OFF = 0.65;
-  const gatePose = (gi, face) => { const sg = face === 'a' ? -1 : 1; return { s: H.C.GATE_THETA[gi] * H.C.R_FLOOR + sg * GATE_REL_OFF, y: GATE_REL_Y, n: [sg, 0], base: H.C.R_FLOOR }; };
-  const relOfGate = (gi) => safe(() => OPS.world.gate(gi).release, null);
+  // Note: RC-S6: the cabinet stands beside the dP gauge disc, not in front of it: its lateral position clears the disc (20-structure GATE_KIT) by the half width of the header plate (2 x hw + 0.6 m with the one-cell hw 0.2) and a margin.
+  const GATE_REL_OFF = 0.65, GATE_REL_PLATE_HALF = 0.5, GATE_REL_MARGIN = 0.1;
+  const gateKit = () => (H.structure && H.structure.gateKit) || { gaugeY: 4.65, gaugeR: 0.2 };
+  const gateRelY = () => gateKit().gaugeY + gateKit().gaugeR + GATE_REL_PLATE_HALF + GATE_REL_MARGIN;
+  const gatePose = (gi, face) => { const sg = face === 'a' ? -1 : 1; return { s: H.C.GATE_THETA[gi] * H.C.R_FLOOR + sg * GATE_REL_OFF, y: gateRelY(), n: [sg, 0], base: H.C.R_FLOOR }; };
+  // Note: F-OPS-10: the release state is its own throttled view, not part of the collision view world.gate.
+  const relOfGate = (gi) => safe(() => OPS.world.gateRelease(gi), null);
   const GATE_STATIONS = (H.C.GATE_TAGS || []).flatMap((tag, gi) => ['a', 'b'].map((f) => {
     const nm = H.C.GATE_NAMES[gi], id = 'bnd.gate_' + tag + '.release_' + f + '_button';
     // Note: the unit has its own battery: the control and its plate are supplied without the gate circuit (powered: always); lamp steady while a cycle runs, flashing when the battery is depleted, else the G4 feedback lamp.
@@ -153,7 +157,7 @@ window.__halcyonFile = "95-ops-controls.js";
       B(id, 'EMERGENCY|RELEASE', 'Gate ' + nm + ' · emergency release (side ' + f.toUpperCase() + ')', null, 'boundaries', 'red', { guard: true, powered: () => true, lampCol: 'yellow', lamp }),
     ] };
   }));
-  const sciLamp = (s) =>devLamp(s, 'state', (v) => v && v !== 'idle' && v !== 'parked');
+  const sciLamp = (s) => devLamp(s, 'state', (v) => v && v !== 'idle' && v !== 'parked');
   // Note: station = {id, label, anchor (terminal, panel or HAZ station id to stand beside) | anchorZone (walkway fire stations of that compartment), rows, controls (null = empty cell)}; ids agreed in notes/ops-requests.md.
   const STATIONS = [
     { id: 'station.ops', label: 'Operations routine panel', anchor: 'term.ops.main', rows: 2, controls: [
@@ -528,6 +532,12 @@ window.__halcyonFile = "95-ops-controls.js";
     const ds = wrapD(s - b.s), dy = y - b.y, a = ds * b.w[0] + dy * b.w[1], d = ds * b.n[0] + dy * b.n[1];
     return Math.abs(a) < b.hw + m && Math.abs(d) < b.hd + m;
   }
+  // Note: G18: does the cabinet volume (width hw + header, depth HD, floor to topH) cut the rectangle or the 0.6 m in front of any registered wall label, display or panel? Returns its label or null (rule shared with the console placement via H.ringKit.wallLabelCut).
+  function wallLabelWhy(c, base, hw, topH) {
+    const n = c.n, w = [-n[1], n[0]], corners = [];
+    for (const a of [-(hw + 0.3), hw + 0.3]) for (const b of [-(HD + 0.05), HD + 0.05]) for (const h of [0, topH]) corners.push(H.geo.cyl((c.s + w[0] * a + n[0] * b) / R, c.y + w[1] * a + n[1] * b, base - h));
+    return H.ringKit && H.ringKit.wallLabelCut ? H.ringKit.wallLabelCut(corners, base) : null;
+  }
   // Note: returns null when the footprint and its operator zone are free, else the reason (kept in st.dbg for tests).
   function footWhy(c, base, hw) {
     const n = c.n, w = [-n[1], n[0]];
@@ -651,9 +661,11 @@ window.__halcyonFile = "95-ops-controls.js";
     const door = r ? [r.door === null || r.door === undefined ? r.sc : r.door, r.y1 - 1.5 * r.inw + r.inw * 1.4] : null;
     let tries = 0;
     st.dbg = [];
-    for (const c of ordered) {
-      if (tries > 24) break;
-      const why = footWhy(c, base, hw);
+    const topH = PLATE_Y + (st.rows * CELL_H) / 2 + 0.55;
+    // Note: G18: first pass keeps the cabinet and its header clear of wall labels and displays; the second pass drops that rule so no station is ever left unplaced.
+    for (const strict of [true, false]) for (const c of ordered) {
+      if (tries > (strict ? 24 : 48)) break;
+      const why = footWhy(c, base, hw) || (strict && wallLabelWhy(c, base, hw, topH) ? 'wall-label' : null);
       if (why) { if (st.dbg.length < 40) st.dbg.push(why); continue; }
       // Note: a fallback spot on the hall wall keeps 1.05 m beyond its edge clear of the room door centre line (door opening zone).
       if (door && c.far && r && Math.abs(c.y - (r.y1 - 1.5 * r.inw)) < 1.0 && Math.abs(wrapD(c.s - door[0])) < hw + 1.05) { st.dbg.push('door-zone'); continue; }
@@ -664,7 +676,7 @@ window.__halcyonFile = "95-ops-controls.js";
       if (!reach(aStand, stand, base, [box])) { st.dbg.push('reach-anchor'); continue; }
       if (door && !reach(door, aStand, base, [box], 0.36)) { st.dbg.push('reach-door'); continue; }
       placedBoxes.push(box);
-      Object.assign(st, { s: c.s, y: c.y, n: c.n, base, hw, cols, box, pz: PZ });
+      Object.assign(st, { s: c.s, y: c.y, n: c.n, base, hw, cols, box, pz: PZ, wallClear: strict });
       return true;
     }
     if (!quiet) H.warn('ops-controls: no free reachable spot for ' + st.id + ' beside ' + st.anchor);

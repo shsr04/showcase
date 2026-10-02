@@ -1,6 +1,6 @@
 // Note: Simulation regression (no browser): opening t=-299 -> t=2 (E5 cautions), +1 h, +12 h jump, save, restore, +60 s, no boot errors.
 // Usage: node scripts/guided-regress-check.cjs [--seeds 731,4242]   (or env REGRESS_SEEDS=731,4242)
-// Note: DEFAULT is ONE seed (731, about 100 s). The second seed 4242 is opt-in via --seeds 731,4242 or REGRESS_SEEDS; two seeds take over 240 s.
+// Note: DEFAULT is ONE seed (731, about 48 s measured in Thread 014 on a shared machine). The second seed 4242 is opt-in via --seeds 731,4242 or REGRESS_SEEDS; each added seed costs about the same again.
 const path = require('node:path');
 const vm = require('node:vm');
 const { createSimulation } = require(path.resolve(__dirname, 'lib/simulation.cjs'));

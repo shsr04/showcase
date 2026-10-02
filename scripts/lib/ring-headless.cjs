@@ -26,6 +26,7 @@ function stub(name) {
   });
 }
 
+// Note: opts.patch(file, source) -> source lets a check load a deliberately mutated tree (mutant proofs); omitted in normal runs.
 async function loadRing(opts = {}) {
   const log = opts.log || (() => {});
   const sandbox = {
@@ -39,7 +40,7 @@ async function loadRing(opts = {}) {
   sandbox.document = stub('document');
   vm.createContext(sandbox);
   for (const f of FILES) {
-    try { vm.runInContext(fs.readFileSync(path.join(DIR, f), 'utf8'), sandbox, { filename: f }); } catch (e) { log('LOAD FAIL ' + f + ': ' + String(e.message).slice(0, 200)); }
+    try { vm.runInContext(opts.patch ? opts.patch(f, fs.readFileSync(path.join(DIR, f), 'utf8')) : fs.readFileSync(path.join(DIR, f), 'utf8'), sandbox, { filename: f }); } catch (e) { log('LOAD FAIL ' + f + ': ' + String(e.message).slice(0, 200)); }
   }
   const H = sandbox.H;
   if (!H) throw new Error('H namespace missing after load');
