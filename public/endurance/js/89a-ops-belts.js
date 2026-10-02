@@ -293,10 +293,10 @@ window.__halcyonFile = "89a-ops-belts.js";
       if (m.supply) U.raised.supply = false;
       if (m.jam && !U.raised.trip) { U.raised.trip = true; O.diag.raise({ code: 'E-BLT-0101', device: U.id, detail: 'belt jammed, condition ' + (100 * m.cond).toFixed(0) + ' %' }); }
       if (!m.jam) U.raised.trip = false;
-      // Note: demand: standby control power when stopped, idle fraction plus quadratic in speed when running.
+      // Note: demand: none when stopped (idle belts add no load, C-001 AC3: the opening plant is unchanged), idle fraction plus quadratic in speed when running.
       const f = m.v / U.nominal;
       m.load = m.v > 0 ? B.idleFraction + (1 - B.idleFraction) * f * f : 0;
-      if (U.power && has(U.power, 'setDemand')) { try { U.power.setDemand(m.v > 0 ? U.kW * m.load : 0.02); } catch (e) { /* Note: demand is advisory. */ } }
+      if (U.power && has(U.power, 'setDemand')) { try { U.power.setDemand(m.v > 0 ? U.kW * m.load : 0); } catch (e) { /* Note: demand is advisory. */ } }
     }
   }
   function processTick(dt) {
@@ -445,7 +445,7 @@ window.__halcyonFile = "89a-ops-belts.js";
     if (!P || typeof P.install !== 'function') return;
     const by = 'installation record (belt commissioning, C-031)';
     const inst = (id, text) => {
-      try { const r = P.install({ id, name: id, host: 'ctl.transport', subsystem: 'transport', rev: 1, by, text }); if (r && r.ok === false) H.warn('ops-belts: install ' + id + ' failed'); } catch (e) { H.warn('ops-belts: install ' + id + ': ' + e.message); }
+      try { const r = P.install({ id, name: id, host: 'ctl.transport', subsystem: 'transport', rev: 1, by, late: true, text }); if (r && r.ok === false) H.warn('ops-belts: install ' + id + ' failed'); } catch (e) { H.warn('ops-belts: install ' + id + ': ' + e.message); }
     };
     inst('belt_service_select', serviceSrc());
     inst('belt_start', startSrc('belt_start', 'start'));

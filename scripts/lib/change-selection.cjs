@@ -13,9 +13,17 @@ const MODULES = {
   '81-ops-core.js': ['route', 'h0', 'watch', 'blind'], '82-ops-lang.js': ['route', 'h0', 'blind'], '83-ops-plant.js': ['route', 'h0', 'watch', 'blind'], '84-ops-services.js': ['route', 'h0', 'watch', 'blind'],
   '85-ops-flight.js': ['route', 'h0', 'blind'], '86-ops-content.js': ['route', 'h0', 'blind'], '87-ops-ui.js': ['route', 'h0', 'blind'], '88-ops-save.js': ['route', 'h0'], '89-ops-bind.js': ['route', 'h0', 'watch', 'geometry', 'blind'], '89a-ops-belts.js': ['route', 'h0', 'watch', 'geometry', 'blind'],
   '90-ops-cw.js': ['route', 'h0', 'blind'], '91-ops-fx.js': ['route', 'h0', 'blind'], '92-ops-damage.js': ['route', 'h0', 'watch', 'blind'], '93-ops-dmgfx.js': ['route', 'h0', 'blind'], '94-ops-campaign.js': ['route', 'h0', 'blind'], '95-ops-controls.js': ['route', 'h0', 'blind'], '95a-ops-tablet.js': ['route', 'h0', 'blind'], '87e-ops-tablet-ui.js': ['route', 'h0', 'blind'],
+  '87c-ops-grid.js': ['route', 'h0', 'blind'], '87h-ops-deps.js': ['route', 'h0', 'blind'],
+  // Note: older parts and worker/boot glue were unlisted (every probe by default); named here so the coverage check can require an owner for every product file.
+  '37-routes.js': ALL, '86a-ops-docs.js': ALL, '87a-ops-progui.js': ALL, '87b-ops-faults.js': ALL, '87d-ops-docview.js': ALL, '87t-ops-thermal-view.js': ALL, '87w-ops-work.js': ALL,
+  'app-bootstrap.js': ALL, 'app-finish.js': ALL, 'sim-worker.js': ALL, 'sim-worker-runtime.js': ALL, 'worker-manifest.js': ALL, 'worker-preamble.js': ALL,
   '96-ops-sim-host.js': ['route', 'h0', 'watch', 'geometry', 'blind'], 'sim-worker': ['route', 'h0', 'watch', 'geometry', 'blind'], 'page': ['h0', 'route', 'blind'],
 };
 
+// Note: names of product parts (js file basenames and 'page') with no owning probe group in the table; an unlisted part would silently map to every probe.
+function unowned(names, modules = MODULES) {
+  return names.filter(name => { const groups = modules[name]; return !Array.isArray(groups) || groups.length === 0 || !groups.every(g => ALL.includes(g)); });
+}
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
 // Note: splits the bundle into its embedded modules, the worker runtime and the remaining page (markup, styles, boot glue).
 function bundleParts(file, text) {
@@ -44,4 +52,4 @@ function referenceParts(file, html, readReference) {
   }
   return parts;
 }
-module.exports = { bundleParts, referenceParts, MODULES, ALL, sha };
+module.exports = { bundleParts, referenceParts, unowned, MODULES, ALL, sha };

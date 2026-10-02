@@ -262,12 +262,38 @@ async function suite(dir, label, quiet, opts = {}) {
   } finally { for (const s of sims) s.close(); }
 }
 
+// Note: the former lifts' namespace constants (central lift CLIFT_*, SPOKE_LIFT, cab size, garden radius) are taken from the OLD 00-namespace.js as text and evaluated in a bare context, so the old file never runs against the current tree.
+const FORMER_LIFT_KEYS = /^(CLIFT_\w+|SPOKE_LIFT|CAB_R|CAB_H|GARDEN_RHO0)$/;
+function formerLiftConstants(text) {
+  const lines = text.split('\n'), lit = [], der = [];
+  for (const ln of lines) {
+    const a = /^ {4}(\w+): (.+?),?\s*$/.exec(ln);
+    if (a && FORMER_LIFT_KEYS.test(a[1])) lit.push(a[1] + ': ' + a[2] + ',');
+    const b = /^ {2}(?:C\.CLIFT_\w+ = .+;|const halfAng = .+;)\s*$/.exec(ln);
+    if (b) der.push(ln.trim());
+  }
+  const dm = /\bDEG = Math\.PI \/ 180\b/.exec(text);
+  if (!dm) throw new Error('old 00-namespace.js: DEG definition not found');
+  const names = lit.map((l) => l.split(':')[0]).concat(der.filter((l) => l.startsWith('C.')).map((l) => l.slice(2, l.indexOf(' '))));
+  const code = 'const DEG = Math.PI / 180; const C = {' + lit.join('\n') + '};\n' + der.join('\n') + '\nJSON.stringify(' + JSON.stringify(names) + '.map((k) => [k, C[k]]))';
+  return { names, values: JSON.parse(vm.runInNewContext(code, {}, { timeout: 2000 })) };
+}
+
+// Note: the tree's side runs only the self-contained `H.C = (() => {...})();` block of the given directory's namespace file in a bare context (fast; used for the namespace mutants too).
+function namespaceDiff(nsOld, dir) {
+  const H = {};
+  const t = fs.readFileSync(path.join(dir, '00-namespace.js'), 'utf8'), i = t.indexOf('H.C = (() => {'), j = t.indexOf('\n})();', i);
+  if (i < 0 || j < 0) throw new Error('00-namespace.js: the H.C block was not found');
+  vm.runInNewContext(t.slice(i, j + 6), { H }, { timeout: 2000 });
+  return nsOld.values.filter(([k, v]) => JSON.stringify(H.C[k]) !== JSON.stringify(v)).map(([k, v]) => k + ': old ' + JSON.stringify(v) + ' tree ' + JSON.stringify(H.C[k]));
+}
+
 // Note: baseline equivalence: spoke, central and pod programs, equipment and controls must be byte-identical to the pre-level-lift commit BASE_COMMIT.
 // Note: a failed git lookup or a baseline that already contains the level lifts is a FAIL, never a skip.
 async function baseline(dirNew, quiet, baseRef = BASE_COMMIT) {
   const R = [];
   const ok = (name, cond, detail) => { R.push({ name, pass: !!cond, detail }); if (!quiet) console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); };
-  let dirOld = null;
+  let dirOld = null, nsOld = null;
   try {
     dirOld = fs.mkdtempSync(path.join(os.tmpdir(), 'level-lift-base-'));
     fs.cpSync(REAL, dirOld, { recursive: true });
@@ -282,6 +308,9 @@ async function baseline(dirNew, quiet, baseRef = BASE_COMMIT) {
     }
     const old = texts['89-ops-bind.js'].toString(), cur = fs.readFileSync(path.join(REAL, '89-ops-bind.js'), 'utf8');
     ok(`baseline source (${baseRef}) predates the level lifts and differs from the tree`, !LEVEL_KIND.test(old) && old !== cur, { hasLevel: LEVEL_KIND.test(old), same: old === cur });
+    const nsText = cp.execFileSync('git', ['-C', repo, 'show', baseRef + ':' + path.relative(top, path.join(REAL, '00-namespace.js'))], { maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+    nsOld = formerLiftConstants(nsText);
+    ok(`baseline namespace (${baseRef}) predates C.LEVEL_LIFTS and yields the former lift constants (${nsOld.names.length} keys, need >= 12)`, nsOld.names.length >= 12 && !/\bLEVEL_LIFTS\b/.test(nsText), nsOld.names);
   } catch (e) { ok(`baseline source ${baseRef} available from git (git show failed: ${String(e.message || e).split('\n')[0]})`, false, null); if (dirOld) fs.rmSync(dirOld, { recursive: true, force: true }); return R; }
   if (R.some((r) => !r.pass)) { fs.rmSync(dirOld, { recursive: true, force: true }); return R; }
   const dump = async (dir) => {
@@ -295,7 +324,7 @@ async function baseline(dirNew, quiet, baseRef = BASE_COMMIT) {
         const eq = H.ops.equip.list((e) => /^transport\\./.test(e.id) && old(e.id)).map((e) => [e.id, e.label, e.kind, e.groups, e.programs, e.location, e.interfaces]);
         const ctl = H.ops.controls.list().filter((c) => /^transport\\./.test(c.id) && old(c.id)).map((c) => [c.id, c.label, c.room, c.area, c.bus]);
         const lifts = H.opsBind.lifts.slice(0, 8).map((L) => [L.id, L.m.P, L.m.D, L.stopList]);
-        return { progs, eq, ctl, lifts };
+        return { progs, eq, ctl, lifts, levelRows: H.C.LEVEL_LIFTS.map((r) => r.id) };
       })()`);
     } finally { sim.close(); }
   };
@@ -305,6 +334,10 @@ async function baseline(dirNew, quiet, baseRef = BASE_COMMIT) {
     ok(`baseline: ${a.eq.length} former transport equipment rows identical`, a.eq.length > 10 && JSON.stringify(a.eq) === JSON.stringify(b.eq), { a: a.eq.length, b: b.eq.length });
     ok(`baseline: ${a.ctl.length} former lift controls identical`, a.ctl.length > 20 && JSON.stringify(a.ctl) === JSON.stringify(b.ctl), { a: a.ctl.length, b: b.ctl.length });
     ok('baseline: machine data and stop lists of the eight former lifts identical', JSON.stringify(a.lifts) === JSON.stringify(b.lifts), '');
+    // Note: the old values come from the old file's text; every former constant must still exist in the tree with the identical value (arrays and objects compared as JSON).
+    const diff = namespaceDiff(nsOld, dirNew);
+    ok(`baseline: ${nsOld.values.length} namespace constants of the former lifts (CLIFT_*, SPOKE_LIFT, CAB_*, GARDEN_RHO0) equal the old commit's text`, !diff.length, diff);
+    ok(`baseline: C.LEVEL_LIFTS rows are additive (${b.levelRows.length} rows, none among the former lift constants)`, b.levelRows.length === 5 && !nsOld.names.some((k) => /LEVEL/.test(k)), b.levelRows);
   } finally { fs.rmSync(dirOld, { recursive: true, force: true }); }
   return R;
 }
@@ -336,6 +369,20 @@ async function baselineMutants() {
     const f = (await baseline(REAL, true, ref)).filter((x) => !x.pass);
     console.log((f.length ? 'PASS ' : 'FAIL ') + `mutant killed: ${name} (${f.length} check(s) failed${f[0] ? ', e.g. "' + f[0].name + '"' : ''})`);
     if (!f.length) bad++;
+  }
+  const nsOldMut = formerLiftConstants(cp.execFileSync('git', ['-C', path.resolve(__dirname, '..'), 'show', BASE_COMMIT + ':public/endurance/js/00-namespace.js'], { maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] }).toString());
+  // Note: namespace mutants: one changed former-lift constant in the tree must fail the namespace comparison itself (not only a derived check).
+  for (const [name, from, to] of [['SPOKE_LIFT.vmax 20 -> 21', 'SPOKE_LIFT: { vmax: 20,', 'SPOKE_LIFT: { vmax: 21,'], ['CLIFT_RIDE.vmax 8 -> 9', 'CLIFT_RIDE: { vmax: 8,', 'CLIFT_RIDE: { vmax: 9,'], ['CLIFT_OFFSET 16 -> 17 (derived chord moves)', 'CLIFT_OFFSET: 16,', 'CLIFT_OFFSET: 17,'], ['C.CLIFT_HALF derivation changed', 'C.CLIFT_HALF = Math.sqrt(', 'C.CLIFT_HALF = 1 + Math.sqrt(']]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'level-lift-nsmut-'));
+    try {
+      fs.cpSync(REAL, dir, { recursive: true });
+      const nsFile = path.join(dir, '00-namespace.js'), t = fs.readFileSync(nsFile, 'utf8');
+      if (!t.includes(from)) throw new Error('namespace mutant edit not found: ' + from);
+      fs.writeFileSync(nsFile, t.replace(from, to));
+      const diff = namespaceDiff(nsOldMut, dir);
+      console.log((diff.length ? 'PASS ' : 'FAIL ') + `mutant killed: namespace ${name} (${diff.length ? 'namespace comparison reports ' + diff[0] : 'namespace comparison did not fail'})`);
+      if (!diff.length) bad++;
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
   return bad;
 }

@@ -694,6 +694,9 @@ H.ops = (() => {
   let evSeq = 0, evDepth = 0;
   const EV_KEEP = 600;
   const subKey = (src, ev) => src + '|' + ev;
+  // Note: source → its subscription keys in insertion order, so subscribers(src, '*') does not walk every key (programming UI: one call per control).
+  const evSrcKeys = new Map();
+  const evDropKey = (k, src) => { evSubs.delete(k); const set = evSrcKeys.get(src); if (set) { set.delete(k); if (!set.size) evSrcKeys.delete(src); } };
   const subMeta = (s) => { const o = {}; for (const k of Object.keys(s)) if (k !== 'handler') o[k] = s[k]; return o; };
   function eventDecl(src, name) {
     const dev = equip.get(src);
@@ -714,20 +717,20 @@ H.ops = (() => {
       const s = Object.assign({ id: 'SUB-' + src + '|' + event + '|' + (evSubs.size + 1), kind: 'native', order: 50 }, meta || {}, { source: src, event, handler });
       ops.events.unsubscribe(s.id);
       const k = subKey(src, event);
-      if (!evSubs.has(k)) evSubs.set(k, []);
+      if (!evSubs.has(k)) { evSubs.set(k, []); if (!evSrcKeys.has(src)) evSrcKeys.set(src, new Set()); evSrcKeys.get(src).add(k); }
       const l = evSubs.get(k);
       l.push(s);
       l.sort((a, b) => a.order - b.order);
       return () => ops.events.unsubscribe(s.id);
     },
     unsubscribe(id) {
-      for (const [k, l] of evSubs) { const i = l.findIndex((s) => s.id === id); if (i >= 0) { l.splice(i, 1); if (!l.length) evSubs.delete(k); return true; } }
+      for (const [k, l] of evSubs) { const i = l.findIndex((s) => s.id === id); if (i >= 0) { const [rm] = l.splice(i, 1); if (!l.length) evDropKey(k, rm.source); return true; } }
       return false;
     },
     // Note: removes every subscription whose meta matches (e.g. {program: id} when a revision retires its bindings); returns the count.
     unsubscribeWhere(match) {
       let n = 0;
-      for (const [k, l] of [...evSubs]) { for (let i = l.length - 1; i >= 0; i--) if (Object.entries(match).every(([mk, mv]) => l[i][mk] === mv)) { l.splice(i, 1); n++; } if (!l.length) evSubs.delete(k); }
+      for (const [k, l] of [...evSubs]) { const src0 = l.length ? l[0].source : null; for (let i = l.length - 1; i >= 0; i--) if (Object.entries(match).every(([mk, mv]) => l[i][mk] === mv)) { l.splice(i, 1); n++; } if (!l.length) evDropKey(k, src0); }
       return n;
     },
     // Note: installed receivers of (source, event), exact first, then source-wide and event-wide wildcards ('*'); metadata only.
@@ -735,7 +738,7 @@ H.ops = (() => {
       if (!event) event = '*';
       const out = [];
       for (const k of [subKey(src, event), subKey(src, '*'), subKey('*', event), subKey('*', '*')]) for (const s of evSubs.get(k) || []) if (!out.includes(s)) out.push(s);
-      if (event === '*') for (const [k, l] of evSubs) if (k.startsWith(src + '|')) for (const s of l) if (!out.includes(s)) out.push(s);
+      if (event === '*') for (const k of evSrcKeys.get(src) || []) for (const s of evSubs.get(k) || []) if (!out.includes(s)) out.push(s);
       return out.map(subMeta);
     },
     all: () => [...evSubs.values()].flat().map(subMeta),

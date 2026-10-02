@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Note: no-browser walk proof for the physical below-deck level lifts (61-level-lifts.js). Usage: node scripts/guided-level-lift-walk-check.cjs [--json] [--mutate=hole|opendoor|norestore|nocall|nolabels|oldground]. Exit 0 = all PASS, 1 = any FAIL.
+// Note: no-browser walk proof for the physical below-deck level lifts (61-level-lifts.js). Usage: node scripts/guided-level-lift-walk-check.cjs [--json] [--mutate=hole|opendoor|norestore|nocall|nolabels|oldground [--full]]. Exit 0 = all PASS, 1 = any FAIL (a mutant: killed in its target groups), 3 = time budget exceeded or mutant not killed in its target groups, 2 = bad usage/crash.
 // Note: the real geometry, ops plant and 08-physics capsule run headless (scripts/lib/walkgrid.cjs); cars are posed from the real lift machine, which this check sets directly (hold()) for deterministic stops.
 // Warning: evidence class is simulation + geometric; no render, no browser. The ride (A5) uses the real controller via the cab button.
 // Attention: --mutate=hole removes the 'level-lift-cars' ground and must FAIL; --mutate=opendoor forces the level door collider open and must FAIL A3; --mutate=norestore drops the car re-pose on load and must FAIL A7; --mutate=nocall drops the docked-landing call memory and must FAIL A8; --mutate=nolabels drops the cab stencil text and must FAIL A9; --mutate=oldground restores the old teleport (no attach id, the ring deck wins near the shaft) and must FAIL A7 within the first and last 0.6 m.
@@ -10,6 +10,12 @@ const JSON_OUT = process.argv.includes('--json');
 const MUTATE = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
 // Note: an unknown mutant name must not run unmutated and pass (F-routes-9).
 if (MUTATE && !['hole', 'opendoor', 'norestore', 'nocall', 'nolabels', 'oldground'].includes(MUTATE)) { console.error('unknown --mutate=' + MUTATE); process.exit(2); }
+// Note: a mutant runs only the assertion groups it must kill (target groups), and must fail in one of them: hole (no ground) A2 grid + A4 level landing + A5 ride; the others as named in the Attention line. --full runs every group under the mutant (about as long as the plain run).
+const TARGET = { hole: ['A2', 'A4', 'A5'], opendoor: ['A3'], norestore: ['A7'], nocall: ['A8'], nolabels: ['A9'], oldground: ['A7'] };
+const FULL = process.argv.includes('--full');
+const on = (g) => !MUTATE || FULL || TARGET[MUTATE].includes(g);
+// Note: wall-time budget (WALK_BUDGET_S, default 170 s plain or 90 s mutant); an overrun exits 3 with a message, never a silent runner kill.
+const BUDGET_MS = (Number(process.env.WALK_BUDGET_S) || (MUTATE && !FULL ? 90 : 170)) * 1000;
 const T0 = Date.now();
 const results = [];
 const record = (id, title, pass, detail = []) => results.push({ id, title, pass: !!pass, detail });
@@ -32,7 +38,10 @@ async function main() {
   // ---------------------------------------------------------------- machine fixtures
   let hold = null;
   const origFrame = W.frame.bind(W);
-  W.frame = (dt, fwd) => { if (hold) hold(); origFrame(dt, fwd); };
+  W.frame = (dt, fwd) => {
+    if (Date.now() - T0 > BUDGET_MS) { console.log('BUDGET exceeded: ' + ((Date.now() - T0) / 1000).toFixed(0) + ' s > ' + BUDGET_MS / 1000 + ' s after ' + (results.length ? results[results.length - 1].id : 'boot') + (MUTATE ? ' (mutant ' + MUTATE + ' did not finish its target groups ' + TARGET[MUTATE].join(',') + ')' : '') + '; not a verdict'); process.exit(3); }
+    if (hold) hold(); origFrame(dt, fwd);
+  };
   const mach = (k) => H.opsBind.lift.get(k);
   // Note: car parked at 'deck'|'level'; landing doors per-end open flags; car door open flag.
   function park(k, at, o = {}) {
@@ -58,7 +67,7 @@ async function main() {
   const nearCab = (sh, rho) => { const c = W.cur(); return Math.abs(W.wrap(c.s - sh.sCab)) < 0.5 && Math.abs(c.y - sh.yc) < 0.5 && Math.abs(c.rho - rho) < 0.3; };
 
   // ---------------------------------------------------------------- A1 deck landing -> cab
-  for (const { row, key, sh } of rows) {
+  if (on('A1')) for (const { row, key, sh } of rows) {
     hold = park(key, 'deck');
     const r = legWalk(sh.stand.deck, cabPt(sh, R));
     const ins = insideOf(key), ok = r.ok && ins && nearCab(sh, R) && P.grounded;
@@ -66,7 +75,7 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- A2 grid scan (0.1 m cells), car at deck and car at level
-  for (const { row, key, sh } of rows) {
+  if (on('A2')) for (const { row, key, sh } of rows) {
     const bad = [];
     const cells = (s0, s1, y0, y1) => { const out = []; for (let s = s0; s <= s1 + 1e-9; s += 0.1) for (let y = y0; y <= y1 + 1e-9; y += 0.1) out.push({ s, y }); return out; };
     for (const at of ['deck', 'level']) {
@@ -122,7 +131,7 @@ async function main() {
     tr.end = W.cur();
     return tr;
   };
-  for (const { row, key, sh } of rows) {
+  if (on('A3')) for (const { row, key, sh } of rows) {
     const bad = [];
     const scen = [
       { name: 'deck door closed, car at level', end: 'deck', at: 'level', o: { car: 0, deck: 0, hub: 0 }, from: sh.stand.deck, rho: R },
@@ -150,7 +159,7 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- A4 level landing: stair foot -> cab and back
-  for (const { row, key, sh } of rows) {
+  if (on('A4')) for (const { row, key, sh } of rows) {
     hold = park(key, 'level');
     const bad = [];
     // Note: the level floor along the centre line from the stair foot (u 9) to the cab centre has ground at every 0.1 m with steps <= 0.2 m.
@@ -170,7 +179,7 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- A5 ride deck -> level with the real controller, then out
-  for (const { row, key, sh } of rows) {
+  if (on('A5')) for (const { row, key, sh } of rows) {
     const bad = [];
     const L = mach(key);
     hold = park(key, 'deck'); hold();
@@ -208,7 +217,7 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- A6 stairs and pit still valid
-  for (const { row, key, sh } of rows) {
+  if (on('A6')) for (const { row, key, sh } of rows) {
     hold = park(key, 'deck', { car: 0, deck: 0, hub: 0 });
     const from = { s: sh.sP - 9.4, y: sh.yc, rho: R }, to = { s: sh.sP + 12, y: sh.yc, rho: RL };
     const r = legWalk(from, to, { plan: { goalRho: RL, tol: 0.5 } });
@@ -220,7 +229,7 @@ async function main() {
   // ---------------------------------------------------------------- A7 RR-1: save at ride progress p (both directions, whole ride incl. first and last EDGE m), restore, rider resumes aboard the moving car
   // Note: save points per ride as distance travelled: the first and last EDGE m (C-033 AC4, E-035) plus the middle; same table for all lifts and both directions.
   const EDGE = 0.6, SAVE_P = [0.05, 0.2, 0.4, 0.55, null, D - 0.55, D - 0.4, D - 0.2, D - 0.05].map((p) => (p === null ? D / 2 : p));
-  for (const { row, key, sh } of rows) {
+  if (on('A7')) for (const { row, key, sh } of rows) {
     const bad = [], L = mach(key), aid = 'platform-level-' + row.id;
     let n = 0;
     for (const dir of ['down', 'up']) {
@@ -274,7 +283,7 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- A8 RC-S8: a call at the docked landing opens the doors for a caller who is not yet in the presence zone
-  for (const { row, key, sh } of rows) {
+  if (on('A8')) for (const { row, key, sh } of rows) {
     const bad = [], L = mach(key);
     for (const end of ['deck', 'level']) {
       hold = null;
@@ -294,7 +303,7 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- A9 RC-S10: the cab interior is lit and labelled (source data: the cab mesh drawn into a recording builder; no render)
-  {
+  if (on('A9')) {
     const bad = [], seen = { boxes: [], quads: [], texts: [] };
     class Rec {
       constructor() { this.m = null; this.c = 0; }
@@ -321,7 +330,7 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- A10 RR-8: the call station plates are published for the wall-label overlap audit
-  {
+  if (on('A10')) {
     const bad = [], sg = H.levelLifts.signage();
     if (sg.length !== 2 * rows.length) bad.push('signage entries ' + sg.length + ' vs ' + 2 * rows.length);
     for (const e of sg) {
@@ -334,9 +343,10 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- report
-  if (H.errors.length > W.errorsBefore) record('A0.errors', 'no runtime errors during the walks', false, H.errors.slice(W.errorsBefore, W.errorsBefore + 5).map(String));
-  else record('A0.errors', 'no runtime errors during the walks', true);
+  if (!MUTATE || FULL) record('A0.errors', 'no runtime errors during the walks', H.errors.length <= W.errorsBefore, H.errors.slice(W.errorsBefore, W.errorsBefore + 5).map(String));
   const failed = results.filter((r) => !r.pass);
+  // Note: a mutant is killed only by a failure inside its target groups; anything else is a wrong-reason or no kill (exit 3), never exit 1.
+  const killedRight = !MUTATE || FULL || failed.some((r) => TARGET[MUTATE].some((g) => r.id === g || r.id.startsWith(g + '.')));
   if (JSON_OUT) {
     process.stdout.write(JSON.stringify({ pass: !failed.length, mutate: MUTATE || null, ms: Date.now() - T0, bootErrors: bootErr, results }, null, 1) + '\n');
   } else {
@@ -348,6 +358,7 @@ async function main() {
     }
     console.log('\n' + (failed.length ? 'FAILED ' + failed.length + ' of ' + results.length + ' assertions' : 'ALL ' + results.length + ' assertions passed') + ' in ' + ((Date.now() - T0) / 1000).toFixed(1) + ' s');
   }
+  if (MUTATE && !killedRight) { console.log('MUTANT NOT KILLED in its target groups ' + TARGET[MUTATE].join(',') + ' (' + failed.length + ' other failure(s))'); process.exit(3); }
   process.exit(failed.length ? 1 : 0);
 }
 

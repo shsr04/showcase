@@ -23,7 +23,10 @@ const DIR = __dirname;
 // Note: cost = seconds of one measured wall-clock run (WSL2, shared machine; the only cost source); null = never measured. fast = member of the quick set. env = extra environment of the run.
 const MANIFEST = [
   { id: 'exploration', file: 'guided-exploration-check.cjs', cost: 0.3, cls: 'static/source', fast: true },
-  { id: 'change-selection', file: 'guided-change-selection-check.cjs', cost: 0.2, cls: 'static/source', fast: true },
+  { id: 'change-selection', file: 'guided-change-selection-check.cjs', cost: 0.5, cls: 'static/source', fast: true },
+  { id: 'change-selection-mutant-drop', file: 'guided-change-selection-check.cjs', args: ['--mutate=drop'], expect: 'fail', cost: 1, cls: 'static/source (mutant: drop)' },
+  { id: 'change-selection-mutant-empty', file: 'guided-change-selection-check.cjs', args: ['--mutate=empty'], expect: 'fail', cost: 1, cls: 'static/source (mutant: empty)' },
+  { id: 'change-selection-mutant-badgroup', file: 'guided-change-selection-check.cjs', args: ['--mutate=badgroup'], expect: 'fail', cost: 1, cls: 'static/source (mutant: badgroup)' },
   { id: 'typography', file: 'guided-typography-check.cjs', cost: 1, cls: 'static/source', fast: true },
   { id: 'typography-selftest', file: 'guided-typography-check.cjs', args: ['--self-test'], cost: 10, cls: 'static/source (mutants)' },
   { id: 'typography-mutant-family', file: 'guided-typography-check.cjs', args: ['--mutate=family'], expect: 'fail', cost: 1, cls: 'static/source (mutant)', fast: true },
@@ -66,21 +69,25 @@ const MANIFEST = [
   { id: 'tablet-mutants', file: 'guided-tablet-check.cjs', args: ['--mutate=all'], cost: 13, cls: 'candidate-simulation (24 mutants, one per guard; exit 0 only when every one is killed)' },
   { id: 'docs', file: 'guided-docs-check.cjs', cost: 0.5, cls: 'candidate-simulation', fast: true },
   { id: 'worker-views', file: 'guided-worker-views-check.cjs', cost: 16, cls: 'candidate-simulation', fast: true },
-  { id: 'programming-ui', file: 'guided-programming-ui-check.cjs', cost: 9, cls: 'candidate-simulation', fast: true },
+  { id: 'programming-ui', file: 'guided-programming-ui-check.cjs', cost: 10, cls: 'candidate-simulation' },
+  { id: 'lang-scale', file: 'guided-lang-scale-check.cjs', cost: 1, cls: 'candidate-simulation' },
+  { id: 'lang-scale-mutant-lang', file: 'guided-lang-scale-check.cjs', env: { LANGSCALE_MUTANT: 'lang' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)' },
+  { id: 'lang-scale-mutant-bus', file: 'guided-lang-scale-check.cjs', env: { LANGSCALE_MUTANT: 'bus' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)' },
+  { id: 'lang-scale-mutant-all', file: 'guided-lang-scale-check.cjs', env: { LANGSCALE_MUTANT: '1' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)' },
   { id: 'stores', file: 'guided-stores-check.cjs', cost: 4, cls: 'candidate-simulation', fast: true },
   { id: 'thermal', file: 'guided-thermal-check.cjs', cost: 12, cls: 'candidate-simulation', fast: true },
   { id: 'work', file: 'guided-work-check.cjs', cost: 11, cls: 'candidate-simulation', fast: true },
   { id: 'supply-cause', file: 'guided-supply-cause-check.cjs', cost: 3, cls: 'candidate-simulation', fast: true },
   { id: 'level-lift-views', file: 'guided-level-lift-views-check.cjs', cost: 1, cls: 'candidate-simulation', fast: true },
-  { id: 'level-lift', file: 'guided-level-lift-check.cjs', cost: 50, cls: 'candidate-simulation' },
+  { id: 'level-lift', file: 'guided-level-lift-check.cjs', cost: 61, cls: 'candidate-simulation' },
   { id: 'level-lift-baseline', file: 'guided-level-lift-check.cjs', args: ['--baseline-only'], cost: 2, cls: 'candidate-simulation (C-033 baseline equivalence, with its mutants)', fast: true },
-  { id: 'level-lift-walk', file: 'guided-level-lift-walk-check.cjs', cost: 25, cls: 'geometry/grid proof' },
-  { id: 'level-lift-walk-mutant-hole', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=hole'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (mutant)' },
-  { id: 'level-lift-walk-mutant-opendoor', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=opendoor'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (mutant)' },
-  { id: 'level-lift-walk-mutant-norestore', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=norestore'], expect: 'fail', cost: 25, cls: 'geometry/grid proof (mutant)' },
-  { id: 'level-lift-walk-mutant-nocall', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=nocall'], expect: 'fail', cost: 25, cls: 'geometry/grid proof (mutant)' },
-  { id: 'level-lift-walk-mutant-nolabels', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=nolabels'], expect: 'fail', cost: 25, cls: 'geometry/grid proof (mutant)' },
-  { id: 'level-lift-walk-mutant-oldground', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=oldground'], expect: 'fail', cost: 25, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk', file: 'guided-level-lift-walk-check.cjs', cost: 39, cls: 'geometry/grid proof' },
+  { id: 'level-lift-walk-mutant-hole', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=hole'], expect: 'fail', cost: 22, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk-mutant-opendoor', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=opendoor'], expect: 'fail', cost: 9, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk-mutant-norestore', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=norestore'], expect: 'fail', cost: 30, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk-mutant-nocall', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=nocall'], expect: 'fail', cost: 18, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk-mutant-nolabels', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=nolabels'], expect: 'fail', cost: 8, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk-mutant-oldground', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=oldground'], expect: 'fail', cost: 38, cls: 'geometry/grid proof (mutant)' },
   { id: 'breaker-links', file: 'guided-breaker-links-check.cjs', cost: 340, cls: 'candidate-simulation (E-025, with mutant)' },
   { id: 'wall-label', file: 'guided-wall-label-check.cjs', args: ['--all'], cost: 76, cls: 'source/geometry (G18/H15/A59 audit, all mounts: wall, board, beam, post)' },
   { id: 'wall-label-mutant-resolver-off', file: 'guided-wall-label-check.cjs', args: ['--mutant=resolver-off'], expect: 'fail', cost: 30, cls: 'source/geometry (mutant: A59 wall resolver off)' },
@@ -94,8 +101,8 @@ const MANIFEST = [
   { id: 'hall-sync', file: 'guided-hall-sync-check.cjs', cost: 33, cls: 'geometry (headless ship)' },
   { id: 'label-overlap', file: 'guided-label-overlap-check.cjs', cost: 32, cls: 'source/geometry' },
   { id: 'arch-walk', file: 'guided-arch-walk-check.cjs', cost: 30, cls: 'geometry/grid proof' },
-  { id: 'service-groups', file: 'guided-service-groups-check.cjs', cost: 28, cls: 'geometry/grid proof' },
-  { id: 'regress', file: 'guided-regress-check.cjs', cost: 41, cls: 'candidate-simulation (one seed)' },
+  { id: 'service-groups', file: 'guided-service-groups-check.cjs', cost: 35, cls: 'geometry/grid proof' },
+  { id: 'regress', file: 'guided-regress-check.cjs', cost: 60, cls: 'candidate-simulation (one seed)' },
   { id: 'regress-2seeds', file: 'guided-regress-check.cjs', args: ['--seeds', '731,4242'], cost: 82, cls: 'candidate-simulation (two seeds)', optIn: true },
   { id: 'routes', file: 'guided-routes-check.cjs', cost: 183, cls: 'geometry/grid proof (default legs)' },
   { id: 'routes-homecore', file: 'guided-routes-check.cjs', args: ['homecore'], cost: 14, cls: 'geometry/grid proof' },
@@ -147,7 +154,8 @@ const MANIFEST = [
   { id: 'matrix-mutant-silent-gap', file: 'guided-matrix-check.cjs', args: ['--mutate=silent-gap'], expect: 'fail', cost: 1, cls: 'static/source (mutant: silent-gap)', fast: true },
   { id: 'matrix-mutant-bad-class', file: 'guided-matrix-check.cjs', args: ['--mutate=bad-class'], expect: 'fail', cost: 1, cls: 'static/source (mutant: bad-class)', fast: true },
   { id: 'matrix-mutant-missing-journal', file: 'guided-matrix-check.cjs', args: ['--mutate=missing-journal'], expect: 'fail', cost: 1, cls: 'static/source (mutant: missing-journal)', fast: true },
-  { id: 'opening-baseline', file: 'guided-opening-baseline-check.cjs', cost: 75, cls: 'candidate-simulation (C-001 AC3 state vs 98bc6f1 reference)' },
+  { id: 'opening-baseline', file: 'guided-opening-baseline-check.cjs', cost: 91, cls: 'candidate-simulation (C-001 AC3 state vs 98bc6f1 reference)' },
+  { id: 'first-cycle-stagger', file: 'guided-first-cycle-stagger-check.cjs', cost: 15, cls: 'candidate-simulation (C-001 AC3 fast guard: late equipment moves no sample time; 3 mutants)', fast: true },
   { id: 'opening-legs', file: 'guided-opening-legs-check.cjs', cost: 14, cls: 'candidate-simulation (J01-J03 simulation side, F-routes-2)', fast: true },
   { id: 'opening-legs-mutant-ack-clears', file: 'guided-opening-legs-check.cjs', args: ['--mutate=ack-clears'], expect: 'fail', cost: 14, cls: 'candidate-simulation (mutant: ack-clears)' },
   { id: 'opening-legs-mutant-resume-advances', file: 'guided-opening-legs-check.cjs', args: ['--mutate=resume-advances'], expect: 'fail', cost: 14, cls: 'candidate-simulation (mutant: resume-advances)' },
@@ -164,7 +172,7 @@ const MANIFEST = [
 ];
 // Note: guided-*.cjs files that are deliberately not checks of this runner (CLI tools, servers, daemons).
 const EXCLUDED = new Set(['guided-all-checks.cjs', 'guided-run.cjs', 'guided-simulation.cjs', 'guided-static-server.cjs']);
-const FAST_BUDGET_S = 150; // Note: self-test ceiling for the summed cost of the --fast set, so one stale or added entry cannot silently double the quick run.
+const FAST_BUDGET_S = 160; // Note: self-test ceiling for the summed cost of the --fast set, so one stale or added entry cannot silently double the quick run.
 const LOCK_STALE_MS = 15 * 60 * 1000, LOCK_WAIT_MS = 45 * 60 * 1000;
 const isProbe = (f) => /\.fast\.cjs$|-probe\.cjs$/.test(f);
 const KNOWN_FLAGS = new Set(['--list', '--all', '--fast', '--only', '--stop', '--lock', '--json']);

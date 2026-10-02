@@ -1181,12 +1181,13 @@ window.__halcyonFile = "82-ops-lang.js";
     if (cur !== v) emit('pstate', tp.id, { name });
     return v;
   }
+  // Note: name → programs in insertion order; one table walk per mutation of progs instead of one per lookup (P.get was O(N^2)).
+  let nameAll = null;
   function findProgByName(name, near) {
+    if (!nameAll) { nameAll = new Map(); for (const p of progs.values()) { const l = nameAll.get(p.name); if (l) l.push(p); else nameAll.set(p.name, [p]); } }
+    const list = nameAll.get(name);
     let best = null;
-    for (const p of progs.values()) {
-      if (p.name !== name) continue;
-      if (!best || (near && p.host === near.host && best.host !== near.host)) best = p;
-    }
+    if (list) for (const p of list) if (!best || (near && p.host === near.host && best.host !== near.host)) best = p;
     return best;
   }
   // Note: nested RUN depth of a procedure through active revisions; Infinity on a cycle.
@@ -1800,11 +1801,13 @@ window.__halcyonFile = "82-ops-lang.js";
       id, name: d.name, kind: pr.ast.kind || d.kind || 'procedure', host: d.host || null, subsystem: d.subsystem || null, terminals: (d.terminals || []).slice(), routine: !!d.routine,
       runPrefix: prefix, runSeq: seq === null ? 1 : seq, revisions: [{ rev, text: d.text, appliedAt: O.clock.t, by: d.by || 'installation record' }], activeRev: rev, draft: null,
       state: {}, stateTypes: {}, rule: null, log: [], installed: true, label: d.label || null,
+      // Note: late = equipment added after the reference plant; its controllers sort behind the original ones so no first-cycle stagger of an existing controller moves.
+      late: !!d.late,
     };
     if (pr.ast.kind) initState(p, pr.ast, false);
     if (p.kind === 'rule') { p.rule = blankRule(); if (pr.ok) scheduleRule(p, pr.ast); }
-    progs.set(id, p);
-    nameIx = null;
+    progs.set(id, p); nameAll = null;
+    nameIx = nameAll = null;
     entryCache.delete(id);
     ctlDirty = true;
     resubscribe(p);
@@ -1882,9 +1885,9 @@ window.__halcyonFile = "82-ops-lang.js";
     const sub = t.subsystem && caps(t).includes(t.subsystem) ? t.subsystem : caps(t)[0] || null;
     let id = nm;
     for (let k = 2; progs.has(id); k++) id = nm + '_' + k;
-    nameIx = null;
+    nameIx = nameAll = null;
     const p = { id, name: nm, kind: 'procedure', host: pickHost(sub, t), subsystem: sub, terminals: [], routine: false, runPrefix: null, runSeq: 1, revisions: [], activeRev: null, draft: { text: opts.kind === 'binding' ? `BINDING ${nm}\n  ON      control.id PRESSED\n  RUN     procedure_name\n  REPEAT  BUSY\nEND` : opts.kind === 'controller' ? `CONTROLLER ${nm}\n  RATE 1 Hz\n\nSETTINGS\n\nSTEPS\n  010  LOG "${nm}"\nEND` : `PROCEDURE ${nm}\n\nSETTINGS\n\nSTEPS\n  010  LOG "${nm}"\nEND`, savedAt: O.clock.t, by: terminal }, state: {}, stateTypes: {}, rule: null, log: [], installed: false, createdBy: terminal };
-    progs.set(id, p);
+    progs.set(id, p); nameAll = null;
     plog(p, 'created at ' + (t.label || terminal));
     emit('program', id);
     save('program created');
@@ -1987,7 +1990,7 @@ window.__halcyonFile = "82-ops-lang.js";
       const T = ast.trigger || {};
       trigNote = T.when ? ((T.mode || 'level') === 'edge' ? ' · EDGE: fires on the next false → true transition' : ' · LEVEL: evaluated at the next evaluation; an already true condition may start its work') : T.every ? ' · next EVERY occurrence ' + O.clock.fmt(p.rule.nextDue) : T.at ? ' · next AT occurrence ' + O.clock.fmt(p.rule.nextAt) : '';
     } else p.rule = null;
-    nameIx = null;
+    nameIx = nameAll = null;
     resubscribe(p);
     ctlDirty = true;
     const active = [...runs.values()].filter((r) => r.program === id && (r.status === 'running' || r.status === 'waiting'));
@@ -3100,7 +3103,8 @@ window.__halcyonFile = "82-ops-lang.js";
   function rebuildCtl() {
     ctlDirty = false;
     ctlProgs = [...progs.values()].filter((p) => p.kind === 'controller' && p.activeRev !== null);
-    ctlProgs.sort((a, b) => (a.id < b.id ? -1 : 1));
+    // Note: first-cycle stagger uses the rank in this order, so late-installed controllers go last and displace no earlier one.
+    ctlProgs.sort((a, b) => ((a.late ? 1 : 0) - (b.late ? 1 : 0)) || (a.id < b.id ? -1 : 1));
     // Note: rule candidates in program insertion order (same order the full scan had).
     ruleProgs = [...progs.values()].filter((p) => p.kind === 'rule');
   }
@@ -3690,7 +3694,7 @@ window.__halcyonFile = "82-ops-lang.js";
         for (const k of Object.keys(b.state || {})) if (sp.state && own(sp.state, k) && sp.stateTypes && b.stateTypes && sp.stateTypes[k] === b.stateTypes[k]) b.state[k] = sp.state[k];
         b.runSeq = Math.max(b.runSeq || 1, sp.runSeq || 1);
       }
-      progs.set(id, b);
+      progs.set(id, b); nameAll = null;
     }
     for (const [id, sp] of saved) {
       if (boot.has(id) || sp.activeRev === null) continue;
@@ -3718,6 +3722,7 @@ window.__halcyonFile = "82-ops-lang.js";
       const boot = new Map(progs);
       progs.clear();
       for (const p of d.programs) progs.set(p.id, p);
+      nameAll = null;
       runs.clear();
       for (const r of d.runs || []) runs.set(r.id, r);
       if (!(d.v >= 2)) migratePre12(boot);
@@ -3729,7 +3734,7 @@ window.__halcyonFile = "82-ops-lang.js";
       opFired.clear(); opFiredQ.length = 0;
       for (const id of d.opFired || []) { opFired.add(id); opFiredQ.push(id); }
       scratch.clear();
-      nameIx = null;
+      nameIx = nameAll = null;
       entryCache.clear();
       ctlDirty = true;
       resubscribeAll();
@@ -3757,7 +3762,7 @@ window.__halcyonFile = "82-ops-lang.js";
     },
     lateInit() {
       // Note: bindings installed before their receivers resolve now; subscriptions follow the installed source.
-      nameIx = null;
+      nameIx = nameAll = null;
       resubscribeAll();
       S.lateCheck = true;
     },
@@ -3765,7 +3770,7 @@ window.__halcyonFile = "82-ops-lang.js";
   // Note: installed programs are checked at the first world tick, once every owner (including late control registrations) has registered.
   function checkInstalled() {
     S.lateCheck = false;
-    nameIx = null;
+    nameIx = nameAll = null;
     entryCache.clear();
     resubscribeAll();
     {
