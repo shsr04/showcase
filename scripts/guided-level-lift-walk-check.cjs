@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 'use strict';
-// Note: no-browser walk proof for the physical below-deck level lifts (61-level-lifts.js). Usage: node scripts/guided-level-lift-walk-check.cjs [--json] [--mutate=hole|opendoor|norestore|nocall|nolabels|oldground|polishleaf|flatliner|buffer|bufferhigh [--full]]. Exit 0 = all PASS, 1 = any FAIL (a mutant: killed in its target groups), 3 = time budget exceeded or mutant not killed in its target groups, 2 = bad usage/crash.
+// Note: no-browser walk proof for the physical below-deck level lifts (61-level-lifts.js).
+// Note: Usage: node scripts/guided-level-lift-walk-check.cjs [--json] [--mutate=hole|opendoor|norestore|nocall|nolabels|oldground|polishleaf|flatliner|buffer|bufferhigh [--full]].
+// Note: Exit 0 = all PASS, 1 = any FAIL (a mutant: killed in its target groups), 3 = time budget exceeded or mutant not killed in its target groups, 2 = bad usage/crash.
 // Note: the real geometry, ops plant and 08-physics capsule run headless (scripts/lib/walkgrid.cjs); cars are posed from the real lift machine, which this check sets directly (hold()) for deterministic stops.
 // Warning: evidence class is simulation + geometric; no render, no browser. The ride (A5) uses the real controller via the cab button.
 // Attention: --mutate=hole removes the 'level-lift-cars' ground and must FAIL; --mutate=opendoor forces the level door collider open and must FAIL A3; --mutate=norestore drops the car re-pose on load and must FAIL A7; --mutate=nocall drops the docked-landing call memory and must FAIL A8; --mutate=nolabels drops the cab stencil text and must FAIL A9; --mutate=oldground restores the old teleport (no attach id, the ring deck wins near the shaft) and must FAIL A7 within the first and last 0.6 m; --mutate=polishleaf|flatliner|buffer feed the A9 render-data assertions the old values (polished door leaf, one flat bright liner colour, pit buffer through the cab floor) and must FAIL A9.

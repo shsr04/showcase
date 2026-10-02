@@ -1,5 +1,5 @@
 'use strict';
-// Note: G20 grid layout check (RC16-shots-3/4/5, stillsjudge-2/5/6, no browser): rendered rows are laid out by a small model of the OPS.grid CSS (tracks, :has collapse, var overrides).
+// Note: G20 grid layout check (C-013/C-024, RC16-shots-3/4/5, stillsjudge-2/5/6, no browser): rendered rows are laid out by a small model of the OPS.grid CSS (tracks, :has collapse, var overrides).
 // Note: fails for (1) an empty lead or trail column that still takes width, (2) a state column narrower than its longest word, (3) a list body narrower than the minimum, (4) a plural slip, (5) an id that breaks at a hyphen.
 // Note: usage: node scripts/guided-grid-layout-check.cjs [--mutate=NAME | --list-mutants]; a mutant edits a temp copy of the sources and the run must then exit 1 (manifest expect: 'fail').
 const assert = require('node:assert/strict');

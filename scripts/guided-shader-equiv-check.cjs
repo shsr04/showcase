@@ -3,7 +3,7 @@
 // Note: RC17-shader-1 equivalence check: the constant-index select form of areaLight (03-glsl.js) must read the same uAreaLight component as the reference uAreaLight[i >> 2][i & 3] for every area index.
 // Note: the GLSL function text is taken from the real source, checked statically (constant indices only, inside the declared array), then emulated in JS (GLSL select syntax is valid JS for this subset).
 // Note: evidence class: Source inspected plus emulation (Node only, no GPU, no compile).
-// Usage: node scripts/guided-shader-equiv-check.cjs [--mutate=NAME] [--self-test]   exit 0 = equivalent, 1 = violation, 2 = crash; mutant contract (lib/mutate.cjs): killed = exit 1 + MUTANT-KILLED, survived = 3, stale anchor / unknown name / crash = 2
+// Note: Usage: node scripts/guided-shader-equiv-check.cjs [--mutate=NAME] [--self-test]   exit 0 = equivalent, 1 = violation, 2 = crash; mutant contract (lib/mutate.cjs): killed = exit 1 + MUTANT-KILLED, survived = 3, stale anchor / unknown name / crash = 2
 const fs = require('node:fs');
 const path = require('node:path');
 const { runMutant, replaceOnce } = require('./lib/mutate.cjs');
@@ -28,14 +28,14 @@ function check(src) {
   if (!decl) return ['uAreaLight declaration not found'];
   const size = +decl[1];
   const body = extractFn(src, 'areaLight');
-  // static: every uAreaLight index in areaLight is a literal inside the declared array (no runtime index)
+  // Note: static: every uAreaLight index in areaLight is a literal inside the declared array (no runtime index)
   const idxs = [...body.matchAll(/\buAreaLight\s*\[([^\]]*)\]/g)].map((m) => m[1].trim());
   if (!idxs.length) fails.push('areaLight reads no uAreaLight element');
   for (const ix of idxs) {
     if (!/^\d+$/.test(ix)) fails.push('uAreaLight[' + ix + '] is not a constant index (runtime uniform-array index, ANGLE/D3D11 rule)');
     else if (+ix >= size) fails.push('uAreaLight[' + ix + '] is outside the declared array of ' + size);
   }
-  // emulation: whitelist tokens, transpile the GLSL subset to JS
+  // Note: emulation: whitelist tokens, transpile the GLSL subset to JS
   const allowed = /^(int|vec4|float|return|if|i|q|c|p|uAreaLight|areaIndex|[xyzw]|\d+(\.\d+)?)$/;
   const bad = (body.match(/[A-Za-z_]\w*/g) || []).filter((t) => !allowed.test(t));
   if (bad.length) throw new Error('areaLight uses tokens the emulation does not cover: ' + [...new Set(bad)].join(', '));

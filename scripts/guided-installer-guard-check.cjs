@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Note: RC17-regress-1: every `.installer(` call outside 82-ops-lang.js must be guarded in the same statement, so a boot without 82-ops-lang never throws.
-// Note: Evidence class: Source inspected (static scan). Exit 0 = all guarded, 1 = unguarded site(s) or mutant killed.
+// Note: Evidence class: Source inspected (static scan).
+// Note: Exit 0 = all guarded, 1 = unguarded site(s) or mutant killed.
 // Note: mutants (`--mutant=<name>` or `--mutate=<name>`) edit a copy of the product tree and must make the scan fail.
 const fs = require('node:fs');
 const path = require('node:path');

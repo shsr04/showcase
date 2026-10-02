@@ -1,5 +1,5 @@
 // Targeted check: program lookups by name must not scan every program (F-2: P.get was O(N^2), belts grew N to ~486 and the programming UI check timed out). No browser: real sim.
-// Mutants (each must fail): LANGSCALE_MUTANT=lang or bus runs a temp copy of the worker files with the pre-fix scan in findProgByName or in events.subscribers; =1 both.
+// Note: mutants (each must fail): LANGSCALE_MUTANT=lang or bus runs a temp copy of the worker files with the pre-fix scan in findProgByName or in events.subscribers; =both (both scans).
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { createSimulation } = require('./lib/simulation.cjs');
@@ -15,7 +15,7 @@ const SCAN_LANG = [
   '    if (!nameAll) { nameAll = new Map(); for (const p of progs.values()) { const l = nameAll.get(p.name); if (l) l.push(p); else nameAll.set(p.name, [p]); } }\n    const list = nameAll.get(name);\n    let best = null;\n    if (list) for (const p of list)',
   '    let best = null;\n    for (const p of progs.values()) if (p.name === name)'];
 const SCAN_BUS = ["for (const k of evSrcKeys.get(src) || []) for (const s of evSubs.get(k) || [])", "for (const [k, l] of evSubs) if (k.startsWith(src + '|')) for (const s of l)"];
-const EDITS = { lang: [['82-ops-lang.js', ...SCAN_LANG]], bus: [['81-ops-core.js', ...SCAN_BUS]], 1: [['82-ops-lang.js', ...SCAN_LANG], ['81-ops-core.js', ...SCAN_BUS]] };
+const EDITS = { lang: [['82-ops-lang.js', ...SCAN_LANG]], bus: [['81-ops-core.js', ...SCAN_BUS]], both: [['82-ops-lang.js', ...SCAN_LANG], ['81-ops-core.js', ...SCAN_BUS]] };
 // Note: a broken fixture is no property failure: a plain Error, never an AssertionError (so a mutant run exits 2, not 1).
 const fixture = (ok, msg) => { if (!ok) throw new Error('fixture: ' + msg); };
 

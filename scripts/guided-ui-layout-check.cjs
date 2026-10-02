@@ -31,7 +31,7 @@ const MUTANTS = {
 const arg = process.argv.slice(2).find((a) => a.startsWith('--mutate='));
 if (process.argv.includes('--list-mutants')) { console.log(Object.keys(MUTANTS).join('\n')); process.exit(0); }
 
-// ---------------------------------------------------------------- mini cascade (classes, ids, tags, [attr], [attr=v]; > and descendant; no pseudo-classes)
+// Note: mini cascade (classes, ids, tags, [attr], [attr=v]; > and descendant; no pseudo-classes)
 function cssRules(text) {
   const out = [];
   let order = 0;
@@ -92,7 +92,7 @@ function cascade(rules, chain) {
 }
 const num = (v) => (typeof v === 'number' ? v : 0);
 
-// ---------------------------------------------------------------- run
+// Note: run
 const pass = [];
 const ok = (cond, label, detail) => { assert.ok(cond, label + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail).slice(0, 500))); pass.push(label); };
 const CHAR_PX = 7.2;        // Note: regular 13 px sans, widest common fallback (DejaVu Sans).
@@ -114,7 +114,7 @@ async function run(dir) {
     const ROOT = [N('div', [], {}, 'ops-ws')];
     const pn = N('section', ['og-pn']), list = N('div', ['og-list'], { 'data-list': '' });
     const rowOf = (extra, item) => N('div', ['og-row'].concat(extra), item ? { 'data-item': '' } : {});
-    // ---- 1. text columns: a row inside a list, a selectable row and a plain row of one panel share the column at every indent level (RC17-shots-2).
+    // Note: 1: text columns: a row inside a list, a selectable row and a plain row of one panel share the column at every indent level (RC17-shots-2).
     const side = (chain) => {
       let left = 0, right = 0;
       for (let i = 0; i < chain.length; i++) {
@@ -133,15 +133,15 @@ async function run(dir) {
       ok(item[0] === plain[0] && item[1] === plain[1], 'a selectable row at indent ' + lvl + ' keeps the column of a plain row', { plain, item });
       ok(inList[0] === plain[0] && inList[1] === plain[1], 'a row inside a bordered list at indent ' + lvl + ' keeps the column of a row outside it', { plain, inList });
     }
-    // ---- 2. cell padding (RC17-ui-1) and outline clearance (RC17-ui-5): text starts at least 4 px inside the row box, so the 2 px outline and the 3 px bar never touch a glyph.
+    // Note: 2: cell padding (RC17-ui-1) and outline clearance (RC17-ui-5): text starts at least 4 px inside the row box, so the 2 px outline and the 3 px bar never touch a glyph.
     for (const [lbl, chain] of [['panel', [...ROOT, pn, rowOf([], true)]], ['list', [...ROOT, pn, list, rowOf([], true)]], ['panel sub', [...ROOT, pn, rowOf(['sub'], true)]], ['list sub', [...ROOT, pn, list, rowOf(['sub'], true)]]]) {
       const c = cascade(rules, chain);
       ok(num(c['padding-left']) >= 4 && num(c['padding-right']) >= 4, 'a selectable ' + lbl + ' row pads >= 4 px on both sides', { left: c['padding-left'], right: c['padding-right'] });
     }
-    // ---- 3. same baseline (RC17-shots-3): the doc surface body rule must not move the body cell of a grid row.
+    // Note: 3: same baseline (RC17-shots-3): the doc surface body rule must not move the body cell of a grid row.
     const cell = cascade(rules, [...ROOT, N('div', ['doc-surface']), pn, rowOf([], true), N('div', ['body'])]);
     ok(num(cell['margin-top']) === 0 && num(cell['margin-bottom']) === 0, 'a body cell of a grid row inside the doc surface has no vertical margin', { top: cell['margin-top'], bottom: cell['margin-bottom'] });
-    // ---- 4. filter fields fill their cell (RC17-ui-3) and the placeholder fits it.
+    // Note: 4: filter fields fill their cell (RC17-ui-3) and the placeholder fits it.
     const inp = cascade(rules, [...ROOT, pn, rowOf([], false), N('input', [], { type: 'text' })]);
     ok(inp.width === '100%', 'a text input inside a grid row fills its cell', inp.width);
     const c1 = +/--c1:\s*(\d+)px/.exec(gridCss)[1], c3 = +/--c3:\s*(\d+)px/.exec(gridCss)[1];
@@ -180,12 +180,12 @@ async function run(dir) {
     ok(rendered >= 15, 'rendered at least 15 terminal views', rendered);
     ok(seen.inputs >= 4, 'scanned the filter and search fields of the views', seen.inputs);
     ok(!bad.fit.length, 'every placeholder fits its cell at 960x540', bad.fit.slice(0, 4));
-    // ---- 4b. tab and console buttons never fade (RC17-shots-4): index.html fades every button, so the console rule must switch it off.
+    // Note: 4b: tab and console buttons never fade (RC17-shots-4): index.html fades every button, so the console rule must switch it off.
     for (const [lbl, chain] of [['ops terminal', [...ROOT, N('div', ['tabs']), N('button', ['chip'])]], ['tablet tab', [N('div', [], {}, 'ops-tablet'), N('div', ['tb-tabs']), N('button', [])]]]) {
       const b = cascade(rules, chain);
       ok(b.transition === 'none', 'a ' + lbl + ' button has no colour transition', b.transition);
     }
-    // ---- 6. a picked row is revealed with a margin (RC17-shots-7): the helper keeps the row fully inside the list, and the Programs pick path calls it.
+    // Note: 6: a picked row is revealed with a margin (RC17-shots-7): the helper keeps the row fully inside the list, and the Programs pick path calls it.
     const fake = r.ev(`
       const out = [];
       const mk = (ch, rh, rel, st0) => {
@@ -224,7 +224,7 @@ async function run(dir) {
     // Note: focusEl needs real layout (scrollHeight), which the stub lacks; the wiring is asserted on the source.
     const fe = /function focusEl\([\s\S]*?\n  }\n/.exec(uiText);
     ok(!!fe && /closest\('\.og-list'\)/.test(fe[0]) && /OPS\.grid\.reveal\(l, e\)/.test(fe[0]), 'focusEl reveals a row of a scrolling .og-list through OPS.grid.reveal');
-    // ---- 5. group headings (RC17-ui-4): the error catalogue shows words, never the chapter key of the owner.
+    // Note: 5: group headings (RC17-ui-4): the error catalogue shows words, never the chapter key of the owner.
     ok(seen.groups >= 3, 'the error catalogue renders its group rows', seen.groups);
     ok(!bad.key.length, 'group rows carry no chapter key as text', bad.key.slice(0, 4));
     return { rules: rules.length, rendered, rows: seen.rows, inputs: seen.inputs, groups: seen.groups };

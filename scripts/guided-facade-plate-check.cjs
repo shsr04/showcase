@@ -1,6 +1,7 @@
 'use strict';
 // Note: C-023 G18 / RC16-shots-6: every facade name board is fully visible from a standing eye in front of the entrance, the canopy never cuts any part of it, and it does not overlap the door-code plate.
-// Note: evidence class: Source/geometry (real placement code via lib/ship-headless.cjs, analytic side-view of canopy box and board); not a walkthrough. Usage: node scripts/guided-facade-plate-check.cjs [--json] [--mutate=wall|behind|nocanopy|literal]   (exit 1 on FAIL, about 20 s)
+// Note: evidence class: Source/geometry (real placement code via lib/ship-headless.cjs, analytic side-view of canopy box and board); not a walkthrough.
+// Note: Usage: node scripts/guided-facade-plate-check.cjs [--json] [--mutate=wall|behind|nocanopy|literal]   (exit 1 on FAIL, about 20 s)
 const { loadShip } = require('./lib/ship-headless.cjs');
 const mutate = require('./lib/mutate.cjs');
 const JSON_OUT = process.argv.includes('--json');

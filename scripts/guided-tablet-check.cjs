@@ -272,7 +272,7 @@ const check = async (dir) => {
     assert.ok(sr.ok && sr.event.status === 'delivered' && /^MREQ-/.test(sr.event.delivered[0].result), 'a remote survey press starts the real mission request through its installed binding');
     assert.equal(T.operate(SV, undefined, { link: 'term.ops.main' }).check, 'authority', 'the Ops terminal has no authority over docking');
 
-    // 5. A65 no new authority: one write path into the plant, nothing else.
+    // Note: 5: A60 no new authority: one write path into the plant, nothing else.
     const code = SRC.replace(/\/\/.*$/gm, '');
     assert.ok(!/\b(prog|dispatch|runs|op)\.(save|saveDraft|install|create|call|set|write|start|inject)\b/.test(code), 'no program save, dispatch or run start in the tablet');
     assert.equal((code.match(/\blocalOp\(/g) || []).length, 1, 'one call into panelControls.operate');
@@ -286,7 +286,7 @@ const check = async (dir) => {
     // Note: headless worlds never run the UI module (87e), so the model alone adds no save part; the browser part is checked in section 8.
     assert.ok(!sw.parts.tablet, 'headless: no tablet save part without the UI module');
 
-    // 6. A66 honest information: source, time, quality; unreachable reads Unknown, never a made-up value.
+    // Note: 6: A60 honest information: source, time, quality; unreachable reads Unknown, never a made-up value.
     const R = 'docking.sequencer.survey_radiator_b_button';
     const s1 = T.state(R, {});
     assert.equal(s1.source, R); assert.equal(s1.quality, 'live'); assert.ok(Number.isFinite(s1.t));
@@ -300,7 +300,7 @@ const check = async (dir) => {
     assert.ok(!/panelControls\.record|PC\.record/.test(code), 'rows never read the mirrored record view');
     assert.ok(/OPS\.controls\.record\(id\)/.test(rowSrc), 'one record per asked control');
 
-    // 7. A70 persistence: the origin survives save and reload; reload fires nothing.
+    // Note: 7: A60 persistence: the origin survives save and reload; reload fires nothing.
     await world.command('save.now', ['tablet-check']);
     const snap = await world.serialize();
     const again = createSimulation({ seed: 731, directory: dir, storage: world.storage(), search: '' });
@@ -311,7 +311,7 @@ const check = async (dir) => {
       assert.ok(sOld && sOld.origin.via === 'tablet' && sOld.origin.remote === true, 'saved event keeps its tablet origin');
       assert.equal(snap.schema, O.SCHEMA, 'no schema bump');
     } finally { again.close(); }
-    // 8. A60/A68 UI smoke on a fake DOM: Q and Esc, console exclusion, keyboard operation, registry-named rows, one refresh per second.
+    // Note: 8: A60 UI smoke on a fake DOM: Q and Esc, console exclusion, keyboard operation, registry-named rows, one refresh per second.
     {
       const doc = createDocument(), handlers = {}, bus = {}, mods = [];
       const Hf = { ops: O, app: { started: true, paused: false, opening: false, newAttemptBusy: false, console: null }, camera: { mode: 'walk', pos: [11, 0, 0] }, time: { real: 0 }, audio: null,
@@ -356,7 +356,7 @@ const check = async (dir) => {
       assert.ok(evs.length >= 1 && evs[0].origin.via === 'tablet' && evs[0].origin.local === 'station.docking', 'Enter operates through the plate path with the tablet as origin');
       assert.match(txt(), /Result/); assert.match(txt(), /Delivered|No binding|Not delivered/);
       key('Digit3'); assert.match(txt(), /Bindings/, 'Record tab shows the control record');
-      // Note: A70 tab restore: the saved part carries tab and selection; a fresh load puts them back; bad data is tolerated; load never fires a control.
+      // Note: A60 tab restore: the saved part carries tab and selection; a fresh load puts them back; bad data is tolerated; load never fires a control.
       {
         const part = () => JSON.parse(JSON.stringify(O.persist.snapshot().parts.tablet));
         assert.deepEqual(part(), { tab: 'rec', sel: sv }, 'snapshot carries the open tab and the selection');

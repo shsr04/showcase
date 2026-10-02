@@ -1,6 +1,7 @@
 'use strict';
 // Note: F-docs-7 logic (README cost cells equal the runner manifest costs), moved out of guided-docs-check.cjs; pure functions over two texts.
-// Note: README cost cell grammar (README-endurance.md, "Cost column"): `about N s` = the entry named like the script (guided-X-check.cjs -> X); more entries `; <entry-id> about N s`; a trailing `(note)` is free text; `unmeasured` only for files without manifest entries. The routes mode table maps `(none)` -> routes and `m` -> routes-m; its mode words must equal the manifest args.
+// Note: README cost cell grammar (README-endurance.md, "Cost column"): `about N s` = the entry named like the script (guided-X-check.cjs -> X); more entries `; <entry-id> about N s`; a trailing `(note)` is free text; `unmeasured` only for files without manifest entries.
+// Note: The routes mode table maps `(none)` -> routes and `m` -> routes-m; its mode words must equal the manifest args.
 
 // Note: a mutant entry may cost at most MUT_FLOOR s or MUT_FACTOR times the dearest non-mutant entry of its script; the README states no mutant cost, so this bound is the only comparison (rm17-K5).
 const MUT_FLOOR = 60, MUT_FACTOR = 3;

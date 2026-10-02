@@ -24,7 +24,8 @@ const wholeEdits = (name) => ['ring-headless.cjs', 'ship-headless.cjs'].map((f) 
 // Note: a runtime throw inside the file wrapper `{ try { ... } catch (e) { __halcyonFileError(..) } }` of 35-props.js.
 const boom = (f, src) => (f === '35-props.js' ? replaceOnce(src, '{ try {\n', '{ try {\nthrow new Error("loader-check boom");\n', f) : src);
 
-async function property(libDir) {
+// Note: bail (mutant runs) stops at the first failing row; each later row costs a full product load and cannot change the kill.
+async function property(libDir, bail) {
   const { loadRing } = require(path.join(libDir, 'ring-headless.cjs'));
   const { loadShip } = require(path.join(libDir, 'ship-headless.cjs'));
   const rows = [];
@@ -35,8 +36,10 @@ async function property(libDir) {
       let err = null;
       try { await load({ patch: boom, log }); } catch (e) { err = e; }
       rows.push([name + ' loader throws on a runtime throw at load (' + mode + ')', !!err && /console\.error|boot error/.test(err.message)]);
+      if (bail && !rows[rows.length - 1][1]) break;
       if (mode === 'recording log') rows.push([name + ' loader still hands the line to the caller log', seen.some((m) => /boom/.test(m))]);
     }
+    if (bail && rows.some((r) => !r[1])) break;
   }
   const bad = rows.filter((r) => !r[1]);
   for (const [t, ok] of rows) console.log((ok ? 'PASS ' : 'FAIL ') + t);
@@ -49,7 +52,7 @@ async function main() {
   if (arg) {
     const name = arg.slice(9);
     await runMutant(name, MUTANTS, async () => {
-      try { await withMutantDir({ src: LIB, edits: wholeEdits(name), prefix: 'loader-mut' }, (dir) => property(dir)); } catch (e) { if (e && e.code === 'ERR_ASSERTION') return { failed: 1, detail: e.message }; throw e; }
+      try { await withMutantDir({ src: LIB, edits: wholeEdits(name), prefix: 'loader-mut' }, (dir) => property(dir, true)); } catch (e) { if (e && e.code === 'ERR_ASSERTION') return { failed: 1, detail: e.message }; throw e; }
       return { failed: 0 };
     });
     return;

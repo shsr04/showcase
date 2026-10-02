@@ -1,6 +1,7 @@
 'use strict';
 // Note: RC17-shots2-3: every string drawn through the 5x7 pixel font (K.text: sign, console/station plates, routes, lifts, floor stencils) uses only mapped glyphs; an unmapped character is a silent gap ("A–D" printed "A D").
-// Note: evidence class: Source/simulation (real placement code via lib/ship-headless.cjs; text() records misses in H.ringKit.glyphMisses). Usage: node scripts/guided-label-glyph-check.cjs [--json] [--mutate=noendash|norecord|__list__]   (exit 1 on FAIL, about 20 s; mutant contract: lib/mutate.cjs)
+// Note: evidence class: Source/simulation (real placement code via lib/ship-headless.cjs; text() records misses in H.ringKit.glyphMisses).
+// Note: Usage: node scripts/guided-label-glyph-check.cjs [--json] [--mutate=noendash|norecord|__list__]   (exit 1 on FAIL, about 20 s; mutant contract: lib/mutate.cjs)
 const { loadShip } = require('./lib/ship-headless.cjs');
 const { runMutant, replaceOnce } = require('./lib/mutate.cjs');
 const JSON_OUT = process.argv.includes('--json');

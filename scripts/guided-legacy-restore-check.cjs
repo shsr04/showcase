@@ -3,7 +3,7 @@
 // Note: C-025/C-031/C-033/C-034 (RC16-save-1..4): a save made before the belt and level-lift programs existed restores through the REAL restore path with those programs reinstalled.
 // Evidence class: Simulation verified (Node, candidate worker files via scripts/lib/simulation.cjs; save written by the world, stripped, restored by the worker boot).
 // Run: node scripts/guided-legacy-restore-check.cjs               (suite on the candidate files)
-//      node scripts/guided-legacy-restore-check.cjs --mutant=NAME (suite on a copy with one deliberate edit; exit 1 = killed; a setup crash is exit 2, a survivor exit 3, see lib/mutate.cjs)
+// Note: node scripts/guided-legacy-restore-check.cjs --mutant=NAME (suite on a copy with one deliberate edit; exit 1 = killed; a setup crash is exit 2, a survivor exit 3, see lib/mutate.cjs)
 //      NAME: noreinstall | overwrite | latelost | nocarry
 // Note: the strip list is generic: every program the current build installs by itself and an older save may lack (belt_*, level-lift lift_*), and a class pass that strips ALL installation-record programs.
 const path = require('node:path');

@@ -488,12 +488,14 @@ window.__halcyonFile = "95-ops-controls.js";
     const b = OPS.power && OPS.power.bus ? safe(() => OPS.power.bus(st.bus), null) : null;
     return !b || !!b.energised;
   }
+  // Note: plate layout constants live above the public API so headless callers (stations(), drawPlateDebug) never hit the temporal dead zone.
+  const CELL_W = 0.17, CELL_H = 0.19, HD = 0.14, PLATE_Y = 1.24;
   // Note: the physical reach of a plate, shared by the aim test and the Ops tablet: inside the station envelope (wide boards widen it) and on the front side of the plate.
   const reachDist = (eye, st) => { const w = 2 + (st.hw || 0); return (eye[0] - st.pos[0]) ** 2 + (eye[1] - st.pos[1]) ** 2 + (eye[2] - st.pos[2]) ** 2 <= w * w; };
   const reachSide = (eye, st, p) => (p[0] - eye[0]) * st.normal[0] + (p[1] - eye[1]) * st.normal[1] + (p[2] - eye[2]) * st.normal[2] <= 0;
   OPS.panelControls = {
     reachDist, reachSide,
-    stations: () => STATIONS.map((s) => ({ dbg: s.dbg || null, id: s.id, label: s.label, anchor: s.anchor, bus: s.bus, placed: !!s.pos, fixed: !!s.fixed, wallClear: s.wallClear === undefined ? null : s.wallClear, pos: s.pos || null, normal: s.normal || null, stand: s.standPos || null, s: s.s, y: s.y, base: s.base, hw: s.hw || null, rows: s.rows, pz: s.pz || 'ring', controls: s.controls.map((c) => c.id) })),
+    stations: () => STATIONS.map((s) => ({ dbg: s.dbg || null, id: s.id, label: s.label, anchor: s.anchor, bus: s.bus, placed: !!s.pos, fixed: !!s.fixed, wallClear: s.wallClear === undefined ? null : s.wallClear, pos: s.pos || null, normal: s.normal || null, stand: s.standPos || null, s: s.s, y: s.y, base: s.base, hw: s.hw || null, top: PLATE_Y + (s.rows * CELL_H) / 2 + 0.14, rows: s.rows, pz: s.pz || 'ring', controls: s.controls.map((c) => c.id) })),
     list: () => [...ALL.values()].filter((c) => !c.missing).map((c) => ({ id: c.id, kind: c.kind, station: c.station.id, label: c.label, values: c.values || null, guard: !!c.guard, pos: c.pos || null, foreign: !!c.foreign, adopted: !!c.adopt })),
     operate,
     // Note: test seam: returns draw(ctx, o) that paints the plate of station `id` into a 2D context with relProbe = o.rel (a release view) and reports {w, h, sx, sy} in canvas px and px per m.
@@ -543,7 +545,6 @@ window.__halcyonFile = "95-ops-controls.js";
   let R = C.R_FLOOR, L = 2 * Math.PI * R, PZ = 'ring';
   const useZone = (z) => { PZ = z === 'garden' ? 'garden' : 'ring'; R = PZ === 'garden' ? C.GARDEN_RHO0 : C.R_FLOOR; L = 2 * Math.PI * R; return PZ; };
   const wrapD = (d) => ((((d + L / 2) % L) + L) % L) - L / 2;
-  const CELL_W = 0.17, CELL_H = 0.19, HD = 0.14, PLATE_Y = 1.24;
   const placedBoxes = [];
   function obstacleHit(s, y, base, margin, ignoreTag) {
     const near = safe(() => H.phys.obstaclesNear(PZ, s, y, 3), []) || [];

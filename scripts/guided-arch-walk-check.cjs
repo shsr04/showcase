@@ -815,7 +815,7 @@ async function main() {
     if (!gates.length) bad.push('no gate doors');
     record('gate.jam', 'Jammed gate leaf: isOpen agrees with the leaf collider aperture at every stop position (' + gates.length + ' doors x ' + AMTS.length + ' positions)', !bad.length, bad, { rows });
   }
-  // ---------------------------------------------------------------- 9. jammed gate leaf WALK: planner path and real capsule through the main pedestrian leaf of gate A1 (RC17 open item, Thread 017 review-correctness 726-727)
+  // Note: 9: jammed gate leaf WALK: planner path and real capsule through the main pedestrian leaf of gate A1 (RC17 open item, Thread 017 review-correctness 726-727)
   // Note: evidence class: Simulation verified (planner = lib/walkgrid.cjs World.plan with door leaves solid via isOpen; capsule = the real 08-physics H.phys.update leaf-box collider headless), not a fresh-player walk.
   // Warning: ring wall providers are not captured by loadRing (empty _walls map); the plan sees hash colliders and door records only; the ops plant and structure.update are not run, so the forced jam position is held.
   {

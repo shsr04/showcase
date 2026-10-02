@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 'use strict';
-// Note: RC16-g4b-5/-7 check: an entry op counts only with its physical result (destination copy, stocked output); a fabrication unit never starts on kits or feedstock another order has reserved (candidate simulation, no browser).
-// Usage: node scripts/guided-entry-proof-check.cjs [--mutate=NAME | --baseline] ; mutants run the same scenario against a patched copy of the JS directory and must exit 1 and name the first failing check (lib/mutate.cjs contract).
+// Note: C-016 (RC16-g4b-5/-7) check: an entry op counts only with its physical result (destination copy, stocked output); a fabrication unit never starts on kits or feedstock another order has reserved (candidate simulation, no browser).
+// Note: Usage: node scripts/guided-entry-proof-check.cjs [--mutate=NAME | --baseline] ; mutants run the same scenario against a patched copy of the JS directory and must exit 1 and name the first failing check (lib/mutate.cjs contract).
 // Note: a baseline crash (an old tree lacks a function the scenario calls) counts as a failure, exit 1.
 // Note: --baseline compares the 84/94 files of commit dfabf6d (the pre-repair tree, `git show dfabf6d:...`) and is expected to FAIL; ENTRY_FULL=1 forces the whole scenario for every mutant.
-// Mutants: kit-check-off, free-ignores-reservations, settle-proof-off, copy-proof-weak, fab-proof-weak; RC17-regress-3: holder-build-op-id, holder-reserve-op-id, holder-release-op-id, holder-of-order; RC17-regress-2: errors-unlisted-rob-replace, errors-unlisted-rob-inspect, errors-unlisted-com-receive; RC17-carry-8: receive-fraction-weak, receive-fraction-shape, receive-proof-off, receive-record-unchecked, replace-proof-weak, inspect-proof-weak, inspect-record-unchecked.
+// Note: Mutants: kit-check-off, free-ignores-reservations, settle-proof-off, copy-proof-weak, fab-proof-weak; RC17-regress-3: holder-build-op-id, holder-reserve-op-id, holder-release-op-id, holder-of-order; RC17-regress-2: errors-unlisted-rob-replace, errors-unlisted-rob-inspect, errors-unlisted-com-receive; RC17-carry-8: receive-fraction-weak, receive-fraction-shape, receive-proof-off, receive-record-unchecked, replace-proof-weak, inspect-proof-weak, inspect-record-unchecked.
 // Note: scenario order matters: copy proof (edited record_copy_job), happy-path CL-2 order, then a direct build against another order's reservation.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -122,7 +122,7 @@ async function scenario(dir, fast) {
     const kb = J(`H.ops.stores.item(${JSON.stringify(KIT)}).reservation`);
     ok('the reservation of order A is intact after the refused build', JSON.stringify(kb).includes(ORD_A), kb);
 
-    // ---- RC17-regress-3: reserve_inputs then build without any order id use one holder key, so the build draws its own reservation
+    // Note: RC17-regress-3: reserve_inputs then build without any order id use one holder key, so the build draws its own reservation
     const rel = call('fab.printer_a', 'release_inputs', { job: 'fab.jobs.link_module_cl2', quantity: 1, order: ORD_A }, FAB_T);
     ok('order A releases its reservation', rel.ok && op(rel.id).status === 'done' && !JSON.stringify(J(`H.ops.stores.item(${JSON.stringify(KIT)}).reservation`)).includes(ORD_A), [op(rel.id), J(`H.ops.stores.item(${JSON.stringify(KIT)}).reservation`)]);
     const kit1 = qty(KIT);
@@ -137,7 +137,7 @@ async function scenario(dir, fast) {
     const rl2 = call('fab.printer_a', 'release_inputs', { job: 'fab.jobs.link_module_cl2', quantity: 1 }, FAB_T);
     ok('RC17-regress-3: an order-less release_inputs frees the order-less reservation', rl2.ok && op(rl2.id).status === 'done' && (J(`H.ops.stores.item(${JSON.stringify(KIT)}).reservation`) || []).length === 0, [op(rl2.id), J(`H.ops.stores.item(${JSON.stringify(KIT)}).reservation`)]);
     }
-    // ---- RC17-carry-8: RECEIVE and robot proofs, called through the public entryProven with a prepared entry (an end-to-end reception is covered by the reception checks, not here)
+    // Note: RC17-carry-8: RECEIVE and robot proofs, called through the public entryProven with a prepared entry (an end-to-end reception is covered by the reception checks, not here)
     const proven = (event, args, result) => J(`(() => { const sv = H.ops.services, S = sv.state(), id = 'OP-PROOF-PROBE'; S.entry[id] = { event: ${JSON.stringify(event)}, facts: { result: ${JSON.stringify(result)} } }; try { return sv.entryProven({ id, status: 'done', args: ${JSON.stringify(args)} }); } finally { delete S.entry[id]; } })()`);
     const PKG = REC; // Note: any existing record id stands for the stored package or inspection record.
     ok('RECEIVE GREEN: a complete package record (fraction 1) is proven', proven('RECEIVE', {}, { record: PKG, receivedMB: 4, fraction: 1 }) === true);
@@ -161,7 +161,7 @@ async function scenario(dir, fast) {
     ok('REPLACE_MODULE RED: another stock item installed there is not proven', rep && rep.other === false, rep);
     ok('REPLACE_MODULE RED: an unknown slot is not proven', rep && rep.noSlot === false, rep);
 
-    // ---- RC17-regress-2 (class, E-014): every code ENTRY_PROOF can raise is listed in the `errors` of the op member it gates
+    // Note: RC17-regress-2 (class, E-014): every code ENTRY_PROOF can raise is listed in the `errors` of the op member it gates
     const svcSrc = fs.readFileSync(path.join(dir, '84-ops-services.js'), 'utf8');
     const blk = svcSrc.slice(svcSrc.indexOf('const ENTRY_PROOF = {'), svcSrc.indexOf('\n  };', svcSrc.indexOf('const ENTRY_PROOF = {')));
     const parts = blk.split(/\n    ([A-Z_]+)\(/).slice(1);

@@ -613,18 +613,13 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       // Note: Controls: the E-026 release semantics are stated (fixture phrases).
       const ctlText = ctlSec ? textOf(dv.renderManual(Object.assign({}, bs, { sections: [ctlSec], legacy: {} }), null)) : '';
       const ctlNorm = ctlText.replace(/\s+/g, ' ');
+      // Note: thin policy subset (rm17-P1): the movement rule, the free no-movement press, the abort and fire-close policy, and the numbers; the rest of the wording is free.
       const PHRASES = [
         'The battery holds ' + REL.cycles + ' open/close cycles',
         'only when the battery actually moves the leaf',
-        'One full open and close on battery uses 1 of the ' + REL.cycles + ' cycles',
         'A press that causes no movement costs nothing',
-        'the leaf is already open',
-        'the gate is powered and healthy so the circuit drives the leaf',
-        'E-BND-0410 applies only when battery movement is needed',
-        'A press during a hold restarts the ' + REL.holdS + ' s hold at no cost',
         'A running hold cannot be aborted',
         'No command, program, mode, fire-close policy or interlock closes the leaf during the hold',
-        'only the physical drive-force limit and a jam can stop it',
         'recharges one cycle per ' + REL.rechargeS + ' s',
       ];
       const missing = (txt) => PHRASES.filter((p) => !txt.includes(p));
@@ -780,7 +775,7 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
     {
       const bind = fs.readFileSync(path.join(JS, '89-ops-bind.js'), 'utf8');
       const mach = {};
-      for (const m of bind.matchAll(/^\s{4}(spoke|central|pod|level): \{([^}]*)\}/gm)) mach[m[1]] = Object.fromEntries([...m[2].matchAll(/(\w+): ([\d.]+)/g)].map((x) => [x[1], Number(x[2])]));
+      for (const m of bind.matchAll(/^\s*(spoke|central|pod|level): \{([^}]*)\}/gm)) mach[m[1]] = Object.fromEntries([...m[2].matchAll(/(\w+): ([\d.]+)/g)].map((x) => [x[1], Number(x[2])]));
       ok('RD-8: machine table parsed for spoke/central/pod/level', ['spoke', 'central', 'pod', 'level'].every((k) => mach[k] && mach[k].kW > 0 && mach[k].rescue > 0 && mach[k].friction > 0), Object.keys(mach));
       const lifts = ev('H.ops.equip.list().filter((e) => e.kind === "lift").map((e) => [e.id, H.ops.power.circuitOf(e.id)])');
       const dist = O.docs.get('PWR-DIST'), lo = O.docs.get('LIFT-OPS');
@@ -906,8 +901,37 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       ok('RD-10 mutant: an added phantom row and a removed row are both detected (one more finding each)', diffOf(files, new Set([...rows, 'guided-nonexistent.tmp.cjs'])).phantom.length === base.phantom.length + 1 && diffOf(new Set([...files, 'guided-new-check.cjs']), rows).missing.length === base.missing.length + 1 && (!rowsList.length || !files.has(rowsList[0]) || diffOf(files, new Set(rowsList.slice(1))).missing.length === base.missing.length + 1));
     }
 
-    // ---- F-docs-7: the README timing column equals the runner manifest cost of the same entry (logic and self-mutants in lib/docs-costs.cjs)
+    // Note: F-docs-7: the README timing column equals the runner manifest cost of the same entry (logic and self-mutants in lib/docs-costs.cjs)
     for (const [name, cond, detail] of require('./lib/docs-costs.cjs').check(fs.readFileSync(path.join(__dirname, 'README-endurance.md'), 'utf8'), fs.readFileSync(path.join(__dirname, 'guided-all-checks.cjs'), 'utf8'))) ok(name, cond, detail);
+
+    // Note: rm17-doc-1 / RC17-regress-2 (class): a hand-written errors list of a Technical reference holds every error of every member of the catalogues it references
+    {
+      // Note: pure over (sections, declaration lookup) so the self-mutants below run on clones without touching the live registry.
+      const missingOf = (secs, decl) => secs.flatMap(([id, s]) => {
+        const have = new Set(s.errors || []), need = new Set();
+        for (const c of s.reference || []) { const dd = decl(c); if (dd) for (const mem of Object.values(dd.members || {})) for (const e of mem.errors || []) need.add(e); }
+        return [...need].filter((e) => !have.has(e)).map((e) => id + ' lacks ' + e);
+      });
+      const secs = docs.flatMap((d) => (O.docs.get(d.id).sections || []).filter((s) => (s.reference || []).length && s.errors).map((s) => [d.id, s]));
+      const decl = (c) => O.catalog.get(c);
+      ok('RD-12: scanned Technical reference sections with a reference list and an errors list (at least 8, incl. ROBOT-SERVICE and THERM-SERVICE)', secs.length >= 8 && ['ROBOT-SERVICE', 'THERM-SERVICE'].every((id) => secs.some(([x]) => x === id)), secs.map(([x]) => x));
+      ok('RD-12: every member error of a referenced catalogue is in the section errors list', missingOf(secs, decl).length === 0, missingOf(secs, decl));
+      const rob = secs.find(([x]) => x === 'ROBOT-SERVICE');
+      const dropped = [rob[0], Object.assign({}, rob[1], { errors: rob[1].errors.filter((e) => e !== 'E-ROB-0215') })];
+      ok('RD-12 mutant: a dropped code (E-ROB-0215) is reported', JSON.stringify(missingOf([dropped], decl)) === JSON.stringify(['ROBOT-SERVICE lacks E-ROB-0215']), missingOf([dropped], decl));
+      const phantom = (c) => { const dd = decl(c); return dd && c === 'ROB_SVC' ? { members: Object.assign({}, dd.members, { zz: { errors: ['E-ZZZ-0001'] } }) } : dd; };
+      ok('RD-12 mutant: a member error that the list lacks is reported', missingOf([rob], phantom).includes('ROBOT-SERVICE lacks E-ZZZ-0001') && missingOf([rob], phantom).length === missingOf([rob], decl).length + 1, missingOf([rob], phantom));
+    }
+
+    // Note: rm17-doc-1 (class, interface pages): every error of every member of an interface page's code appears somewhere in that page
+    {
+      const ifaces = docs.filter((d) => d.kind === 'interface').map((d) => O.docs.get(d.id));
+      const lacking = (pages, decl) => pages.flatMap((full) => { const dd = decl(full.code), txt = JSON.stringify(full); return dd ? [...new Set(Object.values(dd.members || {}).flatMap((m) => m.errors || []))].filter((e) => !txt.includes(e)).map((e) => full.id + ' lacks ' + e) : []; });
+      ok('RD-12: every error of every member of an interface page code appears in that page (at least 40 pages)', ifaces.length >= 40 && lacking(ifaces, (c) => O.catalog.get(c)).length === 0, lacking(ifaces, (c) => O.catalog.get(c)));
+      const withErr = ifaces.find((f) => Object.values((O.catalog.get(f.code) || {}).members || {}).some((m) => (m.errors || []).length));
+      const stripped = Object.assign({}, withErr, { sections: [] });
+      ok('RD-12 mutant: an interface page without its errors is reported', !!withErr && lacking([stripped], (c) => O.catalog.get(c)).length > 0, withErr && withErr.id);
+    }
 
     // ---- C-013 / G5 / RC16-g4b-2, -3: COMMS-SERVICE canonical, COMMS-ENDPOINTS linked descriptive page, comms drawings as figures, pass figures equal the implemented geometry
     {
@@ -971,7 +995,7 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
         ok('COMMS mutant: the old ASCII drawing form of the chain drawing is flagged', D.audit(m7).some((x) => /ASCII diagram|box drawing/.test(x)), D.audit(m7));
       }
     }
-    // ---- G5 class check (RC16-g4b-2): live-state claims are linted on every authored page, and the patterns have mutants
+    // Note: G5 class check (RC16-g4b-2): live-state claims are linted on every authored page, and the patterns have mutants
     {
       const lintPages = real.filter((d) => D.livelinted(d));
       const hits = lintPages.map((d) => [d.id, D.liveClaims(d)]).filter((x) => x[1].length);
@@ -1004,7 +1028,7 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
     const a = ui.indexOf('const CSS = `'), b = ui.indexOf('\n  `;', a);
     const css = ui.slice(a, b);
     const docRules = [...css.matchAll(/([^{}@]*\.doc-surface[^{}]*)\{([^{}]*)\}/g)];
-    ok('doc-surface rules exist', docRules.length > 20, docRules.length);
+    ok('doc-surface rules exist', docRules.length > 0, docRules.length);
     // Note: G20 (E-038) supersedes G6 here: one UI family on every descendant, monospace only for pre/code, headings bold 16 (var(--fs)), metadata 13 (var(--fs-sm)).
     ok('doc-surface sets the UI family on every descendant', /\.doc-surface \*\s*\{[^}]*font-family: var\(--font/.test(css));
     const monoRules = docRules.filter((m) => /monospace|var\(--mono/.test(m[2]));

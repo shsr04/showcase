@@ -5,7 +5,8 @@
 // Attention: the planner knows no belts; the plan uses the o.pen hook (belt half of the travel direction x1, wrong half x3, off-lane inside belt extents x1.3) and both belt states walk the SAME planned path.
 // Attention: belts-on feeds every unit at the nominal speed through H.beltDrive.set every 0.25 s (the 4 Hz snapshot rate); belts-off feeds nothing (the plain walk).
 // Warning: sprint legs are not asserted here (14 m/s overshoots the 1 m planner corner at the Home Core hall); walk and run only.
-// Attention: RC17-itemsA-5 / RC16-routetimes-2 decided HARNESS, not product: the joint probe below crosses a unit joint at 10.4 m/s on a straight lane without any speed loss; the old Thermal walk 'stall' is the follower (planner crosses the wrong-direction half diagonally, the capsule is carried backwards past the follower's forward-only 40-point window and stalls at the wrong unit's end), so belts-on is asserted at walk speed by the straight-lane probe (joint and whole unit), not by a planned-path walk.
+// Note: RC17-itemsA-5 / RC16-routetimes-2 decided HARNESS, not product: the old Thermal walk 'stall' was the follower (the planner crosses the wrong-direction half diagonally and the capsule is carried backwards past the forward-only 40-point window).
+// Note: The joint probe asserts the unit joint on a straight lane; the planned-path belts-on walk at 2.4 m/s now runs with walkgrid o.lateral (steer across the belt while carried behind the path) and lane stops in the travel-direction half, not on the y = 0 seam.
 const { boot } = require('./lib/walkgrid.cjs');
 const mutate = require('./lib/mutate.cjs');
 
@@ -22,6 +23,8 @@ const MUTANTS = {
   'stall-both': { stallFrames: 120, leg: 0 },
   'ease-slow': { patch: [['62-belt-drive.js', 'H.geo.tangent(P.pos, tg);', 'out.ease = 2; H.geo.tangent(P.pos, tg);']], leg: 0 },
   // Note: the lookup leaves a 3 m gap at every unit joint (the drift decays at the exit friction there); only the joint probe runs.
+  // Note: the 2.4 m/s walk without the walkgrid cross-track steering is carried back by the wrong-direction half and never arrives.
+  'walk-no-lateral': { noLateral: true, leg: 0 },
   'joint-gap': { patch: [['62-belt-drive.js', 'if (sw >= list[i].s0 && sw < list[i].s1) return list[i].n;', 'if (sw >= list[i].s0 + 1.5 && sw < list[i].s1 - 1.5) return list[i].n;']], probeOnly: true },
 };
 const MUTATE = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
@@ -32,8 +35,11 @@ const MUT = MUTATE ? MUTANTS[MUTATE] : {};
 const OWN = { walk: 2.4, run: 7 };
 // Note: 'lane:' = the lane centre at the stop's s, 'walk:' = coarse 1 m planning inside a +-12 m band.
 const LEGS = [
-  // Note: slackS = belts-off allowance over 1.06 x plain + 1 s (planner corners, door waits); cornerS = the same loss in the belts-on bound; exitS = the extra off-belt time after leaving the belt at (own + belt) m/s into a 1 m planner corner. All three are measured (implement-belts-times.md) plus about 1 s margin.
-  { name: 'Thermal -> Switchgear', stops: ['term.thermal.prog', 'lane:term.thermal.prog', 'walk:lane:term.power.prog', 'term.power.prog'], speeds: ['run'], plainSpeeds: ['walk'], maxOnOffRatio: { run: 0.9 }, slackS: 3.5, cornerS: 5.5, exitS: 3, beltExtraS: 0 },
+  // Note: slackS = belts-off allowance over 1.06 x plain + 1 s (planner corners, door waits); cornerS = the same loss in the belts-on bound; exitS = the extra off-belt time after leaving the belt at (own + belt) m/s into a 1 m planner corner.
+  // Note: All three are measured (implement-belts-times.md) plus about 1 s margin.
+  { name: 'Thermal -> Switchgear', stops: ['term.thermal.prog', 'lane:term.thermal.prog', 'walk:lane:term.power.prog', 'term.power.prog'], speeds: ['run', 'walk'], plainSpeeds: ['walk'], maxOnOffRatio: { run: 0.9, walk: 0.75 }, slackS: 3.5, cornerS: 5.5, exitS: 3, beltExtraS: 0,
+    // Note: measured at 2.4 m/s own (RC17-belts walk): the capsule is carried back in the wrong half and steered across (walkgrid o.lateral), no corner loss at 10.4 m/s; bounds are the measurement plus about 1 s.
+    perSpeed: { walk: { cornerS: 1.5, exitS: 1, beltExtraS: 2.2, wrongS: 3 } } },
   { name: 'Ops -> Fabrication (gate F2)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.robotics.prog', 'term.robotics.prog'], speeds: ['run'], plainSpeeds: [], maxOnOffRatio: { run: 0.7 }, slackS: 0, cornerS: 7.3, exitS: 3.2, beltExtraS: 0 },
   // Note: RC17-cp2-2, spec gate S:769 / H545: the one leg the H12 gate names.
   { name: 'Ops -> Thermal', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.thermal.prog', 'term.thermal.prog'], speeds: ['run'], plainSpeeds: [], maxOnOffRatio: { run: 0.6 }, slackS: 0, cornerS: 8.5, exitS: 8.6, beltExtraS: 1.5 },
@@ -44,10 +50,10 @@ const legs = MUTATE ? (MUT.probeOnly ? [] : [LEGS[MUT.leg || 0]]) : LEGS;
 let failed = 0, firstFail = null;
 const ck = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); if (!cond) { failed++; if (!firstFail) firstFail = name; } };
 
-function resolveStop(W, spec) {
+function resolveStop(W, spec, laneY = 0) {
   let kind = 'fine', s = spec;
   if (s.startsWith('walk:')) { kind = 'walk'; s = s.slice(5); }
-  if (s.startsWith('lane:')) { const q = resolveStop(W, s.slice(5)).p; return { kind, p: { s: q.s, y: 0, rho: W.R } }; }
+  if (s.startsWith('lane:')) { const q = resolveStop(W, s.slice(5)).p; return { kind, p: { s: q.s, y: laneY, rho: W.R } }; }
   const t = W.O.term.get(s);
   if (!t) throw new Error('unknown terminal ' + s);
   const c = W.H.geo.toCyl(t.stand);
@@ -87,12 +93,14 @@ function walkOnce(W, start, pts, speed, mode, legDir) {
     H.input.run = speed === 'run';
     // Note: let a stale override sample expire (1.5 s) before an unfed run that follows a fed one.
     if (!feed) for (let i = 0; i < 100; i++) W.frame(1 / 60, false);
-    const w = W.walk(pts, { maxSec: capSec });
+    // Note: the 2.4 m/s belts-on walk steers across a belt when it is carried behind the path (walkgrid o.lateral); the diagonal crossing of the wrong-direction half carries the capsule backwards.
+    const w = W.walk(pts, { maxSec: capSec, lateral: speed === 'walk' && mode === 'on' && !MUT.noLateral ? { y: H.C.LANE.halves[legDir > 0 ? 0 : 1].y, dir: legDir } : null });
     return { ok: w.ok, sec: w.gameSec, cls: { off: +cls.off.toFixed(1), right: +cls.right.toFixed(1), wrong: +cls.wrong.toFixed(1) }, stalls: w.stalls.length, falls: w.falls, firstStall: w.stalls[0] ? w.stalls[0].at : null };
   } finally { if (restore) restore(); W.frame = orig; H.input.run = false; H.input.sprint = false; }
 }
 
-// Note: RC17-itemsA-5 joint probe: the real capsule walks a STRAIGHT lane (0.2 m points, belts fed, 2.4 m/s own = 10.4 m/s ground) across a unit joint (lobby | sector at a gate plane) and along the whole unit; a stall or speed loss at the joint fails. Straight points keep the follower out of the question.
+// Note: RC17-itemsA-5 joint probe: the real capsule walks a STRAIGHT lane (0.2 m points, belts fed, 2.4 m/s own = 10.4 m/s ground) across a unit joint (lobby | sector at a gate plane) and along the whole unit; a stall or speed loss at the joint fails.
+// Note: Straight points keep the follower out of the question.
 function jointProbe(W) {
   const H = W.H, rows = H.beltDrive.rows, B = H.C.BELT.speed, ground = OWN.walk + B;
   const j = rows.find((r) => rows.some((q) => q.half === r.half && Math.abs(q.s0 - r.s1) < 1e-6));
@@ -130,12 +138,15 @@ async function main() {
     ck('joint probe: ground speed within 15 m of the joint never below 90% of ' + p.ground + ' m/s (min ' + p.minV + ')', p.minV >= 0.9 * p.ground, p);
     ck('joint probe: no engine errors', W.H.errors.length === W.errorsBefore, W.H.errors.slice(0, 3).map(String));
   }
-  for (const def of legs) {
+  for (const def0 of legs) {
+    const def = def0;
     const t0 = Date.now();
     // Note: load errors of any product file throw inside boot (lib/geometry.cjs __halcyonFileError); engine errors are counted below.
     const W = await boot(MUT.patch ? { patch: MUT.patch } : {});
     const H = W.H;
-    const stops = def.stops.map((s) => resolveStop(W, s));
+    // Note: a lane stop is the centre of the belt half of the travel direction (never the y = 0 seam between the halves, where the two belts cancel and the walker crawls).
+    const dir0 = Math.sign(W.wrap(resolveStop(W, def.stops[def.stops.length - 1]).p.s - resolveStop(W, def.stops[0]).p.s)) || 1;
+    const stops = def.stops.map((s) => resolveStop(W, s, H.C.LANE.halves[dir0 > 0 ? 0 : 1].y));
     let pts = [];
     for (let i = 0; i < stops.length - 1; i++) {
       const a = stops[i], b = stops[i + 1], coarse = b.kind === 'walk';
@@ -161,7 +172,7 @@ async function main() {
       ck(tag + ': units fed 0 m/s give the same time as unfed (' + zero.sec + ' vs ' + off.sec + ' s)', zero.ok && Math.abs(zero.sec - off.sec) <= 0.5, zero);
     }
     for (const sp of def.speeds) {
-      const own = OWN[sp], B = H.C.BELT.speed;
+      const own = OWN[sp], B = H.C.BELT.speed, def = Object.assign({}, def0, def0.perSpeed && def0.perSpeed[sp]);
       const plain = dist / own, model = onBelt / (own + B) + (dist - onBelt) / own;
       const off = walkOnce(W, stops[0].p, pts, sp, 'off', legDir);
       const on = walkOnce(W, stops[0].p, pts, sp, 'on', legDir);
@@ -183,6 +194,7 @@ async function main() {
       console.log('BREAKDOWN ' + JSON.stringify({ leg: def.name, speed: sp, lossVsModelS: +(on.sec - model).toFixed(1), offBeltOnS: +offBeltOn.toFixed(1), offBeltOffRunS: +offBeltOff.toFixed(1), offBeltModelS: +((dist - onBelt) / own).toFixed(1), beltRightS: on.cls.right, beltModelS: +beltModel.toFixed(1), beltEaseS: +(on.cls.right - beltModel).toFixed(2) }));
       ck(tag + ': belt part ' + on.cls.right + ' s <= ' + (beltModel + ease + def.beltExtraS + 0.5).toFixed(1) + ' s (belt model ' + beltModel.toFixed(1) + ' + ease ' + ease.toFixed(2) + ' + 0.5): entry/exit ease only', on.cls.right <= beltModel + ease + def.beltExtraS + 0.5, { right: on.cls.right, beltModel });
       ck(tag + ': off-belt part ' + offBeltOn.toFixed(1) + ' s <= belts-off run ' + offBeltOff.toFixed(1) + ' s + ' + def.exitS + ' s post-belt corner', offBeltOn <= offBeltOff + def.exitS, { offBeltOn, offBeltOff });
+      if (def.wrongS !== undefined) ck(tag + ': time in the wrong-direction half ' + on.cls.wrong + ' s <= ' + def.wrongS + ' s (one crossing, steered across)', on.cls.wrong <= def.wrongS, { wrong: on.cls.wrong, max: def.wrongS });
     }
     console.log('leg wall s ' + ((Date.now() - t0) / 1000).toFixed(0));
     ck(def.name + ': no engine errors', H.errors.length === W.errorsBefore, H.errors.slice(0, 3).map(String));

@@ -2,9 +2,9 @@
 'use strict';
 // Note: RC17-save-3 (C-031/C-025): a GENUINE save written by an older build (98bc6f1 = Thread 014 playtest build, 5ac612f) restores through the real boot path with the current factory programs.
 // Note: evidence class: Simulation verified (Node, candidate worker files via scripts/lib/simulation.cjs; the saves are gzip fixtures written by the old trees' own save path, see scripts/lib/mkold-save.cjs).
-// Run: node scripts/guided-old-save-check.cjs                 (suite on the candidate files)
-//      node scripts/guided-old-save-check.cjs --mutant=NAME   (one deliberate edit; exit 1 + MUTANT-KILLED = killed)
-//      NAME: noupgrade | nosite86 | noplantsite | revcompare | overwriteplayer
+// Note: Run: node scripts/guided-old-save-check.cjs                 (suite on the candidate files)
+// Note: node scripts/guided-old-save-check.cjs --mutant=NAME   (one deliberate edit; exit 1 + MUTANT-KILLED = killed)
+// Note: NAME: noupgrade | nosite86 | noplantsite | revcompare | overwriteplayer
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -41,7 +41,7 @@ async function suite(dir) {
   const ok = (name, cond, detail) => {
     if (!cond) { failed++; console.log('FAIL ' + name + (detail === undefined ? '' : ' ' + JSON.stringify(detail).slice(0, 1500))); } else console.log('ok   ' + name);
   };
-  // ---- reference: a fresh world
+  // Note: reference: a fresh world
   const fw = open(dir, { search: '?newrun=1' });
   let fresh, freshBound, freshText;
   try {
@@ -97,7 +97,7 @@ async function suite(dir) {
     } finally { w.close(); }
   }
 
-  // ---- RC17-save-2: a pre-§12 save (lang part v1) keeps no factory program inactive
+  // Note: RC17-save-2: a pre-§12 save (lang part v1) keeps no factory program inactive
   {
     const old = JSON.parse(loadSave('98bc6f1'));
     old.ops.parts.lang.v = 1;
@@ -111,7 +111,7 @@ async function suite(dir) {
     } finally { w.close(); }
   }
 
-  // ---- class: every installer that skips an id the store holds upgrades a stale factory program instead (a new installer cannot forget it)
+  // Note: class: every installer that skips an id the store holds upgrades a stale factory program instead (a new installer cannot forget it)
   {
     const miss = [];
     for (const f of fs.readdirSync(dir)) {
@@ -122,7 +122,7 @@ async function suite(dir) {
     ok('class: every installer skip-by-lookup (prog.get(d.id)) calls upgradeFactory', miss.length === 0, miss);
   }
 
-  // ---- control: a save of the CURRENT build restores without any factory churn (no program gains a revision)
+  // Note: control: a save of the CURRENT build restores without any factory churn (no program gains a revision)
   {
     const w0 = open(dir, { search: '?newrun=1' });
     let st;
@@ -135,7 +135,7 @@ async function suite(dir) {
     } finally { w.close(); }
   }
 
-  // ---- player-edited factory program is kept (revision, text and author)
+  // Note: player-edited factory program is kept (revision, text and author)
   {
     const old = JSON.parse(loadSave('98bc6f1'));
     const sw = old.ops.parts.lang.programs.find((p) => SWITCH.test(p.id));

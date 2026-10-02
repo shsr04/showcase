@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Note: C-008 AC1 / A68 matrix check: every A01-A64 and J01-J28 has a candidate-linked evidence entry whose checks exist in the runner; entries without a check must say why (honest gap list).
+// Note: C-008 AC1 matrix check: every A01-A64 and J01-J28 has a candidate-linked evidence entry whose checks exist in the runner; entries without a check must say why (honest gap list).
 // Note: evidence class Source inspected (reads scripts/guided-matrix.json and the runner manifest); it proves the map is complete and consistent, not that any acceptance case passes.
 // Usage: node scripts/guided-matrix-check.cjs [--gaps] [--mutate=unknown-check|missing-id|silent-gap|bad-class|missing-journal]
 //   --gaps  print the list of A ids with no automated check and their stated gap

@@ -47,7 +47,7 @@ window.__halcyonFile = "30-ring.js";
   float bin = step(${BELT_U.lo.toFixed(4)}, ms) * step(ms, ${BELT_U.hi.toFixed(4)});
   float bph = ring_pick(${beltSel('uBeltPh')}, bu & 3);
   float bam = ring_pick(${beltSel('uBeltAmt')}, bu & 3) * bin;`;
-  // slat-fade:begin
+  // Note: slat-fade:begin
   // Note: slat temporal AA (RC17-belts-slats-1): the slat phase advances |relative speed| * dt / 0.5 m periods per frame; fade 1 = full slats up to 0.25 period per frame, 0 = plain mean shade from 0.5 (smoothstep between).
   const SLAT_PERIOD = 0.5, SLAT_FADE_LO = 0.25, SLAT_FADE_HI = 0.5;
   const slatFade = (vRel, dt) => {
@@ -59,7 +59,7 @@ window.__halcyonFile = "30-ring.js";
   };
   // Note: the shader blends the slat lines to their means 0.1 and 0.04 (2 * half-width / period) by bfd instead of strobing; per-unit fade read with the same unrolled constant-index select as bph/bam (uBeltFd, packed 4 per vec4); no runtime uniform index (ANGLE/D3D11).
   const FADE_GLSL = `float bfd = ring_pick(${beltSel('uBeltFd')}, bu & 3);`;
-  // slat-fade:end
+  // Note: slat-fade:end
   // Note: a chevron's apex lies ahead in the travel direction; a is the 30 m periodic arc coordinate, so the apex sits at larger a for dir +1.
   const CHEV_TERMS = LANE_HALVES.map((h) => `ring_bnd(${(-h.dir).toFixed(1)} * a - abs(y - (${h.y.toFixed(1)})) * 0.8, 0.0, 0.45, w) * step(abs(y - (${h.y.toFixed(1)})), 1.1)`);
   const CHEV_GLSL = CHEV_TERMS.join('\n             + ');
@@ -1131,9 +1131,34 @@ bool ring_inBuilding(float s, float y, float hgt) {
   const WARM_WIN = 0xffd9a8, COOL_WIN = 0xcfefff, BLUE = 0xdfe7ee;
   const WT = 0.2, DH = 2.35, RIB_STEP = 6;
   // Note: box split into <= 8 m pieces along s, so long walls and slabs follow the deck curvature.
-  function bxs(mb, s0, s1, y, hy, h0, h1, base) {
+  // Note: inner seams are mitred on the seam's radial plane so neighbouring chunks butt exactly (no overlap wedge, no coplanar z-fight; stillsjudge-4 dP rod).
+  function bxs(mb, s0, s1, y, hy, h0, h1, base = BASE) {
     const n = Math.max(1, Math.ceil((s1 - s0) / 8 - 1e-6)), l = (s1 - s0) / n;
-    for (let k = 0; k < n; k++) bx(mb, s0 + (k + 0.5) * l, y, l / 2, hy, h0, h1, base);
+    if (n === 1) return bx(mb, s0 + l / 2, y, l / 2, hy, h0, h1, base);
+    const tn = Math.tan(l / (2 * R));
+    for (let k = 0; k < n; k++) {
+      // Note: end x at local height h: square end (l/2) on the outer ends, radial plane ((base - h) * tan) on inner seams.
+      const xe = (sg, h) => sg * ((sg < 0 ? k > 0 : k < n - 1) ? (base - h) * tn : l / 2);
+      const C = (sg, h, z) => [xe(sg, h), h, z];
+      mb.pushTransform(F(s0 + (k + 0.5) * l, y, 0, 0, base));
+      mboxQuads(mb, [C(-1, h0, -hy), C(1, h0, -hy), C(1, h1, -hy), C(-1, h1, -hy), C(-1, h0, hy), C(1, h0, hy), C(1, h1, hy), C(-1, h1, hy)]);
+      mb.popTransform();
+    }
+    return mb;
+  }
+  // Note: hexahedron from 8 corners (0-3 at -z, 4-7 at +z, order x-/x+ at h0 then x+/x- at h1); planar faces, outward normals.
+  function mboxQuads(mb, c) {
+    const m = [0, 1, 2].map((a) => c.reduce((s, p) => s + p[a], 0) / 8);
+    for (const f of [[0, 3, 2, 1], [4, 5, 6, 7], [0, 4, 7, 3], [1, 2, 6, 5], [0, 1, 5, 4], [3, 7, 6, 2]]) {
+      let [a, b, cc, d] = f.map((i) => c[i]);
+      const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+      let nn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      const fc = [0, 1, 2].map((i) => (a[i] + b[i] + cc[i] + d[i]) / 4);
+      if (nn[0] * (fc[0] - m[0]) + nn[1] * (fc[1] - m[1]) + nn[2] * (fc[2] - m[2]) < 0) { [b, d] = [d, b]; nn = nn.map((x) => -x); }
+      const ln = Math.hypot(nn[0], nn[1], nn[2]) || 1, i0 = mb.nv;
+      for (const p of [a, b, cc, d]) mb.pushVertex(p[0], p[1], p[2], nn[0] / ln, nn[1] / ln, nn[2] / ln);
+      mb.pushTri(i0, i0 + 1, i0 + 2).pushTri(i0, i0 + 2, i0 + 3);
+    }
   }
   function glassRun(s0, s1, y, h0, h1) {
     const n = Math.max(1, Math.ceil((s1 - s0) / 8 - 1e-6));
@@ -3934,7 +3959,7 @@ void main() {
   // ------------------------------------------------------------------ module
   // Note: belt skin (G15.10): per unit a phase (m of travel along +s, mod 30 = the chevron period; the slat period divides it) and a skin amount that fades in with speed; unpowered, tripped, jammed or stopped units stay plain floor.
   // Note: lane data for checks and stills: halves, shader chevron expression, painted stencils, shader unit lookup mirror, live skin state, optional force(row) -> {v, on}.
-  const lane = { halves: LANE_HALVES, chevGlsl: CHEV_GLSL, chevTerms: CHEV_TERMS, stencils: LANE_STENCILS, units: BELT_U, unitAt: beltIndexAt, idxGlsl: BELT_IDX_GLSL, lamp: LAMP_Y, edge: LANE_EDGE, pattern: LANE_PATTERN, step: (dt) => updateBeltSkin(dt), phase: null, amount: null, force: null };
+  const lane = { halves: LANE_HALVES, chevGlsl: CHEV_GLSL, chevTerms: CHEV_TERMS, stencils: LANE_STENCILS, units: BELT_U, unitAt: beltIndexAt, idxGlsl: BELT_IDX_GLSL, lamp: LAMP_Y, edge: LANE_EDGE, pattern: LANE_PATTERN, step: (dt) => updateBeltSkin(dt), phase: null, amount: null, fade: null, force: null };
   // Note: beltAcc is the float64 phase accumulator (a Float32Array one drifts 0.04 m per hour and differs per unit); beltPh is the float32 upload copy.
   const beltAcc = new Float64Array(4 * BELT_U.nq), beltPh = new Float32Array(4 * BELT_U.nq), beltAmt = new Float32Array(4 * BELT_U.nq), beltFd = new Float32Array(4 * BELT_U.nq).fill(1), beltLive = [], tgv = [0, 0, 0];
   // Note: speed source: the lane.force hook (stills, checks) first, then the ops mirror H.opsBind.belt.get(id).m {v, supply, jam, estop, trips} (4 Hz snapshot, extrapolated by its owner).

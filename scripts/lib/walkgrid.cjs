@@ -137,6 +137,9 @@ class World {
     const offF = H.events.on('door-far', (e) => { });
     let i = 0, lastPos = this.cur(), lastCheck = 0;
     const maxFrames = (o.maxSec || 4000) * 60;
+    // Note: laneEnd = index of the last path point inside the lateral lane (o.lateral.y +- 1.5 m); later points leave the lane, so no lateral steering there.
+    let laneEnd = -1;
+    if (o.lateral) for (let k = 0; k < points.length; k++) if (Math.abs(points[k].y - o.lateral.y) < 1.5) laneEnd = k;
     const cs = this.cur();
     while (i < points.length && res.frames < maxFrames) {
       const c = this.cur();
@@ -148,7 +151,11 @@ class World {
       i = bk;
       let j = i;
       while (j < points.length - 1 && Math.hypot(this.wrap(points[j].s - c.s), points[j].y - c.y) < 0.8) j++;
-      const t = points[j], ds = this.wrap(t.s - c.s), dy = t.y - c.y;
+      const t = points[j];
+      // Note: o.lateral = {y, dir} (default off): a capsule more than 1.5 m off its path on a belt unit (wrong direction, or more than 0.6 m off lane y) steers straight across to lane y while its path point is still in the lane, since a belt carries it backwards or along the seam while it chases the path point.
+      const rows = o.lateral ? H.beltDrive.rows : null, bn = o.lateral ? H.beltDrive.at(c.s, c.y) : -1;
+      const lat = bn >= 0 && bd > 1.5 && i <= laneEnd && (rows[bn].dir !== o.lateral.dir || Math.abs(c.y - o.lateral.y) > 0.6);
+      const ds = lat ? 0 : this.wrap(t.s - c.s), dy = (lat ? o.lateral.y : t.y) - c.y;
       if (i >= points.length - 1 && Math.hypot(ds, dy) < (o.tol || 0.6)) { i = points.length; break; }
       P.setLook(Math.atan2(dy, ds), 0);
       this.frame(1 / 60, true);

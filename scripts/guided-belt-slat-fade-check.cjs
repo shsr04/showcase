@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 // Note: RC17-belts-slats-1 (RC16-g8-1): belt slats (period 0.5 m) strobe when the slat phase advances >= 0.25 period per frame; the per-unit fade uniform uBeltFd blends the slat grooves to their mean.
-// Note: Usage: node scripts/guided-belt-slat-fade-check.cjs [--mutate=<name>]. Exit 0 = all PASS, 1 = any FAIL; mutant contract (lib/mutate.cjs): killed = exit 1 + MUTANT-KILLED, survived = exit 3, stale anchor / unknown name / crash = exit 2.
+// Note: Usage: node scripts/guided-belt-slat-fade-check.cjs [--mutate=<name>].
+// Note: Exit 0 = all PASS, 1 = any FAIL; mutant contract (lib/mutate.cjs): killed = exit 1 + MUTANT-KILLED, survived = exit 3, stale anchor / unknown name / crash = exit 2.
 // Attention: evidence class is simulation + source inspection: the real source text of 30-ring.js (fade block, updateBeltSkin), 09-render.js and 03-glsl.js is cut out and evaluated in Node; nothing is compiled or drawn.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -28,6 +29,7 @@ const MUTANTS = {
   'player-sign-flipped': { file: '30-ring.js', from: 'rows[i].dir * v - vp', to: 'rows[i].dir * v + vp' },
   'dir-ignored': { file: '30-ring.js', from: 'rows[i].dir * v - vp', to: 'v - vp' },
   'nan-fade-unguarded': { file: '30-ring.js', from: 'if (!(a >= 0)) return 1;', to: '' },
+  'lane-fade-uninit': { file: '30-ring.js', from: 'amount: null, fade: null, force: null', to: 'amount: null, force: null' },
   'fade-slot-shifted': { file: '30-ring.js', from: 'beltFd[i] = slatFade(', to: 'beltFd[i + 1] = slatFade(' },
   'fade-scales-amount': { file: '30-ring.js', from: 'beltAmt[i] = Math.min(1, v / full);', to: 'beltAmt[i] = Math.min(1, v / full) * slatFade(rows[i].dir * v - vp, dt);' },
   'shader-no-fade-groove': { file: '30-ring.js', from: 'float bgv = mix(0.1, ring_line(sa - bph, 0.5, 0.025, w), bfd)', to: 'float bgv = ring_line(sa - bph, 0.5, 0.025, w)' },
@@ -46,16 +48,16 @@ const T = (name, cond, detail) => {
 // Note: a missing anchor in the real source is a setup error (exit 2), never a failed property.
 const die = (msg) => { throw new Error('SETUP ' + msg); };
 
-// ---------------------------------------------------------------- real constants (00-namespace.js only: C.BELTS, C.BELT)
+// Note: real constants (00-namespace.js only: C.BELTS, C.BELT)
 const sb = { console, setTimeout, performance, URLSearchParams, location: { search: '', href: 'http://x/' }, navigator: { userAgent: 'node' }, addEventListener() {} };
 sb.window = sb; sb.self = sb; vm.createContext(sb);
 for (const f of ['app-bootstrap.js', '00-namespace.js']) vm.runInContext(read(f), sb, { filename: f });
 const C = sb.H.C, ROWS = C.BELTS, N = ROWS.length, NQ = Math.ceil(N / 4), BELT_U = { n: N, nq: NQ };
 
-// ---------------------------------------------------------------- cut the real code out of 30-ring.js
+// Note: cut the real code out of 30-ring.js
 const ring = SRC['30-ring.js'];
 const selLine = /\n\s*const beltSel = [^\n]*;\n/.exec(ring);
-const blockM = /\/\/ slat-fade:begin\n([\s\S]*?)\/\/ slat-fade:end/.exec(ring);
+const blockM = /\/\/ Note: slat-fade:begin\n([\s\S]*?)\/\/ Note: slat-fade:end/.exec(ring);
 const updM = /function updateBeltSkin\(dt\) \{[\s\S]*?\n  \}\n/.exec(ring);
 if (!selLine || !blockM || !updM) die('anchors missing in 30-ring.js (beltSel line ' + !!selLine + ', slat-fade block ' + !!blockM + ', updateBeltSkin ' + !!updM + ')');
 const beltSel = new Function('BELT_U', selLine[0] + '; return beltSel;')(BELT_U);
@@ -63,7 +65,7 @@ const F = new Function('beltSel', 'BELT_U', blockM[1] + '; return { SLAT_PERIOD,
 const { SLAT_PERIOD, slatFade, FADE_GLSL } = F;
 const adv = (vRel, dt) => Math.abs(vRel) * dt / SLAT_PERIOD;
 
-// ---------------------------------------------------------------- 1. pure fade: thresholds, monotone, dt, symmetry
+// Note: 1: pure fade: thresholds, monotone, dt, symmetry
 T('slat period is 0.5 m (shader and fade agree)', SLAT_PERIOD === 0.5 && /ring_line\(sa - bph, 0\.5, 0\.025, w\)/.test(ring.replace(/float bgv = mix\([\d.]+, /, 'float bgv = ')), SLAT_PERIOD);
 T('fade = 1 at 0 relative speed', slatFade(0, 1 / 60) === 1 && slatFade(0, 1 / 30) === 1, [slatFade(0, 1 / 60), slatFade(0, 1 / 30)]);
 const edge = [];
@@ -82,7 +84,7 @@ T('fade is non-increasing in dt at every speed', !dtBad, dtBad);
 T('fade depends on dt: 8 m/s relative is full-ish at 120 fps and plain at 30 fps', slatFade(8, 1 / 120) === 1 && slatFade(8, 1 / 30) === 0 && slatFade(8, 1 / 60) > 0.9 && slatFade(8, 1 / 60) < 1, [slatFade(8, 1 / 120), slatFade(8, 1 / 60), slatFade(8, 1 / 30)]);
 T('fade is symmetric in the sign of the relative speed', [1, 5, 8, 12, 16, 30].every((v) => slatFade(v, 1 / 60) === slatFade(-v, 1 / 60)), null);
 
-// ---------------------------------------------------------------- 2. the Review cases: 8 m/s ride, 16 m/s relative, 22 m/s total, 30 and 60 fps
+// Note: 2: the Review cases: 8 m/s ride, 16 m/s relative, 22 m/s total, 30 and 60 fps
 const BELT = C.BELT.speed;
 const cases = [
   ['ride own half, 8 m/s (relative 0)', 0, { 30: 1, 60: 1 }],
@@ -102,7 +104,7 @@ for (const [name, vr, want] of cases) {
 }
 T('apparent advance numbers match the Review (1.07 and 2.0 periods per frame at 30 fps)', Math.abs(adv(16, 1 / 30) - 1.0667) < 1e-3 && Math.abs(adv(30, 1 / 30) - 2.0) < 1e-9 && Math.abs(adv(16, 1 / 60) - 0.5333) < 1e-3, [adv(16, 1 / 30), adv(30, 1 / 30)]);
 
-// ---------------------------------------------------------------- 3. GLSL select: unrolled, constant indices, equal to the JS fade for every unit
+// Note: 3: GLSL select: unrolled, constant indices, equal to the JS fade for every unit
 const lineM = /float bfd = ring_pick\(([^;]*), bu & 3\);/.exec(FADE_GLSL);
 T('FADE_GLSL is one `float bfd = ring_pick(<select>, bu & 3);` line', !!lineM && FADE_GLSL.trim().split('\n').length === 1, FADE_GLSL);
 const selText = lineM ? lineM[1] : '';
@@ -123,7 +125,7 @@ T('select equals the JS fade for every unit index 0..' + (N - 1) + ' (distinct v
 const sample = Array.from(flat.slice(0, N), (x) => +x.toFixed(2));
 T('test data covers full, partial and zero fade', sample.some((x) => x === 1) && sample.some((x) => x === 0) && sample.some((x) => x > 0 && x < 1), sample);
 
-// ---------------------------------------------------------------- 4. updateBeltSkin: real code, fake world (player velocity, unit speeds)
+// Note: 4: updateBeltSkin: real code, fake world (player velocity, unit speeds)
 function runSkin(units, vp, dt) {
   const rows = ROWS;
   const beltAcc = new Float64Array(4 * NQ), beltPh = new Float32Array(4 * NQ), beltAmt = new Float32Array(4 * NQ), beltFd = new Float32Array(4 * NQ), beltLive = [];
@@ -149,9 +151,10 @@ const half0 = ROWS.findIndex((r) => r.dir > 0), half1 = ROWS.findIndex((r) => r.
   const sprint = runSkin(u, 22, 1 / 60);
   T('sprint 22 m/s total: both halves faded (relative 14 and 30 m/s)', sprint.fd[half0] < 0.2 && sprint.fd[half1] === 0, [sprint.fd[half0], sprint.fd[half1]]);
   T('uploaded fade array is published (env.beltFd and lane.fade), one float per unit slot', r60.env.beltFd === r60.fd && r60.lane.fade === r60.fd && r60.fd.length === 4 * NQ, null);
+  T('lane object literal initialises fade (null, like phase and amount) before the first update', /const lane = \{[^\n]*amount: null, fade: null, force: null \}/.test(ring), null);
   const lowDt = runSkin(u, 0, 1 / 240);
   T('smaller frame time gives a larger fade for the same unit (dt reaches the uniform)', lowDt.fd[half0] > stand60.fd[half0] && stand60.fd[half0] > stand30.fd[half0], [lowDt.fd[half0], stand60.fd[half0], stand30.fd[half0]]);
-  // E-041: the fade never touches the skin amount; a stopped unit keeps amount 0 (plain floor), a moving one follows the real speed.
+  // Note: E-041: the fade never touches the skin amount; a stopped unit keeps amount 0 (plain floor), a moving one follows the real speed.
   const slow = new Array(N).fill(0); slow[half0] = 0.5 * BELT; slow[half1] = 0;
   const rs = runSkin(slow, 0, 1 / 60);
   T('E-041: skin amount follows the real speed (half speed -> 1, stopped -> 0), independent of the fade', rs.am[half0] === 1 && rs.am[half1] === 0 && Math.abs(runSkin(Object.assign(new Array(N).fill(0), { [half0]: 0.25 * BELT * 0.5 }), 0, 1 / 60).am[half0] - 0.5) < 1e-6, [rs.am[half0], rs.am[half1]]);
@@ -161,14 +164,14 @@ const half0 = ROWS.findIndex((r) => r.dir > 0), half1 = ROWS.findIndex((r) => r.
   const one = Object.assign(new Array(N).fill(0), { [half0]: BELT });
   const ro = runSkin(one, 0, 1 / 30), rn = runSkin(one, 0, 1 / 240);
   T('E-041: amount identical for plain-faded (30 fps) and full-slat (240 fps) frames', ro.am[half0] === rn.am[half0] && ro.am[half0] === 1 && ro.fd[half0] === 0 && rn.fd[half0] === 1, [ro.am[half0], rn.am[half0], ro.fd[half0], rn.fd[half0]]);
-  // every unit slot: a distinct unit speed per unit lands in its own fade slot
+  // Note: every unit slot: a distinct unit speed per unit lands in its own fade slot
   const per = new Array(N).fill(0).map((_, i) => (i % 5 === 0 ? 0 : 0.3 + (i % 7) * 0.6)), rp = runSkin(per, 0, 1 / 60);
   const slotBad = [];
   for (let i = 0; i < N; i++) { const want = per[i] > 0 ? slatFade(ROWS[i].dir * per[i], 1 / 60) : slatFade(0, 1 / 60); if (per[i] > 0 && !Object.is(rp.fd[i], Math.fround(want))) slotBad.push({ i, got: rp.fd[i], want }); }
   T('every moving unit gets its own fade in its own slot (slot i holds the fade of unit i)', slotBad.length === 0 && rp.fd.length === 4 * NQ, slotBad.slice(0, 3));
 }
 
-// ---------------------------------------------------------------- 5. shader text, Frame UBO layout
+// Note: 5: shader text, Frame UBO layout
 const patM = /float bgv = mix\(([\d.]+), ring_line\(sa - bph, ([\d.]+), ([\d.]+), w\), bfd\), bhl = mix\(([\d.]+), ring_line\(sa - bph \+ 0\.12, ([\d.]+), ([\d.]+), w\), bfd\);/.exec(ring);
 T('shader: both slat lines blend to their mean by bfd (mean = 2 * halfwidth / period)', !!patM && Math.abs(+patM[1] - 2 * +patM[3] / +patM[2]) < 1e-9 && Math.abs(+patM[4] - 2 * +patM[6] / +patM[5]) < 1e-9 && +patM[2] === SLAT_PERIOD && +patM[5] === SLAT_PERIOD, patM && patM.slice(1));
 T('shader: ${FADE_GLSL} sits after the unit lookup (bu) and before the slat lines', /\$\{BELT_IDX_GLSL\}[\s\S]*\$\{FADE_GLSL\}[\s\S]*float bgv = mix\(/.test(ring), null);

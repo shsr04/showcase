@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Note: static shader lint (Thread 017, RC16-shaders-2, E-014): the ANGLE/D3D11 rules of AGENT-BRIEF 3.4 as a check over every GLSL template literal in public/endurance/js/*.js.
+// Note: static shader lint (C-021, Thread 017, RC16-shaders-2, E-014): the ANGLE/D3D11 rules of AGENT-BRIEF 3.4 as a check over every GLSL template literal in public/endurance/js/*.js.
 // Note: rules: (a) no shadow-map fetch reachable from a vertex shader, (b) no `for (int` loop whose start is not LOOP_ZERO or a literal (unrolled), (c) no uniform array indexed by a runtime expression.
 // Note: SwiftShader (headless) never shows these; the user's D3D11 does. Evidence class: Source inspected (static, Node only, no GPU, no compile).
 // Usage: node scripts/guided-shader-lint-check.cjs [--mutate=NAME] [--self-test] [--list-allow]   exit 0 = clean, 1 = violation, 2 = crash
@@ -19,7 +19,7 @@ function scanTemplates(src, file) {
   const out = [], stack = [];
   let i = 0, mode = 'code', prevSig = '', line = 1;
   const n = src.length;
-  let cur = null; // {start, line, buf, extra, parts} parts[k] = source text of the k-th ${...}
+  let cur = null; // Note: {start, line, buf, extra, parts} parts[k] = source text of the k-th ${...}
   const REGEX_AFTER = '(,=:[!&|?{};+-*%<>~^';
   const endsWithWord = (w) => new RegExp('(^|[^\\w$])' + w + '\\s*$').test(src.slice(Math.max(0, i - 12), i));
   while (i < n) {
@@ -91,7 +91,8 @@ function parseFunctions(text) {
   return fns;
 }
 
-// Note: RC17-shader-2: a `${...}` marker inside an index is expanded, never trusted. A numeric literal is a constant; a name of a known template constant is expanded (recursively) and its text judged; any other JS expression is opaque and fails.
+// Note: RC17-shader-2: a `${...}` marker inside an index is expanded, never trusted.
+// Note: A numeric literal is a constant; a name of a known template constant is expanded (recursively) and its text judged; any other JS expression is opaque and fails.
 function expandIndex(idx, parts, consts, unrolledVars, depth) {
   let why = '';
   const toks = idx.match(/__JS\d+__|[A-Za-z_]\w*|\d+|\S/g) || [];

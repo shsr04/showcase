@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 // Note: C-002 AC5 / RC16-g1-6: route anchors (scripts/lib/route.cjs), ring doors and below-deck ENTRY VIA paths built from the real registry, checked, and publishable with --out FILE.
-// Note: evidence class Simulation verified + geometric (Node, headless geometry + ops records, real colliders); no browser. Usage: node scripts/guided-route-anchors-check.cjs [--out FILE] [--mutate=NAME]. Exit 0 = all PASS.
+// Note: evidence class Simulation verified + geometric (Node, headless geometry + ops records, real colliders); no browser.
+// Note: Usage: node scripts/guided-route-anchors-check.cjs [--out FILE] [--mutate=NAME].
+// Note: Exit 0 = all PASS.
 // Note: the JSON holds geometry and registry data only (no commit id, no time); the default run writes nothing.
 const fs = require('node:fs');
 const route = require('./lib/route.cjs');
@@ -33,12 +35,12 @@ function evaluate(w, routeMod) {
   const SPORT = H.C.HOME_CORE.portal.theta * R, A1 = H.C.GATE_THETA[0] * R;
   const tables = routeMod.tables(SPORT, A1);
 
-  // ---- doors: every ring door id, unique, with a finite position
+  // Note: doors: every ring door id, unique, with a finite position
   const doors = H.ring.doors.map((d) => ({ id: d.id, s: r3(d.s), y: r3(d.y), axis: d.axis, w: r3(d.w), h: r3(d.h) }));
   ok('doors.unique-ids', new Set(doors.map((d) => d.id)).size === doors.length && doors.length > 0, doors.map((d) => d.id).filter((id, i, a) => a.indexOf(id) !== i));
   ok('doors.finite-positions', doors.every((d) => Number.isFinite(d.s) && Number.isFinite(d.y)), doors.filter((d) => !Number.isFinite(d.s) || !Number.isFinite(d.y)).map((d) => d.id));
 
-  // ---- anchors: every table point stands on walkable, head-clear ground
+  // Note: anchors: every table point stands on walkable, head-clear ground
   const anchors = [];
   for (const [table, pts] of Object.entries(tables)) pts.forEach((p, i) => {
     const grounds = new Set();
@@ -53,7 +55,7 @@ function evaluate(w, routeMod) {
   const missing = [...used].filter((k) => k !== 'cabinToHall' && !tables[k]);
   ok('anchors.plan-keys-exist', used.size > 0 && !missing.length && !!tables.cabinDoor && !!tables.hallWest, missing);
 
-  // ---- Operations anchors: constants agree with the table rows and with real door ids
+  // Note: Operations anchors: constants agree with the table rows and with real door ids
   const oa = routeMod.OPS_ANCHORS, near = (a, b) => Math.abs(a - b) < 1e-6;
   ok('anchors.ops-constants-in-tables', tables.opsHall && tables.opsRoom && near(oa.hallY, tables.opsHall[0].y) && near(oa.roomY, tables.opsRoom[0].y) && near(oa.roomY, oa.doorY + 1.5), { oa, hall: tables.opsHall && tables.opsHall[0].y, room: tables.opsRoom && tables.opsRoom[0].y });
   const doorRow = (id) => doors.find((d) => d.id === id);
@@ -61,7 +63,7 @@ function evaluate(w, routeMod) {
   const lobbyAnchor = anchors.find((a) => a.id === 'opsInside#0');
   ok('anchors.ops-doors-resolve', !!roomDoor && !!lobbyAnchor && lobbyAnchor.doors.length > 0 && !lobbyAnchor.doors.includes(roomDoor.id) && !!doorRow(lobbyAnchor.doors[0]), { roomDoor, lobby: lobbyAnchor && lobbyAnchor.doors });
 
-  // ---- ENTRY VIA: ring directory register + the records that print an ENTRY VIA line
+  // Note: ENTRY VIA: ring directory register + the records that print an ENTRY VIA line
   const reg = H.ringKit.REGISTER.map(([fn, name, addr, via]) => ({ fn, name, addr, via: via || null }));
   const levels = H.ring.levels, sectorOf = (sP) => Math.floor((((sP % L) + L) % L) / (L / 6)) + 1;
   const stairs = H.ring.walk.stairs;

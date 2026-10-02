@@ -4,7 +4,7 @@
 // Note: evidence class Simulation verified (Node, candidate worker files) plus source inspection of the shared view files; not a route walk and not a fresh-player result.
 // Usage: node scripts/guided-origins-check.cjs [--no-fixture] [--mutate=NAME]
 //   --no-fixture   skip the data-only fixtures (baseline enumeration of the shipped registries)
-//   --mutate=NAME  inject one defect, the run must FAIL: assoc | slot-controller | whitelist | honesty | robot-shape | control-assoc | work-drop | literal | fixture-incomplete | new-view-file | belt-obs-drop | belt-path-hole | belt-trip-silent
+// Note: --mutate=NAME  inject one defect, the run must FAIL: assoc | slot-controller | whitelist | honesty | robot-shape | control-assoc | work-drop | literal | fixture-incomplete | new-view-file | belt-obs-drop | belt-path-hole | belt-trip-silent
 // Note: origins come from registries (equipment interfaces, SLOTS, robots, work categories, controls); no shipped ID appears in this file, only the fixture names it registers itself.
 // Note: path states are driven through the network registry (temporary edge = healthy, cut edges = unreachable, healthy then cut = stale); expectations come from raw equip.observe and the check's own history, never from the views.
 const fs = require('node:fs');
@@ -442,7 +442,7 @@ async function main() {
     }
     void stamp;
 
-    // ------------------------------------------------------------ belt units (RC17-origins-1): every BELT_CTL unit and its BELT_DRV drives, read through the terminal path in all three honest states
+    // Note: belt units (RC17-origins-1): every BELT_CTL unit and its BELT_DRV drives, read through the terminal path in all three honest states
     // Note: oracle is the raw network (reachable or not) and the catalogue member list; the observation under test is equip.observe and its worker read.
     const beltNodes = BU.flatMap((x) => [{ id: x.unit.id, term: x.term, fields: x.fields, owner: x.unit.id }].concat(x.drives.map((d) => ({ id: d.unit.id, term: x.term, fields: d.fields, owner: x.unit.id }))));
     const beltPhase = async (phase) => {
@@ -525,7 +525,7 @@ async function main() {
       check('control', K[0], 'worker read equals the shared record', MUTATE === 'control-assoc' || a === b, 'differs');
     }
 
-    // ------------------------------------------------------------ belt trips: a jam must read tripped through the terminal path and annunciate through the shared catalogue-driven trip list
+    // Note: belt trips: a jam must read tripped through the terminal path and annunciate through the shared catalogue-driven trip list
     // Note: last belt step because the jam stays until the unit is reset; the generic annunciator finds units by the `tripped` member, not by id.
     for (const x of BU) if (x.unit.impl && x.unit.impl.damage) x.unit.impl.damage(1);
     await w.jump(3);

@@ -119,7 +119,7 @@ window.__halcyonFile = "86-ops-content.js";
   const linkTable = () => ({ t: 'table', columns: ['Service connection', 'Controller', 'Role', 'Location', 'Repair control'], rows: linkSlots().map(([sid, s]) => [sid, s.controller || '—', slotRoleWord(s), s.room || '—', slotLegend(sid, s)]) });
 
   man({
-    id: 'THERM-SERVICE', rev: 11, title: 'Thermal plant service manual', kind: 'service', terminal: 'doc.thermal', canonical: true,
+    id: 'THERM-SERVICE', rev: 12, title: 'Thermal plant service manual', kind: 'service', terminal: 'doc.thermal', canonical: true,
     covers: { equipment: ['thermal.controller_a', 'thermal.controller_b', 'thermal.controller_c', 'thermal.controller_d', 'thermal.loop_b', 'thermal.pump_b', 'thermal.radiator_b'].concat(linkSlots().map(([sid]) => sid)), interfaces: ['THM_CTL@1', 'THM_LOOP@1', 'PUMP_CTL@1'] },
     legacy: { '1': 'operation', '2': 'controls', '3': 'procedure', '4': 'troubleshooting.radiator', '5': 'troubleshooting.radiator', '6': 'troubleshooting', '7': 'troubleshooting.receiver-protection', '8': 'reference' },
     sections: [
@@ -215,7 +215,7 @@ window.__halcyonFile = "86-ops-content.js";
         { t: 'p', text: 'E-THM codes report what was measured or done (trip opened, configuration rejected, controller restarted on default), not the cause. E-LINK-0217 is a link-layer code (CTRL-LINK §4.2).' },
       ]),
       C('reference', 'Technical reference', [
-      ], { reference: ['THM_CTL', 'THM_LOOP', 'PUMP_CTL'], errors: ['E-LINK-0217', 'E-THM-0201', 'E-THM-0202', 'E-THM-0203', 'E-THM-0204', 'E-THM-0205', 'E-THM-0206', 'E-THM-0207'] }),
+      ], { reference: ['THM_CTL', 'THM_LOOP', 'PUMP_CTL'], errors: ['E-LINK-0217', 'E-THM-0201', 'E-THM-0202', 'E-THM-0203', 'E-THM-0204', 'E-THM-0205', 'E-THM-0206', 'E-THM-0207', 'E-WTR-0503'] }),
       C('background', 'Plant background', [
         { t: 'p', text: 'Endurance rejects waste heat through four pumped water-glycol loops, each with its own controller, pump, radiator bypass valve and exterior radiator panel set on the opaque lower hull. Panel faces are edge-on to the sun. Loop B is sized for the receiver at full reception power plus the equipment bay; at the factory default pump speed it carries the bay but not a receiver in continuous reception.' },
         { t: 'p', text: 'thermal.controller_b was relocated to rack T-2 during the D140 radiator retrofit (WO-3317). Its data harness leaves Machine Hall 1 through the radiator-root penetration RP-4 of sector 4, the only hull pass for loop B control cabling. Route separation of its two links was waived (design waiver DW-0317-04, D137): one event in the conduit can take out both links.' },
@@ -295,7 +295,7 @@ window.__halcyonFile = "86-ops-content.js";
   const REPLACE_SOURCE = 'PROCEDURE replace_service_link\n\nSETTINGS\n  robot           : ROB_SVC         = robots.service_unit_a\n  slot            : SLOT<CTL_LINK>  = comms.service_connection_b\n  spare           : STOCK<CTL_LINK> = stores.locker_a.link_03\n  service_timeout : DURATION        = 45 min\n\nSTEPS\n  010  robot.replace_module\n         target = slot\n         replacement = spare\n         RESULT job\n\n  020  WAIT  job.done\n         TIMEOUT service_timeout\nEND';
 
   man({
-    id: 'ROBOT-SERVICE', rev: 8, title: 'Service robots · operation and supported work', kind: 'service', terminal: 'doc.robotics', canonical: true,
+    id: 'ROBOT-SERVICE', rev: 9, title: 'Service robots · operation and supported work', kind: 'service', terminal: 'doc.robotics', canonical: true,
     covers: { equipment: ['robots.service_unit_a'].concat(linkSlots().map(([sid]) => sid)), interfaces: ['ROB_SVC@1'] },
     legacy: { '1': 'operation', '2': 'controls', '3': 'controls', '4': 'procedure', '5': 'during-work', '6': 'completion', '7': 'troubleshooting', '8': 'operation', '8.1': 'during-work', '8.2': 'before-starting', '8.3': 'procedure.replace', '9': 'reference' },
     sections: [
@@ -374,7 +374,7 @@ window.__halcyonFile = "86-ops-content.js";
         ] },
       ]),
       C('reference', 'Technical reference', [
-      ], { reference: ['ROB_SVC'], errors: ['E-ROB-0201', 'E-ROB-0202', 'E-ROB-0203', 'E-ROB-0204', 'E-ROB-0205', 'E-ROB-0206', 'E-ROB-0207', 'E-ROB-0208', 'E-ROB-0209', 'E-ROB-0210', 'E-ROB-0211', 'E-ROB-0212', 'E-ROB-0213', 'E-ROB-0214', 'E-STO-0303'] }),
+      ], { reference: ['ROB_SVC'], errors: ['E-ROB-0201', 'E-ROB-0202', 'E-ROB-0203', 'E-ROB-0204', 'E-ROB-0205', 'E-ROB-0206', 'E-ROB-0207', 'E-ROB-0208', 'E-ROB-0209', 'E-ROB-0210', 'E-ROB-0211', 'E-ROB-0212', 'E-ROB-0213', 'E-ROB-0214', 'E-ROB-0215', 'E-STO-0303'] }),
     ],
   });
 
