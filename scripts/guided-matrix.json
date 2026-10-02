@@ -1178,15 +1178,21 @@
      "check": "routes",
      "class": "Geometric inspection",
      "scope": "route legs"
+    },
+    {
+     "check": "belt-times",
+     "class": "Simulation verified",
+     "scope": "leg times with the belts powered and unpowered on the real capsule and floor drive: no stall, unpowered = plain walk, on/off ratio and on-belt share model"
     }
    ],
    "classes": [
-    "Geometric inspection"
+    "Geometric inspection",
+    "Simulation verified"
    ],
    "remainingEvidence": [
     "Review stills"
    ],
-   "gap": "Belt-aware travel times with belts powered and unpowered are not asserted",
+   "gap": "Belt-aware leg times are asserted for 2 legs at run speed (plain walk unpowered); sprint and belts-on at walk speed are not asserted (planner corner, unit-end stall), and no route is walked",
    "automated": true,
    "result": null
   },

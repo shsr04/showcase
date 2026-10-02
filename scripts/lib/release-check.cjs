@@ -270,21 +270,14 @@ const MUTANTS = {
   'hold-at-boot': [['const relHeld = (g, t) => !!g.cyc && g.hold > t;', 'const relHeld = (g, t) => g.hold > t;'], ['hold: -1e9, cyc: false', 'hold: -1, cyc: false']],
 };
 async function releaseSemantics(ck, mutant) {
-  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), vm = require('node:vm');
+  const vm = require('node:vm');
   const { createSimulation } = require('./simulation.cjs');
+  const { mutantDir } = require('./mutate.cjs');
   let directory, tmp = null;
+  // Note: rm16-D1/D2 unique anchors are checked before the temp dir exists; the dir is removed in finally (and on exit by lib/mutate.cjs).
   if (mutant) {
-    const src = path.join(__dirname, '../../public/endurance/js');
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rel-mutant-' + mutant + '-'));
-    fs.cpSync(src, tmp, { recursive: true });
-    const f = path.join(tmp, '83-ops-plant.js');
-    let text = fs.readFileSync(f, 'utf8');
-    for (const [from, to] of MUTANTS[mutant]) {
-      if (text.split(from).length !== 2) throw new Error('mutant ' + mutant + ': anchor text not found exactly once in 83-ops-plant.js: ' + from);
-      text = text.replace(from, () => to);
-    }
-    fs.writeFileSync(f, text);
-    directory = tmp;
+    tmp = mutantDir({ prefix: 'rel-mutant-' + mutant, edits: MUTANTS[mutant].map(([from, to]) => ['83-ops-plant.js', from, to]) });
+    directory = tmp.dir;
   }
   const w = createSimulation({ seed: 731, search: '?newrun=1', directory });
   const ev = (src) => JSON.parse(vm.runInContext('JSON.stringify((() => { ' + src + ' })())', w.sandbox));
@@ -338,22 +331,24 @@ async function releaseSemantics(ck, mutant) {
     set(`const s = H.ops.plant.S.bnd['bnd.gate_a1_door_1']; s.pos = 1; s.req = 1; return 0;`);
     const qo = press(id(0, 'b')); const dq = view(0);
     ck('E-026 depleted battery, leaf already open (FIXTURE): press accepted without a battery, no charge', !qo.err && /already open/.test(qo.res || '') && dq.charge === dz.charge, { qo, dq });
-  } finally { w.close(); if (tmp) fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { w.close(); if (tmp) tmp.cleanup(); }
 }
 async function runRelease(want) {
   log('\n=== RELEASE (C-032, A56, H13) ===');
-  // Note: the word `semantics` runs the E-026 part alone (about 1 min) for quick iteration; plain `release` runs everything.
-  const only = want.includes('semantics');
+  // Note: the word `semantics` runs the E-026 part alone for quick iteration; plain `release` runs everything.
+  // Note: rm16-G1 the word `guards` (with `mutants`) runs ONLY the three enclosed-cell mutants: no plain checks, no semantics mutants.
+  const guards = want.includes('guards');
+  const only = want.includes('semantics') || guards;
   if (!only) { await releaseEnclosed(check, null, false); await releaseRefusals(check); await releasePersist(check); }
-  await releaseSemantics(check, null);
+  if (!guards) await releaseSemantics(check, null);
   if (want.includes('mutants')) {
-    for (const m of Object.keys(MUTANTS)) {
+    if (!guards) for (const m of Object.keys(MUTANTS)) {
       let fails = 0; const local = (name, ok, detail) => { if (!ok) fails++; log('  [mutant ' + m + '] ' + (ok ? 'pass ' : 'FAIL ') + name + (ok || detail === undefined ? '' : ' :: ' + (typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 160))); };
       log('\n--- MUTANT ' + m + ' (E-026 semantics) ---');
       await releaseSemantics(local, m);
       check('mutation proof: E-026 mutant "' + m + '" is caught by the semantics checks (' + fails + ' failing checks)', fails > 0, fails);
     }
-    if (!only) for (const m of ['handler', 'powered', 'panel-guard']) {
+    if (!want.includes('semantics')) for (const m of ['handler', 'powered', 'panel-guard']) {
       let fails = 0; const local = (name, ok, detail) => { if (!ok) fails++; log('  [mutant ' + m + '] ' + (ok ? 'pass ' : 'FAIL ') + name + (ok || detail === undefined ? '' : ' :: ' + (typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 160))); };
       log('\n--- MUTANT ' + m + ' (first enclosed-cell case only) ---');
       await releaseEnclosed(local, m, true);

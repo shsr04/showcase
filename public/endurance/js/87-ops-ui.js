@@ -85,7 +85,7 @@ window.__halcyonFile = "87-ops-ui.js";
           try { st.power = OPS.power.attach(id, { bus: 'power.bus.s' + (t.sector + 1), kW: t.role === 'ops' || t.role === 'altops' ? 0.8 : 0.35, priority: t.role === 'ops' || t.role === 'altops' ? 1 : 2 }) || null; } catch (e) { H.warn('ops-ui: power.attach ' + id + ' failed: ' + e.message); }
         }
       }
-      installPanelPrograms();
+      OPS.prog.installer(installPanelPrograms);
       OPS.persist.register('terminals', {
         save: () => Object.fromEntries([...TS].filter(([, v]) => v.st.damaged).map(([k]) => [k, { damaged: true }])),
         load(d) { for (const [k, v] of TS) v.st.damaged = !!(d && d[k] && d[k].damaged); },
@@ -337,7 +337,7 @@ window.__halcyonFile = "87-ops-ui.js";
     const starts = bs.length ? 'starts ' + procName(bs[0]) + (bs.length > 1 ? ' (+' + (bs.length - 1) + ')' : '') : 'starts nothing';
     const last = rec.last && rec.last.length ? rec.last[0] : null;
     const evRun = last && OPS.runs && OPS.runs.list ? (safe(() => OPS.runs.list({ limit: 200 }), []) || []).find((r) => r.origin && r.origin.event === last.id) : null;
-    return { id: rec.id, legend: info ? info.legend : rec.label, human: info ? info.human : rec.label, place, area: info && info.area || null, held: rec.progTerms.includes(termId), starts, bindings: bs, last, lastRun: evRun ? evRun.id : null, lastRunStatus: evRun ? evRun.status : null, manuals: rec.manuals.slice(), docTerms: rec.docTerms.slice() };
+    return { id: rec.id, legend: info ? info.legend : rec.label, human: info ? info.human : rec.label, place, area: info && info.area || null, held: rec.progTerms.includes(termId), beside: !!anchor && anchor === termId, starts, bindings: bs, last, lastRun: evRun ? evRun.id : null, lastRunStatus: evRun ? evRun.status : null, manuals: rec.manuals.slice(), docTerms: rec.docTerms.slice() };
   }
   OPS.consoles = { controlHint, programStarts, startText, controls: controlsList, controlRecord, controlLines, save: saveProgram, lastSave: (id) => saveLog.get(id) || null, consequence, panelPress, panelControlId: (tid, member) => { const T = OPS.term.get(tid); return T && T.panel ? panelCtlId(T.panel, member) : null; } };
 
@@ -502,13 +502,6 @@ window.__halcyonFile = "87-ops-ui.js";
   #ops-ws .diag { padding: 4px 8px; border-left: 3px solid var(--ink); background: var(--paper); margin: 4px 0; cursor: pointer; line-height: var(--lh); overflow-wrap: anywhere; }
   #ops-ws .diag.ok { border-left-color: var(--line); cursor: default; }
   #ops-ws .dark { position: absolute; inset: 0; background: var(--ink); color: var(--paper); display: flex; align-items: center; justify-content: center; font: 400 var(--fs-sm) var(--font, system-ui, sans-serif); z-index: 6; }
-  #ops-ws .pgsplit { display: flex; gap: 12px; align-items: flex-start; }
-  #ops-ws .pgsplit > .pglist { width: 240px; flex: none; max-height: calc(89vh - 190px); overflow-y: auto; overflow-x: hidden; }
-  #ops-ws .pgsplit > .pgmain { flex: 1; min-width: 0; }
-  @media (max-width: 800px) {
-    #ops-ws .pgsplit { flex-direction: column; align-items: stretch; }
-    #ops-ws .pgsplit > .pglist { width: auto; max-height: 24vh; }
-  }
   /* G20 documentation surface: same tokens as every terminal view, headings are bold 16, body column 80ch. */
   #ops-ws .doc-surface, #ops-ws .doc-surface * { font-family: var(--font, system-ui, sans-serif); }
   #ops-ws .doc-surface { text-align: left; }
@@ -610,11 +603,13 @@ window.__halcyonFile = "87-ops-ui.js";
   `;
 
   // ------------------------------------------------------------ workspace state
-  const ui = { open: null, view: null, root: null, main: null, nav: null, openedAt: 0, lastRefresh: 0, buffers: new Map(), sel: {}, termLog: new Map(), hist: new Map(), wasDark: false, armed: null, armT: 0, kmap: null, skSig: null, msg: '', msgT: 0 };
+  const ui = { open: null, view: null, root: null, main: null, nav: null, openedAt: 0, lastRefresh: 0, renderAt: null, dirty: false, nRender: 0, buffers: new Map(), sel: {}, termLog: new Map(), hist: new Map(), wasDark: false, armed: null, armT: 0, kmap: null, skSig: null, msg: '', msgT: 0 };
   OPS.ui = {
     open: (id) => openConsole(id),
     close: () => closeConsole(),
     current: () => ui.open,
+    // Note: test hook: number of view renders so far (guided-render-rate-check).
+    renderCount: () => ui.nRender,
     view: () => ui.view,
     setView: (v) => { if (ui.open) switchView(v); },
     mode: () => (ui.open ? (editMode() ? 'EDIT' : 'CMD') : null),
@@ -828,13 +823,29 @@ window.__halcyonFile = "87-ops-ui.js";
     ui.conn.textContent = net ? 'network · connected' : 'network · no path';
     ui.conn.className = net ? 'sub' : 'sub bad';
   }
+  const realNow = () => (H.time && H.time.real) || 0;
   function renderView(full) {
+    ui.nRender++; ui.dirty = false; ui.renderAt = realNow();
     const t = OPS.term.get(ui.open);
     if (ui.main) ui.main.classList.toggle('doc-surface', !!t && (t.role === 'doc' || ui.view === 'docindex'));
     header();
     const fn = RENDER[ui.view];
     if (!fn) { ui.main.innerHTML = ''; ui.main.appendChild(el('div', { class: 'unavail' }, 'View unavailable')); return; }
     try { fn(ui.main, t, full); } catch (e) { H.error('ops-ui view ' + ui.view, e); ui.main.innerHTML = ''; ui.main.appendChild(el('div', { class: 'unavail' }, 'Display fault · ' + e.message)); }
+  }
+  // Note: shared gate for read completions (worker mode): they update caches only and ask for one coalesced render, at least RENDER_GAP after the last one, full=false so busy() keeps a focused input.
+  const RENDER_GAP = 0.5;
+  function flushRender() {
+    if (!ui.dirty || !ui.open || !ui.main) return false;
+    const now = realNow();
+    if (ui.renderAt !== null && now - ui.renderAt < RENDER_GAP) return false;
+    renderView(false);
+    return true;
+  }
+  function completionRender(id, views) {
+    if (ui.open !== id || !views.includes(ui.view) || !ui.main || !ui.main.isConnected) return false;
+    ui.dirty = true;
+    return flushRender();
   }
   const overviewCache = new Map(), overviewPending = new Set();
   function overviewData(t) {
@@ -876,7 +887,7 @@ window.__halcyonFile = "87-ops-ui.js";
           });
         }).finally(() => {
           overviewPending.delete(id);
-          if (ui.open === id && ['overview', 'work', 'runs'].includes(ui.view) && ui.main && ui.main.isConnected) renderView(true);
+          completionRender(id, ['overview', 'work', 'runs']);
         });
       }
       return cached;
@@ -1425,7 +1436,7 @@ window.__halcyonFile = "87-ops-ui.js";
           faultCache.set(id, out);
         }).finally(() => {
           faultPending.delete(id);
-          if (ui.open === id && ui.view === 'overview' && ui.main && ui.main.isConnected) renderView(true);
+          completionRender(id, ['overview']);
         });
       }
       return cached;
@@ -1579,7 +1590,7 @@ window.__halcyonFile = "87-ops-ui.js";
         workPending.add(t.id);
         worker.readSnapshot('work.list', [{ terminal: t.id }]).then((r) => { workCache.set(t.id, { rows: Array.isArray(r.value) ? r.value : null, at: performance.now(), sampledAt: r.sampledAt }); }, () => {}).finally(() => {
           workPending.delete(t.id);
-          if (ui.open === t.id && ['overview', 'work', 'runs'].includes(ui.view) && ui.main && ui.main.isConnected) renderView(false);
+          completionRender(t.id, ['overview', 'work', 'runs']);
         });
       }
       return c ? c.rows : null;
@@ -2088,18 +2099,19 @@ window.__halcyonFile = "87-ops-ui.js";
     const sig = all.length + '|' + [...here].join(',');
     const hit = ctlGroups.get(t.id);
     if (hit && hit.sig === sig) return hit;
-    const held = [], near = [], other = [];
+    const held = [], beside = [], near = [], other = [];
     for (const c of all) {
       const h = K.controlHint(K.controlRecord(c.id), t.id);
       if (!h) continue;
       const d = OPS.controls && OPS.controls.get ? safe(() => OPS.controls.get(c.id), null) : null;
       const loc = d && d.location || {};
       const item = { c, h, text: `${c.id} ${c.label || ''} ${c.subsystem || ''} ${h.legend} ${h.place}`.toLowerCase(), sort: `${h.area || ''}|${h.legend}` };
-      if (h.held) held.push(item); else if (loc.room && t.room && (loc.room === t.room || loc.room.startsWith(t.room + ' ·'))) near.push(item); else other.push(item);
+      // Note: data rule (RC16-stillsjudge-7): a control anchored at this terminal is listed and counted here, held or not.
+      if (h.held) held.push(item); else if (h.beside) beside.push(item); else if (loc.room && t.room && (loc.room === t.room || loc.room.startsWith(t.room + ' ·'))) near.push(item); else other.push(item);
     }
     const byLegend = (a, b) => a.sort.localeCompare(b.sort);
-    held.sort(byLegend); near.sort(byLegend); other.sort(byLegend);
-    const v = { sig, held, near, other, total: all.length };
+    held.sort(byLegend); beside.sort(byLegend); near.sort(byLegend); other.sort(byLegend);
+    const v = { sig, held, beside, near, other, total: all.length };
     ctlGroups.set(t.id, v);
     return v;
   }
@@ -2114,17 +2126,18 @@ window.__halcyonFile = "87-ops-ui.js";
     const q = el('input', { type: 'text', placeholder: 'Search control label, legend, panel or ID', 'data-slash': '', 'data-results': '', 'data-region': '', 'aria-label': 'Filter the controls', value: sel.cf || '' });
     const f = (sel.cf || '').trim().toLowerCase();
     const pass = (x) => !f || x.text.includes(f);
-    const held = grp.held.filter(pass), near = grp.near.filter(pass), other = grp.other.filter(pass);
-    const everything = [...held, ...near, ...other];
+    const held = grp.held.filter(pass), beside = grp.beside.filter(pass), near = grp.near.filter(pass), other = grp.other.filter(pass);
+    const everything = [...held, ...beside, ...near, ...other];
     if (!sel.ctl || !everything.some((x) => x.c.id === sel.ctl)) sel.ctl = everything.length ? everything[0].c.id : null;
     const mk = (x) => G.row(x.h.legend, x.h.place, x.h.starts, { item: 'ctl:' + x.c.id, on: x.c.id === sel.ctl, opens: true, onclick: () => { sel.ctl = x.c.id; redraw(); } });
     const panels = [];
     panels.push(G.panel('Controls', [
       G.note('Physical controls are operated in the ship, at the place shown. Select one to see what it starts.'),
-      G.note(`${grp.held.length} control${grp.held.length === 1 ? '' : 's'} start programs held at this terminal. ${grp.total - grp.held.length} others.`),
+      G.note(`${grp.held.length} control${grp.held.length === 1 ? '' : 's'} start programs held at this terminal${grp.beside.length ? `; ${grp.beside.length} more stand${grp.beside.length === 1 ? 's' : ''} beside this terminal` : ''}. ${grp.total - grp.held.length - grp.beside.length} others.`),
       G.row('Search', q, null, { wide: true }),
     ], { sec: 'controls-scope', accent: false }));
     if (held.length) panels.push(G.panel('Held at this terminal', [G.list(held.map(mk), { keep: 'ctl-held', label: 'Controls held here' })], { accent: true }));
+    if (beside.length) panels.push(G.panel('Beside this terminal', [G.list(beside.map(mk), { keep: 'ctl-beside', label: 'Controls beside this terminal' })], { accent: true }));
     // Note: the selected control's record sits right under the list it came from, top to bottom: what it is, where, what it starts, what it did last.
     const rec = sel.ctl ? K.controlRecord(sel.ctl) : null;
     const h = rec ? K.controlHint(rec, t.id) : null;
@@ -3272,7 +3285,7 @@ window.__halcyonFile = "87-ops-ui.js";
         return;
       }
       if (ui.wasDark) { ui.wasDark = false; renderShell(); return; }
-      if (now - ui.lastRefresh < 1) return;
+      if (now - ui.lastRefresh < 1) { flushRender(); return; }
       ui.lastRefresh = now;
       updateCwStrip();
       renderView(false);

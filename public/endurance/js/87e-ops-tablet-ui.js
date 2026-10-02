@@ -11,7 +11,7 @@ window.__halcyonFile = "87e-ops-tablet-ui.js";
   const TABS = [['near', 'Near me'], ['all', 'All controls'], ['rec', 'Record']];
   const KEYS = [['Up / Down', 'select a control'], ['Enter', 'operate it (a group: open or close)'], ['L', 'lift the cover'], ['/', 'filter by name, legend, room'], ['1 2 3', 'tabs'], ['?', 'this key list'], ['Q or Esc', 'lower the tablet']];
   const TB_CSS = `
-  #ops-tablet { position: fixed; right: 2vw; top: 8vh; bottom: 6vh; width: min(520px, 56vw); display: flex; flex-direction: column; gap: 8px; padding: 8px; box-sizing: border-box; background: var(--paper); color: var(--ink); border: 1px solid var(--ink);
+  #ops-tablet { --c3: 112px; position: fixed; right: 2vw; top: 8vh; bottom: 6vh; width: min(520px, 56vw); display: flex; flex-direction: column; gap: 8px; padding: 8px; box-sizing: border-box; background: var(--paper); color: var(--ink); border: 1px solid var(--ink);
     font: 400 var(--fs)/var(--lh) var(--font, system-ui, sans-serif); z-index: 40; user-select: text; -webkit-user-select: text; }
   #ops-tablet[hidden], #tb-chip[hidden], #ops-tablet input[hidden] { display: none; }
   #ops-tablet .tb-hd { display: flex; flex-direction: column; min-width: 0; }
@@ -102,8 +102,10 @@ window.__halcyonFile = "87e-ops-tablet-ui.js";
   function listPanel() {
     const title = S.tab === 'near' ? 'Controls within reach' : 'All registered controls';
     const rows = S.items.map((it, i) => {
-      if (it.type === 'g') return G.row(it.g.room || '', it.g.label, it.open && S.tab === 'all' ? '' : S.tab === 'all' ? it.g.rows.length + ' controls' : '', { item: i, on: i === S.cursor, bold: 'body', onclick: () => { S.cursor = i; if (S.tab === 'all') toggleGroup(it.key); render(); } });
-      return G.row(it.e.legendLines.join(' · ') || '', it.e.label, statusWord(it.id), { item: i, on: i === S.cursor, indent: 1, onclick: () => { S.cursor = i; render(); } });
+      // Note: the tablet is one narrow column: no lead column, the room or plate legend rides as a muted line above the name.
+      const above = (t) => (t ? el('div', { class: 'muted' }, t) : null);
+      if (it.type === 'g') return G.row('', [above(it.g.room), el('b', null, it.g.label)], it.open && S.tab === 'all' ? '' : S.tab === 'all' ? G.plural(it.g.rows.length, 'control') : '', { item: i, on: i === S.cursor, onclick: () => { S.cursor = i; if (S.tab === 'all') toggleGroup(it.key); render(); } });
+      return G.row('', [above(G.legend(it.e.legendLines, ' · ')), it.e.label], statusWord(it.id), { item: i, on: i === S.cursor, indent: 1, onclick: () => { S.cursor = i; render(); } });
     });
     const none = S.tab === 'near' ? (S.eye ? 'No registered control within reach of this spot. Walk up to a panel, or look under All controls.' : 'Your position is unknown.') : 'No control matches.';
     return G.panel(title, rows.length ? [G.list(rows, { tall: true, keep: 'tb-list' })] : [G.note(none)], { accent: true, keep: true });

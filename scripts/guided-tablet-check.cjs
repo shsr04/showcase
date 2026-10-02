@@ -38,6 +38,9 @@ const MUTANTS = {
   uicapture: { file: UI, from: "if (H.input.capture) safe(() => H.input.capture(true));", to: '' },
   uirate: { file: UI, from: 'H.time.real - S.last >= 1 &&', to: 'true &&' },
   uidirect: { file: UI, from: 'const r = safe(() => T.operate(id, action,', to: 'OPS.controls.press(id, {}); const r = safe(() => T.operate(id, action,' },
+  uiregister: { file: UI, from: "OPS.persist.register('tablet', {", to: "OPS.persist.register('tabletX', {" },
+  uiload: { file: UI, from: 'if (d && TABS.some((t) => t[0] === d.tab)) S.tab = d.tab;', to: '' },
+  uisave: { file: UI, from: 'save: () => ({ tab: S.tab, sel: S.sel }),', to: 'save: () => ({ sel: S.sel }),' },
   newwrite: { file: MODEL, from: 'const localOp = PC.operate;', to: 'const localOp = PC.operate; OPS.prog.save && OPS.prog.save({ id: "x" });' },
 };
 
@@ -272,7 +275,8 @@ const P = (lines) => lines.join('\n');
     assert.ok(!/\b(prog|dispatch|runs|controls|panelControls)\.(save|saveDraft|install|create|call|set|write|start|press|select|operate)\b/.test(UIC) && !/\.(press|select)\(/.test(UIC), 'the UI reaches the plant only through OPS.tablet.operate');
     assert.equal((UIC.match(/\bT\.operate\(/g) || []).length, 1, 'one operate call in the UI');
     const sw = O.persist.snapshot();
-    assert.ok(!sw.parts.tablet, 'the tablet adds no save part');
+    // Note: headless worlds never run the UI module (87e), so the model alone adds no save part; the browser part is checked in section 8.
+    assert.ok(!sw.parts.tablet, 'headless: no tablet save part without the UI module');
 
     // 6. A66 honest information: source, time, quality; unreachable reads Unknown, never a made-up value.
     const R = 'docking.sequencer.survey_radiator_b_button';
@@ -309,7 +313,13 @@ const P = (lines) => lines.join('\n');
       const ctx = vm.createContext({ H: Hf, window: { addEventListener(n, f) { (handlers[n] = handlers[n] || []).push(f); }, getComputedStyle() { return {}; } }, document: doc, __halcyonFileError: (f, e) => { throw e; } });
       for (const f of ['87c-ops-grid.js', UI]) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
       assert.equal(mods.length, 1, 'the tablet UI registers one module');
-      mods[0].init();
+      // Note: capture the persist registration of the UI module while still passing it through to the real registry.
+      const reg0 = O.persist.register, regs = {};
+      O.persist.register = (k, h) => { regs[k] = h; return reg0.call(O.persist, k, h); };
+      try { mods[0].init(); } finally { O.persist.register = reg0; }
+      assert.ok(regs.tablet && typeof regs.tablet.save === 'function' && typeof regs.tablet.load === 'function', 'the UI module registers a tablet persist part with save and load');
+      assert.ok(O.persist.keys().includes('tablet'), 'the real registry now holds the tablet part');
+      assert.ok(/OPS\.persist\.register\('tablet', \{\s*save:[^]*?\bload\(/.test(UIC), 'source: 87e registers the tablet part with save and load');
       const U = O.tabletUi;
       assert.ok(U, 'OPS.tabletUi exists');
       const key = (code, o) => { const ev = Object.assign({ code, key: code, target: null, preventDefault() { ev.pd = true; }, stopPropagation() { ev.sp = true; } }, o || {}); for (const f of handlers.keydown || []) f(ev); return ev; };
@@ -337,7 +347,23 @@ const P = (lines) => lines.join('\n');
       const evs = O.events.history().slice(before);
       assert.ok(evs.length >= 1 && evs[0].origin.via === 'tablet' && evs[0].origin.local === 'station.docking', 'Enter operates through the plate path with the tablet as origin');
       assert.match(txt(), /Result/); assert.match(txt(), /Delivered|No binding|Not delivered/);
-      key('Digit3'); assert.match(txt(), /Bindings/, 'Record tab shows the control record'); key('Digit1');
+      key('Digit3'); assert.match(txt(), /Bindings/, 'Record tab shows the control record');
+      // Note: A70 tab restore: the saved part carries tab and selection; a fresh load puts them back; bad data is tolerated; load never fires a control.
+      {
+        const part = () => JSON.parse(JSON.stringify(O.persist.snapshot().parts.tablet));
+        assert.deepEqual(part(), { tab: 'rec', sel: sv }, 'snapshot carries the open tab and the selection');
+        const saved = part(), evN = O.events.history().length;
+        U.setTab('all'); regs.tablet.load({ tab: 'near', sel: null });
+        assert.equal(U.state().tab, 'near', 'fixture: state was reset');
+        regs.tablet.load(saved);
+        assert.equal(U.state().tab, 'rec', 'load restores the tab'); assert.equal(U.state().sel, sv, 'load restores the selection');
+        regs.tablet.load({ tab: 'bogus', sel: 7 });
+        assert.equal(U.state().tab, 'rec', 'an unknown tab keeps the current one'); assert.equal(U.state().sel, null, 'a non-string selection becomes none');
+        regs.tablet.load(null); assert.equal(U.state().sel, null, 'null part is tolerated');
+        regs.tablet.load(saved);
+        assert.equal(O.events.history().length, evN, 'reload fires no control');
+      }
+      key('Digit1');
       const esc = key('Escape');
       assert.equal(U.isOpen(), false, 'Esc lowers the tablet'); assert.ok(esc.sp && esc.pd, 'Esc is swallowed so the game does not open the pause menu'); assert.equal(Hf.input.captured, false);
       Hf.events.emit('tablet'); assert.equal(U.isOpen(), true); key('KeyQ'); assert.equal(U.isOpen(), false, 'Q lowers it');
@@ -348,6 +374,10 @@ const P = (lines) => lines.join('\n');
       O.controls.record = mv; key('Escape');
       // Note: a console opening lowers the tablet.
       Hf.events.emit('tablet'); Hf.app.console = 'term.x'; mods[0].update(); assert.equal(U.isOpen(), false, 'a console and the tablet are never open together'); Hf.app.console = null;
+      // Note: last on purpose: a full restore rewinds the world under the rest of the smoke.
+      const snapAll = O.persist.snapshot(); snapAll.parts.tablet = { tab: 'all', sel: null };
+      U.setTab('near'); O.persist.restore(snapAll);
+      assert.equal(U.state().tab, 'all', 'O.persist.restore reaches the tablet part');
     }
     console.log('PASS guided-tablet-check' + (mutate ? ' (mutant ' + mutate + ' SURVIVED)' : ''));
   } finally {

@@ -847,7 +847,8 @@ Hull airlocks are not monitored for ΔP/Δt. Saved threshold changes load at the
       if (O.net && !O.net.get(ID + '~net.sector.1')) { O.net.edge({ a: ID, b: 'net.sector.1' }); O.net.edge({ a: ID, b: 'net.core' }); }
       // Note: loop and annunciator are the C&W computer's own hardwired I/O.
       if (O.net) for (const x of ['cw.loop', 'cw.annunciator']) if (!O.net.get(x + '~' + ID)) O.net.edge({ id: x + '~' + ID, a: x, b: ID, kind: 'data' });
-      installPrograms();
+      // Note: registered so a restore that lacks installed programs installs the missing ones again.
+      O.prog.installer(installPrograms);
     },
   });
 })();

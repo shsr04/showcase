@@ -1006,11 +1006,11 @@ mode needs the lifesupport capability (Life Support programming terminal). power
   });
 
   man({
-    id: 'ECLSS-SERVICE', rev: 9, title: 'ECLSS service manual · air revitalization', kind: 'service', terminal: 'doc.lifesupport',
+    id: 'ECLSS-SERVICE', rev: 10, title: 'ECLSS service manual · air revitalization', kind: 'service', terminal: 'doc.lifesupport',
     covers: { interfaces: ['ATM_CTL@1'] },
     sections: [
       S(1, 'Plant', `ECLSS-A (Air Revitalization, sector 5): water electrolysis O2 generation, amine-swing CO2 removal, Sabatier reactor, trace contaminant control, humidity condensers. ECLSS-B (backup, Science Wing): electrolysis and CO2 removal at half capacity. The garden supplies most O2 and removes most CO2; ECLSS trims composition.`),
-      S(2, 'Normal routines', `ctl.lifesupport runs eclss_daily_check at 06:30 ship time (rule eclss_daily_0630): reads ECLSS-A and the home core, raises fan speed if CO2 exceeds 0.7 kPa, and requests sign-off from the duty ECLSS engineer named in its settings. It still runs. The sign-off has not been given since D210 (records.log.eclss_daily).`),
+      S(2, 'Normal routines', `ctl.lifesupport runs eclss_daily_check at 06:30 ship time (rule eclss_daily_0630): reads ECLSS-A and the home core, raises fan speed if CO2 exceeds 0.7 kPa, and requests sign-off from the duty ECLSS engineer named in its settings. The sign-off history is the record records.log.eclss_daily; whether the latest check was signed is read there, not on this page.`),
       S(3, 'Sensor cross-check', `Each compartment has two independent sensor racks. A disagreement beyond 0.5 % O2 or 0.1 kPa CO2 marks both readings suspect until a manual calibration.`),
       S(4, 'Sector isolation', `Isolation closes every boundary of a sector group (BOUNDARY-SERVICE §3). Use it for a pressure loss or contamination. An isolated sector keeps its own air handling. The ECLSS supply to an isolated sector continues through its own ducts only if that sector's dampers are part of the group.`),
       S(5, 'Leak response', `A pressure decay above 0.1 kPa/h in a sector is logged. Glazing cell leaks are handled by vault gantries. A fast decay isolates the sector automatically only through the gate membranes' local pressure-differential trigger (a mechanical function of the cassette).`),
@@ -1116,12 +1116,63 @@ mode needs the lifesupport capability (Life Support programming terminal). power
   });
 
   man({
-    id: 'RAD-REFUGE',rev: 4, title: 'Radiation environment and refuges', kind: 'service', terminal: 'doc.lifesupport',
+    id: 'RAD-REFUGE', rev: 5, title: 'Radiation environment and refuges', kind: 'service', terminal: 'doc.lifesupport', canonical: true,
     covers: { interfaces: ['RAD_MON@1', 'ENV_MON@1'] },
+    legacy: { '1': 'operation', '2': 'controls', '3': 'before-starting' },
     sections: [
-      S(1, 'Environment', `Galactic cosmic rays give the ring hall about 29 uSv/h. Solar particle events can raise exposed-area dose rates by orders of magnitude for hours. Shielded areas: home core (Haven A), Haven D, twelve sector shelters, garden refuges.`),
-      S(2, 'Storm warnings', `env.solar_monitor (ENV_MON) sees a flare in X-rays at once; energetic protons follow within tens of minutes and peak later. A warning is shown at Ops, Alt Ops and the Flight Director console only. The rule storm_shelter_prep (ctl.lifesupport) runs shelter_refuge with refuge = rad.refuge.home_core when env.solar_monitor has reported a proton event for 60 s: Haven A goes to shelter mode. The mode is a register: the installed rules refuge_shelter and refuge_normal (ctl.lifesupport, EDGE on the mode) do the work. refuge_shelter closes the shield door (bnd.home_core_portal), runs the Home Core air on the backup unit ECLSS-B and sets the refuge lighting to full output; refuge_normal returns the shield door and ECLSS-B to auto and leaves the lighting as it is. The HAVEN A · SHELTER and RELEASE buttons in the shelter commons start the watch procedures that set the mode. Nothing moves anyone, and a closed shield door blocks the way in until opened (RAD_REF, Flight Director console).`),
-      S(3, 'Refuge services', `Havens have independent air handling for 72 h, water reserve, sealed food reserve and dosimeter chargers. Haven A check-in board and Haven D check-in board still show the last crew check-in of D209.`),
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Shelter the crew from solar particle events in Haven A, the home core refuge (rad.refuge.home_core), with the HAVEN A · SHELTER and RELEASE buttons or the installed storm rule.' },
+        { t: 'h', n: 'environment', text: 'Environment' },
+        { t: 'p', text: 'Galactic cosmic rays give the ring hall about 29 uSv/h. Solar particle events can raise exposed-area dose rates by orders of magnitude for hours. Haven A is the shielded refuge. Haven D is an archive destination for record copies, not an assumed radiation refuge.' },
+        { t: 'h', n: 'storm-warnings', text: 'Storm warnings' },
+        { t: 'p', text: 'env.solar_monitor (ENV_MON) sees a flare in X-rays at once; energetic protons follow within tens of minutes and peak later. A warning is shown at Ops, Alt Ops and the Flight Director console only.' },
+      ]),
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['Storm warning', 'The warning display at Ops, Alt Ops or the Flight Director console. At a programming terminal read env.solar_monitor.status.', 'No warning at your console: nothing tells you. The status "proton_event" starts the storm rule after 60 s.'],
+          ['Shield door', 'The door state of bnd.home_core_portal at the Flight Director console (RAD_REF).', 'A closed shield door blocks the way in until it is opened. Shelter does not seal when the door will not close (E-RAD-0803).'],
+          ['Backup air unit', 'ECLSS-B (lss.eclss_b) supplied and in auto (ECLSS-SERVICE).', 'The Home Core air stays on its current unit when ECLSS-B cannot take it.'],
+          ['Ring dose rate, for release only', 'The ring radiation monitor that release_refuge reads (RAD_MON).', 'Above the limit: release_refuge keeps the refuge sealed.'],
+          ['Haven A provisions', 'The Haven A stores and check-in records, read at the Haven A records terminal. Each record shows the date of its last entry.', 'A record is not a present reading. Haven A is designed with independent air handling for 72 h, a water reserve, a sealed food reserve and dosimeter chargers; the quantities held now are in those records only.'],
+        ] },
+      ]),
+      C('controls', 'Controls', [
+        { t: 'table', columns: ['Control (legend)', 'Panel and place', 'Bound procedure', 'Effective operands'], rows: [
+          ['HAVEN A · SHELTER (rad.refuge.home_core.shelter_button)', 'Haven A shelter controls, shelter commons, beside the Haven A routine console. The lamp is steady while the refuge is sealed.', 'shelter_refuge (binding bind.haven_a_shelter_button)', 'refuge = rad.refuge.home_core; waits 60 s, then reads sealed'],
+          ['HAVEN A · RELEASE (rad.refuge.home_core.release_button)', 'Same panel.', 'release_refuge (binding bind.haven_a_release_button)', 'refuge = rad.refuge.home_core; checks the ring dose and solar monitors before unsealing'],
+        ] },
+        { t: 'h', n: 'storm-rule', text: 'Automatic shelter' },
+        { t: 'p', text: 'The rule storm_shelter_prep (ctl.lifesupport) runs shelter_refuge with refuge = rad.refuge.home_core when env.solar_monitor has reported a proton event for 60 s, and rearms after 12 h. Haven A goes to shelter mode. The mode is a register: the installed rules refuge_shelter and refuge_normal (ctl.lifesupport, EDGE on the mode) do the work. refuge_shelter closes the shield door (bnd.home_core_portal), runs the Home Core air on the backup unit ECLSS-B and sets the refuge lighting to full output. refuge_normal returns the shield door and ECLSS-B to auto and leaves the lighting as it is. Nothing moves anyone.' },
+        { t: 'p', text: 'Consoles, host procedures and failure behaviour of the shelter watch: WATCH-PLAN.' },
+      ]),
+      C('procedure', 'Procedure', [
+        { t: 'steps', items: [
+          'Read the warning at Ops, Alt Ops or the Flight Director console.',
+          'Enter Haven A by the HOME CORE · HAVEN A portal on the ring deck of sector 1. If the shield door is already closed, open it first (Flight Director console, RAD_REF).',
+          'At the Haven A shelter controls press HAVEN A · SHELTER, unless the storm rule has already run. Work shows shelter_refuge.',
+          'After the event, when the ring dose rate is safe, press HAVEN A · RELEASE. Work shows release_refuge.',
+        ] },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'p', text: 'shelter_refuge sets the mode, waits 60 s and reads whether the refuge is sealed. Leaving the terminal is safe: the procedure and the refuge rules keep running. release_refuge does not unseal while the ring dose rate is above the limit, so a press during the event leaves the refuge sealed. A closed shield door blocks the way in until it is opened.' },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'list', items: [
+          'Shelter: refuge.sealed reads true, the SHELTER lamp is steady and the shield door reports closed.',
+          'Shelter: the Home Core air runs on ECLSS-B and the refuge lighting is at full output.',
+          'Release: the mode reads normal and the shield door and ECLSS-B are back in auto.',
+        ] },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
+        { t: 'table', columns: ['Symptom', 'Check', 'Remedy'], rows: [
+          ['Refuge not sealed (E-RAD-0803)', 'The state and supply of the shield door bnd.home_core_portal.', 'Clear the door or restore its supply, then press HAVEN A · SHELTER again.'],
+          ['Monitor saturated (E-RAD-0802)', 'The reading sits at the detector upper range, 10 mSv/h.', 'The true dose rate may be higher. Stay in the refuge.'],
+          ['Dose-rate alarm (E-RAD-0801)', 'The monitor of the volume you are in (RAD_MON); the monitor reads only what its detector responds to.', 'Go to Haven A and press HAVEN A · SHELTER.'],
+          ['RELEASE leaves the refuge sealed', 'The ring dose rate and the solar monitor status.', 'Wait until the ring rate is safe, then press HAVEN A · RELEASE again.'],
+        ] },
+      ]),
+      C('reference', 'Technical reference', [
+      ], { reference: [], errors: ['E-RAD-0801', 'E-RAD-0802', 'E-RAD-0803', 'E-EVT-0510', 'E-EVT-0511'] }),
     ],
   });
 
@@ -1142,71 +1193,261 @@ losses (VOLUME): water lost from the closed loop since the installation reset (t
   });
 
   man({
-    id: 'WATER-SERVICE', rev: 6, title: 'Water recovery and garden water service manual', kind: 'service', terminal: 'doc.water',
+    id: 'WATER-SERVICE', rev: 7, title: 'Water recovery and garden water service manual', kind: 'service', terminal: 'doc.water', canonical: true,
     covers: { interfaces: ['WTR_CTL@1'] },
+    legacy: { '1': 'operation', '2': 'controls', '3': 'troubleshooting.supply-transfers' },
     sections: [
-      S(1, 'Stores and the garden water cycle', `Potable stores A and B (home core water jacket doubles as shielding and is not drawn), grey water, brine, fountain sumps, and the garden supply storage: the river loop above its intake sills (water.reservoir; the dead pool below the sills stays in the bed).
-
-The garden water is a pumped cycle (DWG-WTR-GARDEN). Cap condensers drain into two dew gutters, the gutters into six spring basins. Each spring feeds its big fall, the terrace falls and the valley run into the river. Six spring lift pumps (water.spring_pump_0 … 5, PUMP_CTL, 30 kW each) lift river water from each stream mouth through a DN300 riser back to its spring basin: design 0.1 m3/s against 169 J/kg of spin-frame lift; below about 87 % speed a lift pump delivers nothing. Three axial river boosters (water.river_booster_0 … 2, PUMP_CTL, 17 kW each) keep the 0.68 m/s river current; a level loop has no gravity head of its own. A stopped lift pump dries its stream over minutes; the pools below each crest stay full. Open water evaporates about 2.3 kg/s into the garden air, which the condensers return.`),
-      S(2, 'Routines', `ctl.water runs garden_irrigation at 05:30 (rule irrigation_0530: irrigation auto, base rate 26 L/s) and keeps the misting masts on the dawn schedule (garden_misting, applied again whenever ctl.water starts up). The spring lift pumps and river boosters run continuously on the garden water circuit under ctl.water; the fountain pumps recirculate. The RESERVOIR TOP-UP button beside the Water Recovery programming terminal runs water_transfer from water.reserve to water.reservoir (5000 L, operands in its binding). The FOUNTAIN PUMPS switch at the same panel holds (OFF) or releases (RUN) the fountain pumps through pump_group_service (pumps = water.fountains, running = FALSE or TRUE). The dawn misting was lengthened on D162 at D. Mensah's request for the fern terraces.`),
-      S(3, 'Low supply and transfers', `If the garden supply tank falls below 40 m3, irrigation continues at a reduced rate set by the float switch. Top up with a transfer from potable store A (WTR_CTL.transfer). Transfers draw real inventory; the recovery plant returns it over hours.`),
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Operate the garden water cycle from the Water Recovery panel: reservoir top-up, tank transfers, irrigation, misting, the fountains and the spring and river pumps (water.controller, WTR_CTL).' },
+        { t: 'h', n: 'garden-cycle', text: 'Stores and the garden water cycle' },
+        { t: 'p', text: 'Stores: potable stores A and B (the home core water jacket doubles as shielding and is not drawn), grey water, brine, fountain sumps, and the garden supply storage: the river loop above its intake sills (water.reservoir; the dead pool below the sills stays in the bed).' },
+        { t: 'p', text: 'The garden water is a pumped cycle (DWG-WTR-GARDEN). Cap condensers drain into two dew gutters, the gutters into six spring basins. Each spring feeds its big fall, the terrace falls and the valley run into the river. Six spring lift pumps (water.spring_pump_0 … 5, PUMP_CTL, 30 kW each) lift river water from each stream mouth through a DN300 riser back to its spring basin: design 0.1 m3/s against 169 J/kg of spin-frame lift; below about 87 % speed a lift pump delivers nothing. Three axial river boosters (water.river_booster_0 … 2, PUMP_CTL, 17 kW each) keep the 0.68 m/s river current; a level loop has no gravity head of its own. Open water evaporates about 2.3 kg/s into the garden air, which the condensers return.' },
+      ]),
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['Garden reservoir level', 'The tank readings of water.reservoir at the Water programming terminal.', 'Below 10 % of capacity: E-WTR-0501. Irrigation and misting cannot deliver more than the tank holds.'],
+          ['Source tank of a transfer', 'The level of water.reserve, or of the tank on the TRANSFER · FROM selector.', 'Empty source: the transfer ends short (E-WTR-0502).'],
+          ['Destination tank', 'The level of the tank on the TRANSFER · TO selector.', 'Full destination: the transfer ends short (E-WTR-0502).'],
+          ['Pump service selector and supply', 'The selector of water.pump_transfer (and of the pump you work with) reads AUTO. Its breaker and bus are supplied (POWER-SERVICE).', 'OFF latches the pump stopped. No supply or a dry suction: no flow (E-WTR-0503).'],
+          ['Fountain pumps', 'The FOUNTAIN PUMPS switch at HOLD or RUN.', 'HOLD stops the fountain pumps. The basins stay full.'],
+        ] },
+      ]),
+      C('controls', 'Controls', [
+        { t: 'p', text: 'All controls are on the Water plant local panel at Water Recovery (PUMPS · FILTERS), beside the Water programming terminal. Each button or switch runs the procedure bound to it in ctl.water.' },
+        { t: 'table', columns: ['Control (legend)', 'Bound procedure', 'Effective operands'], rows: [
+          ['RESERVOIR · TOP-UP 5 m³ (water.reservoir.top_up_button)', 'water_transfer (bind.reservoir_top_up_button)', 'source = water.reserve, target = water.reservoir, volume = 5000 L'],
+          ['TRANSFER · FROM and TO selectors, TRANSFER · START (water.transfer.start_button), TRANSFER · STOP', 'water_transfer_start, water_transfer_stop', 'the tank on FROM to the tank on TO, volume as set in water_transfer; the same tank on both selectors starts nothing'],
+          ['GARDEN · IRRIGATE (water.garden.irrigate_button)', 'garden_irrigation (bind.garden_irrigate_button)', 'irrigation_mode auto, irrigation_rate 26 L/s'],
+          ['GARDEN · MISTING (water.garden.mist_button)', 'garden_misting (bind.garden_mist_button)', 'misting_schedule dawn'],
+          ['FOUNTAINS · EVENING (water.controller.evening_button)', 'garden_evening_water (bind.fountains_evening_button)', 'fountain_schedule evening (17:30–20:00 ship time), misting_schedule dawn'],
+          ['FOUNTAIN PUMPS · HOLD / RUN (water.fountains.service_switch)', 'pump_group_service (bind.fountains_hold_switch, bind.fountains_run_switch)', 'pumps = water.fountains; HOLD: running = FALSE, RUN: running = TRUE'],
+          ['<pump> service selector OFF / AUTO / HAND (<pump>.service_switch), for the irrigation, transfer, spring, river and fountain pumps', 'water_pump_service', 'OFF latches the pump stopped; AUTO hands it to the controller; HAND runs it at its local speed request'],
+        ] },
+        { t: 'p', text: 'These controls change garden water only. They do not repair Loop B or its cooling.' },
+        { t: 'h', n: 'routines', text: 'Automatic routines' },
+        { t: 'p', text: 'ctl.water runs garden_irrigation at 05:30 (rule irrigation_0530: irrigation auto, base rate 26 L/s) and keeps the misting masts on the dawn schedule (garden_misting, applied again whenever ctl.water starts up). The spring lift pumps and river boosters run continuously on the garden water circuit under ctl.water; the fountain pumps recirculate. Hours posted for the fern terraces are in the notice NOTICE-WTR-01, a dated notice, not a setting.' },
+        { t: 'h', n: 'controller', text: 'Water controller settings' },
+        { t: 'p', text: 'Irrigation in auto trims the base rate by soil moisture (between 0 and 2.5 times, auto target about 55 %); manual holds the rate; off stops it. Misting schedules drive the twelve masts (water.mast_00 … 11). Fountains recirculate and consume only evaporation. fountain_schedule is on, off, evening (17:30–20:00 ship time) or dawn (05:00–07:00); the default is on. Typed members of WTR_CTL: IF-WTR-CTL-001.' },
+      ]),
+      C('procedure', 'Procedure', [
+        { t: 'h', n: 'top-up', text: 'Top up the garden reservoir' },
+        { t: 'steps', items: [
+          'At the Water plant panel check that the selector of water.pump_transfer reads AUTO.',
+          'Press RESERVOIR · TOP-UP 5 m³. Work shows water_transfer from water.reserve to water.reservoir.',
+          'For another route, set TRANSFER · FROM and TRANSFER · TO, then press TRANSFER · START.',
+        ] },
+        { t: 'h', n: 'fountains', text: 'Hold, release or schedule the fountains' },
+        { t: 'steps', items: [
+          'To hold or release the fountain pumps, set FOUNTAIN PUMPS · HOLD / RUN to HOLD or RUN.',
+          'For the evening programme, press FOUNTAINS · EVENING. A schedule change acts at the scheduled time, not at once.',
+          'To change what a control does, open its installed binding or garden_evening_water at the Water programming terminal, edit the operands, Save, leave the terminal and operate the control.',
+        ] },
+        { t: 'h', n: 'irrigation', text: 'Run irrigation or misting now' },
+        { t: 'steps', items: [
+          'Press GARDEN · IRRIGATE or GARDEN · MISTING. Work shows the procedure.',
+        ] },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'p', text: 'The transfer pump moves up to 5 L/s, so 5000 L takes at least 1000 s. A transfer ends when the volume is delivered, the source is empty, the target is full or the pump stops. TRANSFER · STOP drives the pump to zero and the procedure then reports E-WTR-0502. Leaving the terminal is safe: the procedure runs on ctl.water.' },
+        { t: 'p', text: 'A stopped lift pump dries its stream over minutes; the pools below each crest stay full. Basins do not empty when the fountain pumps stop. Transfers draw real inventory; the recovery plant returns it over hours.' },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'list', items: [
+          'Top-up or transfer: the procedure ends without E-WTR-0502; the source level has fallen and the target level has risen by the volume moved (5000 L for the button).',
+          'Fountains: with HOLD the fountain pump flows read zero; with RUN they read above zero. After the evening programme fountain_schedule reads evening and misting_schedule reads dawn.',
+          'Irrigation: irrigation_mode reads auto, irrigation_rate reads the base rate and the reservoir level falls.',
+        ] },
+        { t: 'p', text: 'A top-up does not refill water.reserve.' },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
+        { t: 'table', columns: ['Symptom', 'Check', 'Physical remedy'], rows: [
+          ['Tank low (E-WTR-0501)', 'The tank level and the recent transfers.', 'Top up with RESERVOIR · TOP-UP 5 m³.'],
+          ['Transfer incomplete (E-WTR-0502)', 'The source level, the target level, the pump selector and the pump supply.', 'Pick another source or target, set the selector to AUTO, restore the supply.'],
+          ['Pump no flow (E-WTR-0503)', 'The pump selector and the supply of its breaker and bus; a dry suction.', 'Set the selector to AUTO, restore the supply, refill the source.'],
+          ['Treatment offline (E-WTR-0504)', 'The supply of the water processor and the level of the grey water tank.', 'Restore the supply; wait for grey water to collect.'],
+          ['Fountains do not play', 'FOUNTAIN PUMPS reads HOLD, or fountain_schedule is off or outside its hours.', 'Set RUN or press FOUNTAINS · EVENING.'],
+        ] },
+        { t: 'h', n: 'supply-transfers', text: 'Low supply and transfers' },
+        { t: 'p', text: 'Irrigation and misting draw on water.reservoir and deliver no more than it holds. E-WTR-0501 is raised below 10 % of a tank capacity. Top up with the RESERVOIR · TOP-UP button; transfers draw real inventory, the recovery plant returns it over hours.' },
+      ]),
+      C('reference', 'Technical reference', [
+      ], { reference: [], errors: ['E-WTR-0501', 'E-WTR-0502', 'E-WTR-0503', 'E-WTR-0504'] }),
     ],
   });
 
   man({
-    id: 'DWG-WTR-GARDEN', rev: 2, title: 'Drawing · garden water loop', kind: 'drawing', terminal: 'doc.water',
+    id: 'DWG-WTR-GARDEN', rev: 3, title: 'Drawing · garden water loop', kind: 'drawing', terminal: 'doc.water',
     covers: {},
     sections: [
-      S(1, 'Loop', [
-        '   +Y CAP CONDENSERS ──► dew gutters (2) ──► spring basins (6) ◄───────────────┐',
-        '                                               │                               │',
-        '                                               ▼                               │',
-        '                                          big falls (6)                        │',
-        '                                               │                               │',
-        '                                               ▼                               │',
-        '                                     terrace falls (7 per stream)              │',
-        '                                               │                               │',
-        '                                               ▼                               │',
-        '                                          valley runs                          │',
-        '                                               │                               │',
-        '                                               ▼                               │',
-        '   river loop = garden supply storage (water.reservoir, above the intake sills)│',
-        '        │   river boosters (3) water.river_booster_0…2 keep the current        │',
-        '        │                                                                      │',
-        '        ├──► spring lift pumps (6) water.spring_pump_0…5 · DN300 risers ───────┘',
-        '        ├──► irrigation manifold (terraces) ──► soil drainage ──► river',
-        '        ├──► misting masts (12) ──► garden air ──► cap condensers',
-        '        └──► fountain sumps (recirculate)',
-        '',
-        '   open water evaporates into the garden air ──► cap condensers',
-        '   Water Recovery (sector 5) ⇄ garden supply storage via spoke E riser',
-      ].join('\n'), true),
+      C('1', 'Loop', [
+        { t: 'figure', title: 'Garden water loop', groups: [
+          { label: 'Garden air', nodes: [
+            { id: 'cap condensers', label: '+Y cap condensers' },
+            { id: 'dew gutters', label: 'Dew gutters (2)' },
+            { id: 'garden air', label: 'Garden air', note: 'Open water evaporates into it' },
+          ] },
+          { label: 'Streams', nodes: [
+            { id: 'spring basins', label: 'Spring basins (6)' },
+            { id: 'big falls', label: 'Big falls (6)' },
+            { id: 'terrace falls', label: 'Terrace falls (7 per stream)' },
+            { id: 'valley runs', label: 'Valley runs' },
+          ] },
+          { label: 'River loop', nodes: [
+            { id: 'water.reservoir', label: 'river loop = garden supply storage (water.reservoir, above the intake sills)' },
+            { id: 'water.river_booster', label: 'River boosters (3)', note: 'water.river_booster_0…2 keep the current' },
+            { id: 'water.spring_pump', label: 'Spring lift pumps (6)', note: 'water.spring_pump_0…5, DN300 risers' },
+          ] },
+          { label: 'Users of river water', nodes: [
+            { id: 'irrigation manifold', label: 'Irrigation manifold (terraces)' },
+            { id: 'soil drainage', label: 'Soil drainage' },
+            { id: 'misting masts', label: 'Misting masts (12)' },
+            { id: 'fountain sumps', label: 'Fountain sumps', note: 'Recirculate' },
+          ] },
+          { label: 'Water Recovery, sector 5', nodes: [{ id: 'water.controller', label: 'Water Recovery', note: 'Connected by the spoke E riser' }] },
+        ], links: [
+          { from: '+Y cap condensers', via: 'drain', to: 'dew gutters (2)' },
+          { from: 'dew gutters (2)', via: 'drain', to: 'spring basins (6)' },
+          { from: 'spring basins (6)', via: 'each spring feeds its big fall', to: 'big falls (6)' },
+          { from: 'big falls (6)', via: 'flow', to: 'terrace falls (7 per stream)' },
+          { from: 'terrace falls (7 per stream)', via: 'flow', to: 'valley runs' },
+          { from: 'valley runs', via: 'flow into the river', to: 'river loop = garden supply storage (water.reservoir)' },
+          { from: 'river boosters (3)', via: 'keep the river current', to: 'river loop = garden supply storage (water.reservoir)' },
+          { from: 'river loop = garden supply storage (water.reservoir)', via: 'suction at each stream mouth', to: 'spring lift pumps (6)' },
+          { from: 'spring lift pumps (6)', via: 'DN300 risers', to: 'spring basins (6)' },
+          { from: 'river loop = garden supply storage (water.reservoir)', via: 'supply', to: 'irrigation manifold (terraces)' },
+          { from: 'irrigation manifold (terraces)', via: 'irrigation', to: 'soil drainage' },
+          { from: 'soil drainage', via: 'drainage', to: 'river loop = garden supply storage (water.reservoir)' },
+          { from: 'river loop = garden supply storage (water.reservoir)', via: 'supply', to: 'misting masts (12)' },
+          { from: 'misting masts (12)', via: 'mist', to: 'garden air' },
+          { from: 'river loop = garden supply storage (water.reservoir)', via: 'supply, recirculating', to: 'fountain sumps' },
+          { from: 'open water (streams, basins, fountain sumps)', via: 'evaporation', to: 'garden air' },
+          { from: 'garden air', via: 'condensation', to: '+Y cap condensers' },
+          { from: 'Water Recovery (sector 5)', via: 'spoke E riser, both directions', to: 'river loop = garden supply storage (water.reservoir)' },
+        ] },
+      ]),
     ],
   });
 
   // ============================================================ MANUALS: garden (doc.garden)
   man({
-    id: 'CROP-LIGHT', rev: 3, title: 'Crop lighting schedules', kind: 'service', terminal: 'doc.garden',
+    id: 'CROP-LIGHT', rev: 4, title: 'Crop lighting schedules', kind: 'service', terminal: 'doc.garden', canonical: true,
     covers: { interfaces: ['LGT_CTL@1'] },
+    legacy: { '1': 'operation', '2': 'controls', '3': 'during-work.harvest' },
     sections: [
-      S(1, 'Principle', `The orbit gives eclipses of up to 55 min every 7–8 h, which crops do not tolerate as a photoperiod. Grow halls and crop bays therefore run on artificial light schedules tied to the 24 h ship day.`),
-      S(2, 'Schedules', `crop_16_8     16 h light / 8 h dark, lettuce, herbs, microgreens (Grow Hall A)\ncrop_12_12    12 / 12, flowering and fruiting crops (Crop Bays 2, 3)\ncrop_14_10    14 / 10, wheat and potato (Crop Bays 1, 4)\nseedling_18_6 seedling racks, LED CONTROL · SEEDLINGS\nnight_low     garden night glow\n\nLights ramp over 20 min at schedule edges.`, true),
-      S(3, 'Harvest cycle', `Harvest gantries in the crop bays run on the crop calendar. Harvests since D210 go to cold storage; the galley draws nothing and the cold room is filling. Compost intake from the galley has stopped.`),
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Run the crop bay lights on their photoperiod and the terrace lamps on the evening or night setting from the Grow hall panel (lighting.crop_bays, lighting.garden, LGT_CTL).' },
+        { t: 'p', text: 'The orbit gives eclipses of up to 55 min every 7–8 h, which crops do not tolerate as a photoperiod. The crop bays therefore run on an artificial schedule tied to the 24 h ship day.' },
+      ]),
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['Lighting circuit supplied', 'The lamp power of the area: READ lighting.crop_bays.power at the Grow hall programming terminal.', 'No supply: the lamps stay dark (E-LGT-0601).'],
+          ['Schedule in force', 'READ lighting.crop_bays.schedule and lighting.garden.schedule.', 'A schedule other than the one you want: the lamps follow the schedule, not the switch you expect.'],
+        ] },
+      ]),
+      C('controls', 'Controls', [
+        { t: 'p', text: 'Both switches are on the Grow hall lighting and care panel in Grow Hall A (LED CONTROL · SEEDLINGS), beside the Grow hall programming terminal.' },
+        { t: 'table', columns: ['Control (legend)', 'Bound procedure', 'Effective operands'], rows: [
+          ['CROP LIGHTS · AUTO / MANUAL (lighting.crop_bays.manual_switch)', 'lighting_circuit_select (bindings crop_lights_manual_switch, crop_lights_auto_switch)', 'MANUAL keeps the grow lights on; AUTO returns them to the crop_16h photoperiod'],
+          ['TERRACE LAMPS · EVENING / NIGHT (lighting.garden.evening_switch)', 'set_light_schedule (bindings bind.garden_evening_switch_on, bind.garden_evening_switch_off)', 'EVENING: lights = lighting.garden, schedule always, level 80 %; NIGHT: schedule night_only, level 60 %'],
+        ] },
+        { t: 'p', text: 'These switches change lamp output only. They do not repair Loop B or its cooling.' },
+        { t: 'h', n: 'schedules', text: 'Schedules' },
+        { t: 'table', columns: ['Schedule', 'Light'], rows: [
+          ['crop_16h', '16 h of light, 06:00 to 22:00 ship time (the crop bay default)'],
+          ['crop_12h', '12 h of light, 07:00 to 19:00 ship time'],
+          ['ship_day', 'Daylight make-up by day, a night level at ship night'],
+          ['night_only', 'Light at ship night only (the garden default)'],
+          ['always', 'Full demand at all hours'],
+          ['off', 'No light'],
+        ] },
+        { t: 'p', text: 'The level setting scales the output of the schedule. ctl.lighting runs crop_light_schedule at start-up (lighting.crop_bays on crop_16h at level 100 %). The home core lights follow the rules core_quiet_2230 (level 30 % at 22:30) and core_morning_0630 (level 70 % at 06:30). Typed members of LGT_CTL: IF-LGT-CTL-001.' },
+      ]),
+      C('procedure', 'Procedure', [
+        { t: 'steps', items: [
+          'At the Grow hall panel set TERRACE LAMPS · EVENING / NIGHT to EVENING or NIGHT.',
+          'To keep the grow lights on outside the photoperiod set CROP LIGHTS · AUTO / MANUAL to MANUAL; set AUTO to return to crop_16h.',
+          'To change a level or schedule operand, inspect the installed binding at the Grow hall programming terminal, edit it, Save, leave the terminal and operate the switch.',
+        ] },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'p', text: 'A switch change is applied by the lighting controller within its next cycle (4 s). Leaving the terminal is safe. The lamps draw real power: the crop bays about 420 kW at full demand.' },
+        { t: 'h', n: 'harvest', text: 'Harvest and cold room' },
+        { t: 'p', text: 'Harvest and cold-room quantities are not set by these lights. They are in the record records.log.cold_room (Pantry · cold room inventory), read at the Haven A records terminal. Read the date of its last entry before using its numbers.' },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'list', items: [
+          'READ lighting.garden.schedule shows always (EVENING) or night_only (NIGHT).',
+          'READ lighting.crop_bays.power shows the lamps drawing power during their photoperiod, or after MANUAL.',
+        ] },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
+        { t: 'table', columns: ['Symptom', 'Check', 'Physical remedy'], rows: [
+          ['Lamps dark although the schedule demands light (E-LGT-0601)', 'The supply of the lighting circuit and its breaker.', 'Restore the supply (POWER-SERVICE).'],
+          ['Crop lights stay on after AUTO', 'The switch reads MANUAL, or the binding did not run.', 'Set the switch to AUTO again and read the schedule.'],
+          ['Terrace lamps do not follow the switch', 'The installed binding for the switch at the Grow hall programming terminal.', 'Restore the binding operands, Save, operate the switch again.'],
+        ] },
+      ]),
+      C('reference', 'Technical reference', [
+      ], { reference: [], errors: ['E-LGT-0601', 'E-LGT-0602'] }),
     ],
   });
 
   man({
-    id: 'GARDEN-CARE', rev: 4, title: 'Garden care routines and robots', kind: 'service', terminal: 'doc.garden',
+    id: 'GARDEN-CARE', rev: 5, title: 'Garden care routines and robots', kind: 'service', terminal: 'doc.garden', canonical: true,
     covers: {},
+    legacy: { '1': 'operation', '2': 'controls', '3': 'background' },
     sections: [
-      S(1, 'Care units', `Garden care robots (wheeled and legged units) patrol the terraces for pruning, weeding, pollination support and sensor rounds. They dock at the kiosks.`),
-      S(2, 'Routines', `ctl.garden runs garden_care_rounds at 07:00 (rule garden_care_0700: care routine standard for garden.biome and garden.crop_bays, stress readings logged). ctl.lighting holds the crop bays on crop_16h (crop_light_schedule) and lowers the home core lights for quiet hours at 22:30, raising them at 06:30. Local timers run the hen coop door (06:30 / 20:30) and the specimen dome checks. Allotment plots are still watered per plot owner; they are watered regardless of who signs.`),
-      S(3, 'Specimen domes', `Alien species grow only inside the sealed negative-pressure domes. Dome pressure below −50 Pa relative to the garden is normal. A dome at or above garden pressure is logged; the vestibule interlock keeps both doors from opening together (mechanical).`),
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Run the garden care rounds (care routine for garden.biome and garden.crop_bays) with the CARE · ROUNDS button or the 07:00 rule.' },
+        { t: 'p', text: 'Garden care robots (wheeled and legged units) patrol the terraces for pruning, weeding, pollination support and sensor rounds. They dock at the kiosks.' },
+      ]),
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['Care routine setting', 'READ garden.biome.care_routine and garden.crop_bays.care_routine at the Grow hall programming terminal.', 'off: no rounds run (E-BIO-0702).'],
+          ['Care robots supplied', 'The power of the care robots and their kiosks.', 'Unpowered robots: the routine cannot run (E-BIO-0702).'],
+          ['Plant stress', 'READ garden.biome.stress and garden.crop_bays.stress.', 'A stress other than none: E-BIO-0701.'],
+        ] },
+      ]),
+      C('controls', 'Controls', [
+        { t: 'table', columns: ['Control (legend)', 'Bound procedure', 'Effective operands'], rows: [
+          ['CARE · ROUNDS (garden.crop_bays.care_button), Grow hall lighting and care panel, Grow Hall A', 'garden_care_rounds (bind.garden_care_button)', 'care_routine standard for garden.biome and garden.crop_bays; stress readings logged'],
+        ] },
+        { t: 'h', n: 'routines', text: 'Routines' },
+        { t: 'p', text: 'ctl.garden runs garden_care_rounds at 07:00 (rule garden_care_0700). Crop and terrace lamps are set at the Grow hall panel (CROP-LIGHT). Plot and coop arrangements are posted notices (NOTICE-GDN-09, records.notice.garden_hens), not settings.' },
+      ]),
+      C('procedure', 'Procedure', [
+        { t: 'steps', items: [
+          'At the Grow hall lighting and care panel press CARE · ROUNDS. Work shows garden_care_rounds.',
+          'Read the logged garden and crop stress when the run is done.',
+        ] },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'p', text: 'The routine sets the care routine and reads the stress of both areas. Leaving the terminal is safe. Biological effects accumulate over days, not minutes.' },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'list', items: [
+          'garden_care_rounds ends and logs garden_stress and crop_stress.',
+          'READ garden.biome.care_routine shows standard.',
+        ] },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
+        { t: 'table', columns: ['Symptom', 'Check', 'Physical remedy'], rows: [
+          ['Care routine suspended (E-BIO-0702)', 'care_routine reads off; the care robots are powered.', 'Press CARE · ROUNDS; restore the supply of the robots.'],
+          ['Garden stress (E-BIO-0701)', 'The stress factor: light, water, air, temperature or care.', 'Light: CROP-LIGHT. Water: WATER-SERVICE. Care: press CARE · ROUNDS.'],
+          ['Optic not tracking (E-LGT-0602)', 'Drive supply, damage, or optics mode park.', 'Restore the supply of the optics drive; leave park mode.'],
+        ] },
+      ]),
+      C('reference', 'Technical reference', [
+      ], { reference: [], errors: ['E-BIO-0701', 'E-BIO-0702', 'E-LGT-0602'] }),
+      C('background', 'Specimen domes (design note)', [
+        { t: 'p', text: 'Alien species grow only inside the sealed negative-pressure domes. Dome pressure below −50 Pa relative to the garden is normal. A dome at or above garden pressure is logged; the vestibule interlock keeps both doors from opening together (mechanical).' },
+      ], { collapsed: true }),
     ],
   });
 
   // ============================================================ MANUALS: robotics extra (doc.robotics)
   ifMan('FAB_CTL', {
+    rev: 2,
     title: 'Fabricator interface', terminal: 'doc.robotics', equipment: ['fab.printer_a'], ops: ['fabricate'],
     purpose: `FAB_CTL runs documented fabrication jobs on the Fabrication Hall machines (wire-laser metal printers, polymer printers, electronics assembly). A job produces stock items that enter the stores inventory once.`,
     operation: `A job reserves feedstock on acceptance, runs for its documented time, then passes an acceptance test before its item enters stock. Jobs continue if the issuing procedure ends. Saving the procedure again, or pressing its START button while it runs, does not duplicate a job already accepted.`,
@@ -1232,14 +1473,114 @@ Observations: items (INT, number of stock records), last_update (TEXT, ship time
     errors: `E-STO-* codes at this terminal. STORES-GUIDE §2.`,
   });
 
+  // ---- FAB-SERVICE begin
+  // Note: RC16-g4b-1: the job table, per-unit times and inputs come from the FAB_JOB records (the same data FAB_CTL.fabricate and the build read); no job is named twice in source.
+  const fabSections = (jobs) => {
+    const CT = O.controls, ctl = (id) => (CT && CT.get ? CT.get(id) : null);
+    const legend = (id, d) => { const c = ctl(id); return c && c.legendLines ? c.legendLines.join(' · ') : d; };
+    const fmtMin = (m) => m + ' min' + (m >= 60 ? ' (' + Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') + ')' : '');
+    const kg = (x) => String(x);
+    const diag = (O.diag && O.diag.defs ? O.diag.defs() : []).filter((g) => /^E-FAB-/.test(g.code)).map((g) => g.code);
+    const start = legend('fab.printer_a.start_button', 'START JOB'), stop = legend('fab.printer_a.stop_button', 'FABRICATOR · STOP');
+    const std = jobs.find((j) => j.id === 'fab.jobs.link_module_cl2') || jobs[0];
+    const perUnit = (j) => j.data.minutes + j.data.qaMinutes;
+    return [
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Produce stock items on Fabricator A (fab.printer_a, Fabrication Hall, hosted by ctl.fabrication) from documented job records: kits and feedstock go in, each finished unit passes an acceptance test, and only a passed unit enters the stores inventory.' },
+        { t: 'p', text: 'The machine builds one order at a time, one unit after another. A unit draws its inputs when it starts, runs for the print time plus the acceptance test, and is stocked or scrapped when the test ends. Fabrication does not install anything: a module is fitted by robot work (ROBOT-SERVICE). Typed members: IF-FAB-CTL-001 (FAB_CTL) and IF-FAB-DRV-001 (FAB_DRV).' },
+      ]),
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['Machine supply and condition', 'READ fab.printer_a.state; the Fabricator A job panel lamp.', 'state stalled: no supply or the machine is damaged (E-FAB-0503).'],
+          ['Build chamber temperature', 'READ fab.printer_a.temperature; the machine takes its cooling from loop A (THERM-SERVICE).', 'Above 55 degC the unit pauses until the chamber cools (E-FAB-0504).'],
+          ['Kit for the job', 'Open the kit item record at a Stores terminal (STORES-GUIDE): quantity and reservations. The kit of the job is named in the job catalogue below.', 'No unreserved kit: the order is refused at acceptance, or its unit does not start (E-FAB-0502).'],
+          ['Feedstock for the job', 'READ fab.printer_a.feedstock (unreserved mass on the line), or the feedstock item records at a Stores terminal.', 'Less unreserved feedstock than the order needs: refused at acceptance, or the build ends at the next unit (E-FAB-0501).'],
+          ['Job record readable', 'The job record fab.jobs.* opens at the Robotics terminal.', 'Not a supported FAB_JOB, unreadable, or quantity outside 1 to 10 (E-FAB-0505).'],
+          ['Host controller and binding', 'READ ctl.fabrication.state; at the Robotics programming terminal list the bindings of ctl.fabrication.', 'START changes nothing, or Work shows the request not taken (E-FAB-0507).'],
+          ['Fabricator free', 'READ fab.printer_a.state and queue.', 'Another order holds the machine: a later order waits its turn in order of arrival.'],
+        ] },
+      ]),
+      C('controls', 'Controls', [
+        { t: 'p', text: 'Both controls are on the Fabricator A job panel in the Fabrication Hall, beside the Robotics programming terminal. They run installed programs through bindings on ctl.fabrication.' },
+        { t: 'table', columns: ['Control', 'Panel', 'Bound procedure', 'Effective operands'], rows: [
+          ['fab.printer_a.start_button · ' + start, 'Fabricator A job panel', 'bind.printer_a_start_button runs fabricate_part (BUSY: a second press while an order is running is ignored)', 'job = ' + std.id + ', quantity = 1'],
+          ['fab.printer_a.stop_button (red) · ' + stop, 'Fabricator A job panel', 'fabrication_stop calls printer.stop (REPEAT IGNORE)', 'none; ends the running build'],
+        ] },
+        { t: 'p', text: 'fabricate_part calls fab.printer_a.fabricate and waits for the order with TIMEOUT 4 h. The request event FABRICATE starts the installed fabrication_order, which serves orders in order of arrival: reserve_inputs, claim, build, release_inputs, release.' },
+        { t: 'h', n: 'job-catalogue', text: 'Job catalogue' },
+        { t: 'p', text: 'One row per fabrication job record. Time per unit is print time plus acceptance test and assumes a free machine; each unit draws the kits and feedstock shown at its start.' },
+        { t: 'table', columns: ['Job record', 'Product', 'Time per unit', 'Kits per unit', 'Feedstock per unit', 'Power while building'], rows: jobs.map((j) => [j.id, j.data.output.name.replace(/ \(fabricated\)$/, '') + ' (' + j.data.output.model + ')', fmtMin(perUnit(j)) + ': print ' + j.data.minutes + ' min, test ' + j.data.qaMinutes + ' min', j.data.inputs.length ? j.data.inputs.map((x) => x.stock + ' × ' + x.qty).join(', ') : 'none', j.data.feed.map((x) => x.stock + ' ' + kg(x.kg) + ' kg').join(', '), j.data.powerKW + ' kW']) },
+        { t: 'p', text: 'The radiator patch plate is applied by robot work under THERM-SERVICE §5. The CL-2 module is a CTL_LINK stock item and can be named as the replacement in ROBOT-SERVICE.' },
+      ]),
+      C('procedure', 'Procedure', [
+        { t: 'h', n: 'order', text: 'Order the standard CL-2 module' },
+        { t: 'steps', items: [
+          'Check the conditions under Before starting, in particular the kit and the feedstock.',
+          'At the Fabricator A job panel press ' + start + '. Work shows the order accepted, then the inputs reserved.',
+          'Leave the panel. The order continues without you; read progress in Work.',
+          'When Work reports the order done, open the output item at a Stores terminal (see Completion).',
+        ] },
+        { t: 'h', n: 'other-job', text: 'Order another job or quantity' },
+        { t: 'steps', items: [
+          'At the Robotics programming terminal open the binding bind.printer_a_start_button, or write a procedure that calls fab.printer_a.fabricate with job (a FAB_JOB record from the catalogue) and quantity (1 to 10).',
+          'Raise the TIMEOUT of the wait on the order to at least the time per unit times the quantity; an order that outlasts the wait is reported failed by its run.',
+          'Save, leave the terminal and press the bound control, or start the procedure.',
+        ] },
+        { t: 'h', n: 'stop', text: 'Stop a running build' },
+        { t: 'steps', items: [
+          'At the Fabricator A job panel press ' + stop + '.',
+          'The build ends after the current step as E-FAB-0508. A unit in progress is abandoned and its inputs are not returned; reservations not yet consumed are released.',
+        ] },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'list', items: [
+          'Acceptance: fabrication_order reserves the kits and feedstock for the whole order in the inventory record. Reservations are taken only from quantity that no other order has reserved; if any input is short, nothing is reserved and the order fails (E-FAB-0502 kit, E-FAB-0501 feedstock).',
+          'Queue: orders wait for the machine in order of arrival; Work notes "fab.printer_a assigned" when the order holds it.',
+          'Each unit: the kits and the feedstock of one unit are drawn from the recorded stock and from the order reservation when the unit starts. A unit starts only when its kit and its feedstock are on the line, free of the reservations of other orders; otherwise the build ends (E-FAB-0502 / E-FAB-0501) and stocks the units already passed.',
+          'Phases: running (progress shows the fraction of the order), paused above 55 degC chamber temperature, stalled without supply. The build adds heat to loop A.',
+          'Leaving the terminal is safe: the order continues when the issuing procedure ends. Saving the procedure again or pressing START while it runs does not duplicate the accepted order.',
+          'Stop: ' + stop + ' abandons the running unit; consumed inputs are not returned.',
+        ] },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'list', items: [
+          'The order handle reads done and its result lists the output stock ids, one per unit (stores.fab.<job>_<number>). Check each item at a Stores terminal: it sits at the Fabrication Hall output rack and its condition history shows the acceptance test passed, source fab.printer_a QA.',
+          'The kit and feedstock quantities have fallen by exactly the units started; no reservation of the order remains.',
+          'fab.printer_a.state reads idle.',
+          'Dependent work: the product is not installed by this page. A CTL_LINK module is fitted by a replace job (ROBOT-SERVICE); the patch plate by robot work (THERM-SERVICE §5).',
+        ] },
+        { t: 'p', text: 'Acceptance test: a unit that fails its test is scrapped, not stocked, and its inputs are not returned. With after_qa_fail = stop (the installed default) the order ends failed on the first failed unit (E-FAB-0506) after stocking the units already passed; with continue the remaining units are still built and the order ends failed at the end, naming how many units were stocked.' },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
+        { t: 'table', columns: ['Symptom', 'Check', 'Remedy'], rows: [
+          ['START pressed, Work shows no new order', 'Control panel lamp; the bindings of ctl.fabrication; READ ctl.fabrication.state. A running order ignores a second press.', 'Restore the host controller or the binding at the Robotics programming terminal (E-FAB-0507). If an order is running, wait or stop it.'],
+          ['Order refused at acceptance, E-FAB-0502', 'The kit item record at a Stores terminal: quantity and reservations of other orders.', 'Wait for the other order, or obtain kits; reservations of other orders do not count as free.'],
+          ['Order refused or build ended, E-FAB-0501', 'READ fab.printer_a.feedstock against the order need (kg per unit times quantity).', 'Restock the feedstock records, or order fewer units.'],
+          ['state stalled, no progress', 'Supply to fab.printer_a and the machine condition (INSPECT fab.printer_a).', 'Restore supply (POWER-SERVICE) or repair the machine (E-FAB-0503).'],
+          ['state paused', 'READ fab.printer_a.temperature, above 55 degC; loop A flow and radiators.', 'Restore loop A cooling (THERM-SERVICE); the unit resumes when the chamber has cooled (E-FAB-0504).'],
+          ['Order failed, E-FAB-0506', 'The result lists the units stocked; the failed unit is not in stock.', 'Order again. Inputs of the scrapped unit are gone; check the kit and feedstock first.'],
+          ['Order failed, E-FAB-0505', 'Job id and quantity of the request.', 'Use a job record from the catalogue and a quantity from 1 to 10.'],
+          ['Order failed, E-FAB-0508', 'Was the red STOP pressed or an order program stopped the build?', 'Order again; the abandoned unit and its inputs are lost.'],
+        ] },
+      ]),
+      C('reference', 'Technical reference', [
+      ], { reference: [], errors: diag }),
+    ];
+  };
+  let fabBuilt = null;
   man({
-    id: 'FAB-SERVICE', rev: 3, title: 'Fabrication Hall · job catalogue', kind: 'service', terminal: 'doc.robotics',
-    covers: { interfaces: ['FAB_CTL@1'] },
-    sections: [
-      S(1, 'Machines', `fab.printer_a  wire-laser metal / electronics cell (loop A cooling)\nPolymer recyclers and printers, CNC, electronics bench, glass-cell laminating line, suit shop. Only documented jobs run unattended.`, true),
-      S(2, 'Job catalogue', `fab.jobs.link_module_cl2   CL-2 control-link module · about 2 h 40 min · 0.4 kg feedstock · acceptance: link test\nfab.jobs.coolant_cartridge  coolant cartridge · 50 min\nfab.jobs.bracket_m6         M6 bracket set · 20 min\nfab.jobs.radiator_patch     radiator panel patch kit · 1 h 30 min · for robot application under THERM-SERVICE §5\nfab.jobs.seal_kit           door seal kit · 40 min\n\nDurations assume a free machine and feedstock in the hopper.`, true),
-    ],
+    id: 'FAB-SERVICE', rev: 4, title: 'Fabrication Hall · production and job catalogue', kind: 'service', terminal: 'doc.robotics', canonical: true,
+    covers: { equipment: ['fab.printer_a'], interfaces: ['FAB_CTL@1'] },
+    legacy: { '1': 'operation', '2': 'controls.job-catalogue' },
+    get sections() {
+      if (fabBuilt) return fabBuilt;
+      const jobs = O.records && O.records.list ? O.records.list((r) => r.type === 'FAB_JOB') : [];
+      if (!jobs.length) return [C('operation', 'Operation', [{ t: 'p', text: 'The fabrication jobs are not registered yet.' }])];
+      fabBuilt = fabSections(jobs);
+      return fabBuilt;
+    },
   });
+  // ---- FAB-SERVICE end
 
   man({
     id: 'STORES-GUIDE', rev: 2, title: 'Stores · reading item records', kind: 'service', terminal: 'doc.robotics',
@@ -1253,7 +1594,7 @@ Observations: items (INT, number of stock records), last_update (TEXT, ship time
   // ============================================================ MANUALS: science (doc.science)
   // Note: IF-SCI-OBS-001 also documents the SCI_DET detector primitives (catalogue manual field of both codes).
   ifMan('SCI_OBS', {
-    title: 'Science observation interface', terminal: 'doc.science', equipment: ['science.telescope', 'science.survey_imager'], ops: ['observe', 'finish_job'],
+    rev: 2, title: 'Science observation interface', terminal: 'doc.science', equipment: ['science.telescope', 'science.survey_imager'], ops: ['observe', 'finish_job'],
     purpose: `SCI_OBS runs an observation with the observatory telescope on the spindle despun platform (science.telescope, host ctl.science) and stores the result in a record archive (RX_STORE).`,
     operation: `The telescope rides the despun platform (PNT_CTL) and sees within 110° of −Y. observe() registers one observing job on the instrument (a new job supersedes the old one); it does not open anything. The installed controller observation_control (ctl.science, 1 Hz) does the rest through the primitives: it asks the platform drive to track the job target, opens the shutter only while the target is visible, pointing has settled below 0.05° and the detector is below −40 degC, and calls finish_job when the job has collected its duration or passed its allowance (three times the duration divided by the duty cycle, plus 30 min). finish_job reads out and stores the record with source and time; an integration cut short stores a partial record (E-SCI-0304).`,
     params: `observe · target (ENUM, required): declared targets in the reference block (calliope_day, calliope_night, aurora, rings, thalia, relay_a, deep_field, solar_corona).\nobserve · duration (DURATION, required). 20–120 s typical; longer exposures blur with pointing drift.\nobserve · destination (RX_STORE, required): archive record for the result.
@@ -1265,17 +1606,87 @@ Observations: detector_temperature (TEMPERATURE; the telescope needs its cryocoo
     errors: `E-SCI-* codes at this terminal. OBS-OPS §2.`,
     extra: [
       S(9, 'SCI_DET · detector, shutter and job register', `science.telescope and science.survey_imager declare SCI_DET v1:\n\n  shutter_request     BOOL       open (TRUE) or close the shutter\n  shutter             BOOL       shutter open\n  job_state           ENUM       none | waiting | integrating\n  job_target          ENUM       target of the registered job, or none\n  job_integrated      DURATION   valid integration collected\n  job_duration        DURATION   integration requested\n  job_age             DURATION   time since the job was registered\n  job_allowance       DURATION   3 × duration ÷ duty cycle + 30 min\n  target_visible      BOOL       field of regard, sun keep-out, illumination, occultation\n  detector_temperature TEMPERATURE (telescope only)\n  finish_job()        closes the shutter, reads out, stores the record, ends the job\n\nThe detector integrates only while the shutter is open and light from the target reaches it. Whether it opens is decided by observation_control, an installed program: edit it at the Science programming terminal to change the cold limit or the settle criterion.`, true),
-      S(10, 'Starting and stopping', `The EXPOSE · THALIA LIMB button on the telescope exposure panel beside the Science programming terminal starts observe_target with target = thalia through its binding (REPEAT BUSY); the survey imager\'s own EXPOSE button starts the same procedure with scope = science.survey_imager. EXPOSE · BRACKET 2 PLATES and EXPOSE · BRACKET 4 PLATES start bracketed_series with target = thalia and plates = 2 or 4 (OBS-PLATES §4). EXPOSURE STOP runs observation_abort, which finishes the registered job at once (partial record). Closing a terminal or a WAIT timeout stops no exposure.`),
+      S(10, 'Starting and stopping', `The EXPOSE · THALIA LIMB button on the telescope exposure panel beside the Science programming terminal starts observe_target with target = thalia through its binding (REPEAT BUSY); the survey imager\'s own EXPOSE button starts the same procedure with scope = science.survey_imager. BRACKET · COMPACT and BRACKET · LONG start bracketed_series with target = thalia and plates = 2 or 4 (OBS-PLATES §4). EXPOSURE STOP runs observation_abort, which finishes the registered job at once (partial record). Closing a terminal or a WAIT timeout stops no exposure.`),
     ],
   }).covers.interfaces.push('SCI_DET@1');
 
   man({
-    id: 'OBS-OPS', rev: 6, title: 'Observatory operations', kind: 'service', terminal: 'doc.science', store: 'store.observatory',
+    id: 'OBS-OPS', rev: 7, title: 'Observatory operations', kind: 'service', terminal: 'doc.science', store: 'store.observatory', canonical: true,
     covers: { interfaces: ['SCI_OBS@1'] },
+    legacy: { '1': 'controls', '2': 'troubleshooting', '3': 'records' },
     sections: [
-      S(1, 'Instrument', `Main telescope science.telescope on the spindle despun platform science.despun_mount, looking within 110° of −Y; visible and near-IR cameras. Controlled from Observatory · CONTROL ROOM; the Telescope Hall derotator console is its local panel. Plates are archived in the PLATE ARCHIVE room and on store.observatory (exposed zone ext.ring.s2).`),
-      S(2, 'Planning observations', `Targets pass through the field as the orbit and Thalia's orbit move. The Flight Director console shows geometry; the observatory control room keeps the observing log. A result records exposure, pointing error, instrument and quality. A plate is compared with archive plates of the same target; an apparent change must be checked against instrument artefacts first (derotator ghost, hot pixels, reflections).\n\nAn exposure is started by a physical control bound to an observing procedure (EXPOSE · THALIA LIMB → observe_target, target = thalia) or by an installed schedule. The procedure only registers the job (SCI_OBS.observe); the installed controller observation_control opens the shutter once the target is visible, the platform has settled and the detector is cold, and ends the job (IF-SCI-OBS-001 §9).`),
-      S(3, 'Standing requests', `Standing request R-0931 (P. Ionescu, D203): Thalia south limb at every opportunity, 40 s exposures, same filter. Still in the queue.`),
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Run single observations with the observatory telescope or the survey imager and store each result as a record in a plate archive (SCI_OBS, SCI_DET); bracketed series and plate measurement are in OBS-PLATES.' },
+      ]),
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['Instrument and platform have supply', 'Power terminal: the observatory circuit and the despun platform science.despun_mount (POWER-SERVICE).', 'observe is refused with E-SCI-0301.'],
+          ['Controller observation_control is installed and running', 'Observatory programming terminal, Programs: ctl.science, observation_control.', 'The job stays waiting: nothing opens the shutter.'],
+          ['Detector below −40 degC (telescope only)', 'READ science.telescope.detector_temperature.', 'E-SCI-0302 is logged and the job waits; the shutter stays closed.'],
+          ['Target observable', 'READ science.telescope.observable, or target_visible while a job is registered.', 'The job waits; with no valid integration before its allowance runs out it ends with E-SCI-0303.'],
+          ['Platform pointing settled below 0.05 deg (telescope only)', 'READ science.despun_mount.pointing_error.', 'The shutter stays closed while the error is larger.'],
+          ['Destination archive writable', 'The store behind the destination (store.observatory for records.observatory_plates) has supply and free space.', 'The record is not stored: E-SCI-0305.'],
+        ] },
+      ]),
+      C('controls', 'Controls', [
+        { t: 'h', n: 'instrument', text: 'Instrument and archive' },
+        { t: 'p', text: 'The telescope science.telescope rides the despun platform science.despun_mount, sees within 110° of −Y and has visible and near-IR cameras. It is controlled from Observatory · CONTROL ROOM; the Telescope Hall derotator console is its local panel. The survey imager science.survey_imager sits in the lower hull, sector 2, scans as the ship spins and sees its target only a few percent of the time. Plates are archived in the PLATE ARCHIVE room and on store.observatory (exposure zone ext.ring.s2).' },
+        { t: 'h', n: 'panel', text: 'Telescope exposure panel' },
+        { t: 'p', text: 'The panel stands beside the Observatory programming terminal in the CONTROL ROOM. Each button runs an installed binding on ctl.science.' },
+        { t: 'table', columns: ['Control', 'Bound procedure', 'Effect'], rows: [
+          ['EXPOSE · THALIA LIMB', 'observe_target (scope = science.telescope, target = thalia)', 'Points the platform at the target, then registers a 40 s observation that stores its record in records.observatory_plates. The button reports busy until the run ends.'],
+          ['EXPOSE · SURVEY IMAGER', 'observe_target (scope = science.survey_imager, target = thalia)', 'The same procedure with the survey imager.'],
+          ['EXPOSURE · STOP', 'observation_abort', 'Ends the registered telescope job at once and stores what was integrated (partial record, E-SCI-0304).'],
+          ['SURVEY IMAGER · STOP', 'observation_abort (scope = science.survey_imager)', 'The same for the survey imager.'],
+          ['BRACKET · COMPACT, BRACKET · LONG', 'bracketed_series (plates = 2 or 4)', 'Calibration, target and calibration plates; see OBS-PLATES §4.'],
+        ] },
+        { t: 'h', n: 'controller', text: 'How an exposure runs' },
+        { t: 'p', text: 'observe registers one observing job on the instrument (a new job supersedes the old one); it does not open anything. The installed controller observation_control (ctl.science, 1 Hz) asks the platform drive to track the target, opens the shutter only while the target is visible, pointing has settled below 0.05 deg and the detector is below −40 degC, and calls finish_job when the job has collected its duration or is older than its allowance (three times the duration divided by the duty cycle, plus 30 min). Edit observation_control at the Observatory programming terminal to change the cold limit or the settle criterion.' },
+      ]),
+      C('procedure', 'Procedure', [
+        { t: 'steps', items: [
+          'Check the conditions under Before starting.',
+          'At the Telescope exposure panel press EXPOSE · THALIA LIMB (or EXPOSE · SURVEY IMAGER). The panel status shows the accepted press and its run.',
+          'To observe another target or duration, edit the operands of the binding or SETTINGS of observe_target at the Observatory programming terminal and Save; then press the button again.',
+          'Follow the run in Work and read job_state and shutter at the programming terminal.',
+          'When the run ends, open the new record in DOC Records and read target, exposure, pointing error, instrument and quality.',
+        ] },
+        { t: 'p', text: 'Targets the telescope accepts: calliope_day, calliope_night, aurora, rings, thalia, relay_a, deep_field, solar_corona. The survey imager accepts calliope_day, calliope_night, aurora, rings and thalia. Exposures of 20 to 120 s are typical; longer exposures blur with pointing drift.' },
+        { t: 'example', text: 'PROCEDURE observe_once\n\nSETTINGS\n  scope   : SCI_OBS  = science.telescope\n  target  : ENUM     = thalia\n  archive : RX_STORE = records.incoming\n\nSTEPS\n  010  scope.observe\n         target = target\n         duration = 40 s\n         destination = archive\n         RESULT plate\n\n  020  WAIT  plate.done\n         TIMEOUT 5 min\nEND' },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'list', items: [
+          'Aiming: observe_target slews the platform (the run waits up to 15 min for the aim).',
+          'Waiting: the job is registered and job_state reads waiting until the target is visible, pointing is settled and the detector is cold.',
+          'Integrating: the shutter is open and job_integrated grows; job_state reads integrating.',
+          'Ending: observation_control calls finish_job; the record is read out and stored.',
+        ] },
+        { t: 'p', text: 'Leaving the terminal is safe. Closing a terminal or a WAIT timeout stops no exposure; only EXPOSURE · STOP (or SURVEY IMAGER · STOP), finish_job or a newer observe ends a job. A newer observe on the same instrument fails the older job with E-SCI-0304.' },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'list', items: [
+          'The run reads done and its record is in the destination archive with source and time.',
+          'The record names the target, exposure, pointing error, instrument and quality.',
+          'A run that failed with E-SCI-0304 stored a partial record: it is not a finished exposure.',
+        ] },
+        { t: 'p', text: 'A plate is not a finding. Compare it with archive plates of the same target and check instrument artefacts first. Observatory plate times carry the uncertainty of the observatory clock (TIME-SYNC §2); quality and position are in OBS-PLATES.' },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
+        { t: 'table', columns: ['Symptom', 'Check', 'Remedy'], rows: [
+          ['observe refused, E-SCI-0301', 'Supply of the telescope, of the despun platform and of ctl.science at a Power terminal.', 'Restore the supply (POWER-SERVICE); press the button again.'],
+          ['Job stays waiting and E-SCI-0302 is logged', 'READ science.telescope.detector_temperature; it must be below −40 degC.', 'Check the cryocooler supply and the heat-sink loop A (THERM-SERVICE); the job continues once the detector is cold.'],
+          ['Job waits, detector cold', 'READ target_visible. Outside the field of regard, sun keep-out, occultation or wrong illumination keep it false. The Flight Director console shows geometry.', 'Wait for the geometry or choose another target; with nothing integrated at the allowance the job ends with E-SCI-0303.'],
+          ['Job waits, target visible, detector cold, shutter closed', 'READ science.despun_mount.pointing_error (must be below 0.05 deg) and check that observation_control is installed and running.', 'Restore platform supply; reinstall observation_control from its baseline if it was edited or removed.'],
+          ['E-SCI-0304, partial record', 'Compare job_integrated with job_duration: pointing lost, target set, detector warmed, EXPOSURE · STOP pressed or a newer observe.', 'Repeat the exposure once the cause is gone.'],
+          ['E-SCI-0305, no record stored', 'Supply and free space of the destination store.', 'Restore the store or choose another archive in the procedure SETTINGS.'],
+          ['A plate shows an apparent change', 'Derotator ghost, hot pixels and reflections; the archive plates of the same target.', 'Repeat the exposure; treat the change as an artefact until it persists.'],
+        ] },
+      ]),
+      C('reference', 'Technical reference', [
+      ], { reference: ['SCI_OBS'], errors: ['E-SCI-0301', 'E-SCI-0302', 'E-SCI-0303', 'E-SCI-0304', 'E-SCI-0305'] }),
+      C('records', 'Dated records', [
+        { t: 'p', text: 'Standing request R-0931 (P. Ionescu, D203): Thalia south limb at every opportunity, 40 s exposures, same filter. This record does not show whether the request is still open; see NOTICE-SCI-11.' },
+      ], { collapsed: true }),
     ],
   });
 
@@ -1348,6 +1759,7 @@ Further observations: attitude_error (ANGLE, spin-axis wobble from the centre-of
   }).covers.interfaces.push('ENG_DRV@1');
 
   ifMan('NET_CTL', {
+    rev: 2,
     title: 'Network controller interface', terminal: 'doc.ops', equipment: [], ops: ['reconnect'],
     purpose: `NET_CTL is the interface of sector network switches and controller hosts: link status and path, and reconnection over an alternate path where one is installed.`,
     operation: `Sector switches net.sector.1 … net.sector.6 form a ring with a hub link. A lost segment is bypassed the other way round the ring automatically. reconnect(via) moves a controller to another installed path; it cannot create a path that is not installed.`,
@@ -1394,67 +1806,168 @@ uplink (TEXT): the neighbour the node currently uses as its uplink (primary or t
   });
 
   man({
-    id: 'COMMS-SERVICE', rev: 9, title: 'Communications chain service manual', kind: 'service', terminal: 'doc.ops',
+    id: 'COMMS-SERVICE', rev: 10, title: 'Communications chain service manual', kind: 'service', terminal: 'doc.ops', canonical: true,
     covers: { interfaces: ['COM_RX@1', 'COM_PLAN@1'], equipment: ['comms.receiver_b', 'comms.relay_a'] },
+    legacy: { '1': 'background', '2': 'before-starting', '3': 'controls', '4': 'completion', '5': 'procedure.contact-windows', '6': 'during-work.relay-queue' },
     sections: [
-      S(1, 'Chain', `Despun comms mast on the spindle: two Ka-band dishes, two optical terminals. Receiver A (primary, spindle equipment room) and receiver B (Operations Centre COMMS equipment bay, cooled by thermal loop B). Relay A (low equatorial orbit) carries store-and-forward traffic between Endurance and buoy gateway G-2, the moored buoy gateway on the eastern continental shelf (15° N) since D150 for the float and probe network (floats F-1…F-9, probe OP-3). G-2's radio reaches relay A, not Endurance; see COMMS-ENDPOINTS §2.`),
-      S(2, 'Receiver B', `Receiver B is the secondary chain. It has served relay A forward traffic since receiver A was taken out of service on D177 (front-end fault, spare on order from the fab queue, job never started). Front-end: 0.4 kW idle, about 3.5 kW receiving, Ka-2 at 0.6 Mbit/s. Its thermal protection is described in THERM-SERVICE §7.`),
-      S(3, 'Routines', `ctl.comms: receive_next_package (RECEIVE NEXT CONTACT button beside the Comms programming terminal, bind.receiver_b_receive_button); hold_full_set (HOLD FULL SET button, same panel); relay_housekeeping every 30 min (reads relay range and next opening; commands nothing).`),
-      S(4, 'Archives', `records.incoming is the RX_STORE for received relay traffic, written as it arrives and readable at Operations and the information terminals.`),
-      S(5, 'Contact windows', `Relay A passes recur several times per ship day while geometry permits. Each pass lasts roughly 10–20 min. Readiness at opening: pointing available, receiver powered and cooled, archive writable. A pass missed is gone; the relay keeps the queued blocks for later passes, but blocks it drops are gone. Forecasts follow the current trajectory; after a burn every forecast changes.`),
-      S(6, 'Relay queue', `Relay A has held forward blocks for Endurance since D210 03:10 (relay housekeeping, last read D210 before receiver B stopped acknowledging). It sends by priority: time-critical index blocks, then essential bundles, then optional bulk plates only when receiver B requests them (COM_RX bulk); priority changes take effect at block boundaries.`),
+      C('operation', 'Operation', [
+        { t: 'p', text: 'Receive relay A forward traffic at receiver B: select the next contact opportunity, run the reception and read the stored package, complete or partial, in records.incoming; the chain is drawn in DWG-COMMS-CHAIN and the buoy gateway behind relay A is described in COMMS-ENDPOINTS.' },
+      ]),
+      C('before-starting', 'Before starting', [
+        { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+          ['A contact exists', 'READ comms.relay_a.next_open (minutes to the next opening), or request a handle with COM_PLAN next_window (see Contact windows under Procedure).', 'next_window rejected with E-PLN-0405 (no contact within 72 h); a handle that turns unreachable (E-PLN-0402).'],
+          ['Relay A answers', 'INSPECT comms.relay_a: tracking or not responding.', 'not responding: every window is infeasible (E-PLN-0405).'],
+          ['Receiver B has supply', 'READ comms.receiver_b.mode, and the supply of sector bus 1 at a Power terminal (POWER-SERVICE).', 'mode unpowered or damaged; E-COM-0602.'],
+          ['Receiver B is cooled', 'READ comms.receiver_b.temperature. The front-end dissipates 0.4 kW idle and about 3.5 kW receiving into thermal loop B (THERM-SERVICE §7).', 'mode inhibited above the software trip high_temp_trip of thermal.controller_b (E-COM-0603; clears 3 degC below); mode cut-out at the fixed 58 degC (E-COM-0607; resets at 50 degC).'],
+          ['Dish K1 can point', 'READ comms.receiver_b.pointing_error. Ka bands need pointing within 0.2 deg; the dish slews at 0.5 deg/s while tracking.', 'lock FALSE during the contact (E-COM-0604).'],
+          ['Archive can take the package', 'records.incoming (RX_STORE) is powered, undamaged and has free capacity.', 'E-COM-0606: received data could not be stored.'],
+          ['The request reaches a program', 'The binding bind.receiver_b_receive_button is installed on ctl.comms (Comms programming terminal).', 'E-COM-0608: request not taken, nothing scheduled.'],
+          ['Receiver chain in use', 'Reception runs on receiver B (comms.receiver_b). The front-end fault of receiver A is a dated record (D177) in the reception log records.log.comms_rx and in work order WO-3342 (records.log.maintenance), not a live reading.', 'Nothing to check: the receive request names receiver B.'],
+        ] },
+      ]),
+      C('controls', 'Controls', [
+        { t: 'p', text: 'Both buttons stand on the Receiver B reception panel beside the Comms programming terminal. Each starts an installed program on ctl.comms through a binding.' },
+        { t: 'table', columns: ['Control', 'Bound procedure', 'What it does'], rows: [
+          ['RECEIVE · NEXT CONTACT (green, comms.receiver_b.receive_button)', 'bind.receiver_b_receive_button runs receive_next_package', 'Requests the next contact from relay A (COM_PLAN next_window), waits until it opens, then COM_RX receive into records.incoming and waits for done.'],
+          ['HOLD · FULL SET (yellow, comms.receiver_b.hold_set_button)', 'bind.receiver_b_hold_set_button runs hold_full_set', 'Takes the next contact, waits 10 min, then requests the following contact and receives on it twice in a row, all into records.incoming.'],
+        ] },
+        { t: 'h', n: 'programs', text: 'Programs and settings on ctl.comms' },
+        { t: 'table', columns: ['Item', 'Trigger', 'Effect'], rows: [
+          ['reception_sequence', 'the RECEIVE event of comms.receiver_b', 'Waits until the contact opens or is within 150 s of opening (warm_lead), switches the front-end on, tracks the relay with dish K1, transfers into the archive, then stands the dish and the front-end down.'],
+          ['relay_priority (rule)', 'while receiver B takes a package and relay A queues a more urgent one', 'Requests the more urgent package at the next block boundary (see Relay queue under During work).'],
+          ['relay_housekeeping (rule every 30 min)', 'time', 'Reads the relay range and the next opening and logs them; commands nothing.'],
+          ['band (COM_RX setting)', 'set in a program', 'S, X, Ka-1 or Ka-2, default Ka-2. Relay A forward traffic uses Ka-2.'],
+          ['bulk (COM_RX setting)', 'set in a program', 'off (default) or after_essential: optional bulk blocks held at relay A are requested only when no essential package is queued.'],
+        ] },
+      ]),
+      C('procedure', 'Procedure', [
+        { t: 'h', n: 'contact-windows', text: 'Contact windows and selecting a contact' },
+        { t: 'p', text: 'Relay A passes over buoy gateway G-2 several times per ship day (FLIGHT-OPS §1). A contact exists while relay A is above the 15° buoy mask, in line of sight of the ship and inside the comms mast field of regard (the ring blocks directions more than 110° from the −Y mast axis).' },
+        { t: 'p', text: 'A pass above the mask lasts up to about 17 min. The usable window is the longest part of it with line of sight and mast clearance, so it is often shorter, and a window shorter than the 2 min receiver acquisition is not offered. Read the estimated opening and closing from the handle or from comms.relay_a.next_open: they follow the current trajectory and are estimates, not timers; after a burn every forecast changes (FLIGHT-OPS §3). A pass that is missed is gone; the relay keeps its queued blocks for a later pass.' },
+        { t: 'steps', items: [
+          'Check the conditions under Before starting.',
+          'At the Receiver B reception panel press RECEIVE · NEXT CONTACT. The program asks relay A for the next feasible contact; HOLD · FULL SET takes a series.',
+          'At the Comms programming terminal read the handle: forecast with the estimated opening, then open, then closed. A rejected request names its code under Troubleshooting.',
+          'Leave the panel. The reception runs on ctl.comms without you (During work).',
+        ] },
+        { t: 'h', n: 'edit', text: 'Change what a button does' },
+        { t: 'steps', items: [
+          'At the Comms programming terminal open the binding bind.receiver_b_receive_button, or the program it runs.',
+          'Edit the binding or the SETTINGS of the program (contact_source, receiver, archive, band, bulk).',
+          'Press Save. The new text applies to the next press.',
+        ] },
+        { t: 'h', n: 'partial', text: 'Continue a partial package' },
+        { t: 'steps', items: [
+          'In records.incoming open the record whose title begins [partial N %]; it states the received and the total size.',
+          'At the next contact press RECEIVE · NEXT CONTACT again. The reception starts with the most urgent queued package; a package cut short resumes from its last acknowledged 0.5 MB block when it is taken again, and the work detail notes resuming package N.',
+          'Repeat until the record has no [partial] prefix.',
+        ] },
+      ]),
+      C('during-work', 'During work', [
+        { t: 'list', items: [
+          'Handle: forecast, open, then closed (or unreachable when a manoeuvre removes the contact).',
+          'Receiver mode: standby, warming (120 s warm-up; the program starts it 150 s before the opening), then active. The work detail then reports signal lock and transferring.',
+          'Rate: the Ka-2 front-end of receiver B gives at most 0.6 Mbit/s (S 0.016, X 0.1, Ka-1 0.25), never above the relay link capacity: about 13 s per MB. An essential bundle (up to 8 MB) takes about 2 min or more, a 12.6 MB bulk plate about 3 min or more; noise above 40 degC, pointing error and damage slow it. Relay A sends 0.5 MB blocks and the receiver acknowledges each.',
+          'Where to look: the work detail at the Comms programming terminal, and mode, lock, link_rate and received of comms.receiver_b.',
+          'Leaving the terminal is safe: the reception runs on ctl.comms.',
+          'There is no stop control for a reception. It ends when the package is complete, when the contact closes or when a fault stops it; whatever arrived is stored.',
+        ] },
+        { t: 'h', n: 'relay-queue', text: 'Relay queue and priority' },
+        { t: 'p', text: 'Relay A sends by priority: time-critical index blocks first, then essential bundles, then optional bulk plates, and those only when receiver B requests them (COM_RX bulk). Priority changes take effect at block boundaries: the relay_priority rule requests a more urgent package, the receiver changes over at the next 0.5 MB block and the paused package keeps its acknowledged blocks. The queue contents are read at run time (RX_DRV relay_top and relay_top_rank), not listed here.' },
+      ]),
+      C('completion', 'Completion', [
+        { t: 'list', items: [
+          'The handle reads done and the work detail says package stored as records.incoming.rx_NNNN.',
+          'The record in records.incoming carries the package title without a [partial N %] prefix, and received equals the package size.',
+          'The record is readable at the Operations consoles, the Comms programming terminal and the Haven, Labs and Medical information terminals (records.incoming is the RX_STORE for relay traffic).',
+          'A reception cut short ends failed with E-COM-0605 and a record marked [partial N %]; the rest needs another contact (Continue a partial package).',
+        ] },
+      ]),
+      C('troubleshooting', 'Troubleshooting', [
+        { t: 'table', columns: ['Symptom', 'Check', 'Remedy'], rows: [
+          ['Handle unreachable, or E-COM-0601 before reception began', 'Read the handle status and times. Competing causes: a burn removed the geometry (E-PLN-0402), the contact closed before the receiver was warm, relay A not responding.', 'Press RECEIVE · NEXT CONTACT again for a new handle; after a burn read the new forecasts first (FLIGHT-OPS §3).'],
+          ['next_window rejected, E-PLN-0405', 'INSPECT comms.relay_a. Not responding: no window is feasible. Responding: the geometry offers none within 72 h.', 'Wait for geometry, or change it with a burn (FLIGHT-OPS §3).'],
+          ['Mode unpowered or damaged, E-COM-0602', 'READ comms.receiver_b.mode and the sector bus 1 supply (POWER-SERVICE §3). The same code appears when a second reception is requested while one runs.', 'Restore the supply, or wait for the running reception to end.'],
+          ['Mode inhibited, E-COM-0603', 'READ temperature against high_temp_trip on thermal.controller_b. Competing causes: loop B cooling degraded, or the trip set below the operating temperature.', 'Restore loop B cooling (THERM-SERVICE §7); reception resumes 3 degC below the trip.'],
+          ['Mode cut-out, E-COM-0607', 'READ temperature: the fixed cut-out acts at 58 degC and resets at 50 degC; it is not configurable.', 'Restore cooling and wait until the front-end is below 50 degC.'],
+          ['No lock, E-COM-0604', 'READ pointing_error (Ka needs within 0.2 deg), lock, mode and band. Competing causes: dish not tracking, antenna damaged, front-end not warm, no carrier in the selected band.', 'Keep band Ka-2 and let reception_sequence track and warm up before the transfer.'],
+          ['Package cut short, E-COM-0605', 'Compare received with the package size in the record; the work detail names the cause: contact ended, lock lost or a trip during the transfer.', 'Continue the package at the next contact (Procedure).'],
+          ['Transfer slow or quality below 1', 'READ link_rate and temperature (noise above 40 degC), pointing_error.', 'Restore cooling (THERM-SERVICE §7) and pointing.'],
+          ['Archive error, E-COM-0606', 'records.incoming powered, undamaged and with free capacity.', 'Restore the archive supply or free capacity (RECORDS); request the next contact.'],
+          ['Program ended but no package is stored, E-COM-0609', 'Open the reception program that ran (reception_sequence or an edited copy). Competing causes: a copy edited so that it never transfers, or the contact ended before the package was complete. Compare with the records in records.incoming.', 'Restore the program text (Procedure, Change what a button does) and request the next contact.'],
+          ['Button pressed, nothing scheduled, E-COM-0608', 'Open bind.receiver_b_receive_button at the Comms programming terminal: binding installed and ctl.comms operating.', 'Reinstall the binding (OPS-LANG §11).'],
+        ] },
+      ]),
+      C('reference', 'Technical reference', [
+      ], { reference: ['COM_RX', 'COM_PLAN', 'RX_DRV'], errors: ['E-COM-0601', 'E-COM-0602', 'E-COM-0603', 'E-COM-0604', 'E-COM-0605', 'E-COM-0606', 'E-COM-0607', 'E-COM-0608', 'E-COM-0609', 'E-PLN-0402', 'E-PLN-0405'] }),
+      C('background', 'Chain background', [
+        { t: 'p', text: 'Despun comms mast on the spindle: two Ka-band dishes, two optical terminals. Receiver A (primary, spindle equipment room) and receiver B (Operations Centre COMMS equipment bay, cooled by thermal loop B). Relay A (low equatorial orbit, 1 600 km altitude, period 2 h 07 min) carries store-and-forward traffic between Endurance and buoy gateway G-2, the moored buoy gateway on the eastern continental shelf (15° N) set on D150 for the float and probe network (floats F-1…F-9, probe OP-3; deployment record records.log.buoy_g2_deploy). G-2\'s radio reaches relay A, not Endurance; see COMMS-ENDPOINTS §2.' },
+      ], { collapsed: true }),
     ],
   });
 
   man({
-    id: 'DWG-COMMS-CHAIN', rev: 2, title: 'Drawing · comms chain, relay A to archive', kind: 'drawing', terminal: 'doc.ops',
+    id: 'DWG-COMMS-CHAIN', rev: 3, title: 'Drawing · comms chain, relay A to archive', kind: 'drawing', terminal: 'doc.ops',
     covers: { equipment: ['comms.relay_a', 'comms.receiver_b'] },
     sections: [
-      S(1, 'Chain', [
-        '   RELAY A (orbit) ~~~ Ka-2 ~~~► despun mast dish comms.dish_k1 (spindle, −Y)',
-        '                                     │ rotary joint (spin 82 s)',
-        '                                     ▼',
-        '                      ┌──────────────────────────────────┐',
-        '                      │ COMMS equipment bay · Ops Centre │',
-        '                      │ [comms.receiver_b] COM_RX v1     │── supply power.bus.s1',
-        '                      │   front-end ◄── loop B coolant   │── cooling thermal.loop_b',
-        '                      │   (trip: thermal.controller_b)   │',
-        '                      └──────────────┬───────────────────┘',
-        '                                     ▼',
-        '                      records.incoming (RX_STORE) ─► Ops, info terminals',
-        '',
-        '   Receiver A (spindle room): OUT OF SERVICE since D177.',
-      ].join('\n'), true),
+      C('1', 'Chain schematic', [
+        { t: 'figure', title: 'Relay A to the reception archive', groups: [
+          { label: 'Orbit', nodes: [{ id: 'comms.relay_a', label: 'Relay A', note: 'COM_PLAN v1, low equatorial orbit' }] },
+          { label: 'Despun mast, spindle (−Y)', nodes: [{ id: 'comms.dish_k1', label: 'Mast dish K1', note: 'rotary joint to the ring, spin 82 s' }] },
+          { label: 'Operations Centre, COMMS equipment bay', nodes: [
+            { id: 'comms.receiver_b', label: 'Receiver B', note: 'COM_RX v1; front-end cooled by loop B' },
+            { id: 'records.incoming', label: 'Reception archive', note: 'RX_STORE' },
+          ] },
+          { label: 'Supply, cooling and protection of receiver B', nodes: [
+            { id: 'power.bus.s1', label: 'Sector bus 1' },
+            { id: 'thermal.loop_b', label: 'Thermal loop B', note: 'front-end coolant' },
+            { id: 'thermal.controller_b', label: 'Controller B', note: 'software temperature trip' },
+          ] },
+          { label: 'Readers', nodes: [{ id: 'terminals', label: 'Operations and information terminals' }] },
+        ], links: [
+          { from: 'comms.relay_a', via: 'Ka-2 radio link', to: 'comms.dish_k1' },
+          { from: 'comms.dish_k1', via: 'rotary joint, spin 82 s', to: 'comms.receiver_b' },
+          { from: 'power.bus.s1', via: 'supply', to: 'comms.receiver_b' },
+          { from: 'thermal.loop_b', via: 'coolant to the front-end', to: 'comms.receiver_b' },
+          { from: 'thermal.controller_b', via: 'software trip inhibits reception', to: 'comms.receiver_b' },
+          { from: 'comms.receiver_b', via: 'writes received frames', to: 'records.incoming' },
+          { from: 'records.incoming', via: 'read at', to: 'Operations and information terminals' },
+        ], note: 'Receiver A (spindle equipment room) is not on this chain; its front-end fault is a dated record (D177) in records.log.comms_rx, not a live reading.' },
+      ]),
     ],
   });
 
   // Note: user decision: the comms endpoint is an expedition-deployed moored buoy gateway (research §10.4, §12.3).
   man({
-    id: 'COMMS-ENDPOINTS', rev: 1, title: 'Comms endpoints · buoy gateway G-2 and the shelf network', kind: 'service', terminal: 'doc.ops',
+    id: 'COMMS-ENDPOINTS', rev: 2, title: 'Comms endpoints · buoy gateway G-2 and the shelf network', kind: 'service', terminal: 'doc.ops',
     covers: { equipment: ['comms.relay_a'] },
     sections: [
       S(1, 'Buoy gateway G-2', `G-2 is an external, moored buoy gateway on the eastern continental shelf of Calliope-3 at 15° N, in 64 m of water. It is not a ship location and cannot be reached by walking. The expedition set it from entry probe EP-4 (entry probe kit, aeroshell 4 of 6) on D150; the mooring keeps it inside a 20 m watch circle, so its position is fixed. It is Endurance's only surface endpoint. Relay A passes over it several times a day (FLIGHT-OPS §1). Deployment and commissioning: records.log.buoy_g2_deploy.`),
-      S(2, 'Why only relay A', `G-2 carries a 10 W S-band radio with a low-gain patch antenna sized for relay A: 1 600 km away when overhead, about 3 400 km at the 15° elevation mask, where the link still closes with about 6 dB margin. Endurance is at least 11 500 km from the buoy even when directly overhead, and usually much farther: over three times the range, about 11 dB more path loss, below the receive threshold. Endurance also sees the site only about a third of the time. Every G-2 frame therefore reaches the ship through relay A, and a contact exists only while relay A is above the buoy horizon, in line of sight of the ship and inside the comms mast field of regard (COMMS-SERVICE §5).`),
-      S(3, 'Shelf acoustic network', `An acoustic modem hangs on the mooring line below the float collar (9–14 kHz, about 5 km range, a few kbit/s). It listens to the expedition's ocean assets on the shelf channel: profiling floats F-1…F-9 and ocean probe OP-3. Frames heard between passes wait in the buoy buffer (256 MB) and go up at the next relay A pass; teleop commands travel the other way. G-2 forwards frames as received and does not check the origin field.\n\nShip registry endpoints: 1A buoy gateway G-2 · 21–29 floats F-1…F-9 · 31 probe OP-3.`),
-      S(4, 'Drawing', [
-        '   ENDURANCE · polar orbit, 11 500 km altitude',
-        '   despun mast dish ─ receiver B ─ records.incoming (COMMS-SERVICE §4)',
-        '        ▲',
-        '        │ Ka-2 · ship to relay 10 000–20 000 km',
-        '        ▼',
-        '   RELAY A · equatorial orbit, 1 600 km altitude, period 2 h 07 min',
-        '        ▲',
-        '        │ S-band · relay to buoy 1 600–3 400 km · relay 15° up or more',
-        '        ▼',
-        '   BUOY GATEWAY G-2 · moored · eastern shelf 15° N · 64 m water · EP-4',
-        '        ▲',
-        '        │ acoustic modem 9–14 kHz · about 5 km · buffered between passes',
-        '        ▼',
-        '   SHELF ACOUSTIC NETWORK',
-        '     floats F-1 … F-9 (profiling)     probe OP-3 (holds station)',
-        '',
-        '   Endurance ◄── ✕ ──► G-2   no direct link (11 500 km or more)',
-      ].join('\n'), true),
+      S(2, 'Why only relay A', `G-2 carries a 10 W S-band radio with a low-gain patch antenna sized for relay A: 1 600 km away when overhead, about 3 400 km at the 15° elevation mask, where the link still closes with about 6 dB margin. Endurance is at least 11 500 km from the buoy even when directly overhead, and usually much farther: over three times the range, about 11 dB more path loss, below the receive threshold. Averaged over the planet's rotation Endurance sees the site only about a third of the time. Every G-2 frame therefore reaches the ship through relay A, and a contact exists only while relay A is above the buoy horizon, in line of sight of the ship and inside the comms mast field of regard (COMMS-SERVICE §5).`),
+      S(3, 'Shelf acoustic network', `An acoustic modem hangs on the mooring line below the float collar (9–14 kHz, about 5 km range, about 12 kbit/s). It listens to the expedition's ocean assets on the shelf channel: profiling floats F-1…F-9 and ocean probe OP-3. Frames heard between passes wait in the buoy buffer (256 MB) and go up at the next relay A pass; teleop commands travel the other way. G-2 forwards frames as received and does not check the origin field.\n\nShip registry endpoints: 1A buoy gateway G-2 · 21–29 floats F-1…F-9 · 31 probe OP-3.`),
+      C('4', '§4  Drawing', [
+        { t: 'figure', title: 'Endurance to the shelf network', groups: [
+          { label: 'Endurance · polar orbit, 11 500 km altitude', nodes: [
+            { id: 'comms.dish_k1', label: 'Despun mast dish K1' },
+            { id: 'comms.receiver_b', label: 'Receiver B' },
+            { id: 'records.incoming', label: 'Reception archive', note: 'RX_STORE, see COMMS-SERVICE §4' },
+          ] },
+          { label: 'Relay A · equatorial orbit, 1 600 km altitude, period 2 h 07 min', nodes: [{ id: 'comms.relay_a', label: 'Relay A' }] },
+          { label: 'Buoy gateway G-2 · moored, eastern shelf 15° N, 64 m water', nodes: [{ id: 'G-2', label: 'Buoy gateway G-2', note: 'set from EP-4' }] },
+          { label: 'Shelf acoustic network', nodes: [
+            { id: 'F-1…F-9', label: 'Floats', note: 'profiling' },
+            { id: 'OP-3', label: 'Ocean probe', note: 'holds station' },
+          ] },
+        ], links: [
+          { from: 'Despun mast dish K1', via: 'rotary joint, see DWG-COMMS-CHAIN', to: 'Receiver B' },
+          { from: 'Receiver B', via: 'writes received frames', to: 'Reception archive' },
+          { from: 'Despun mast dish K1', via: 'Ka-2 · ship to relay about 10 000–21 000 km', to: 'Relay A' },
+          { from: 'Relay A', via: 'S-band · relay to buoy 1 600–3 400 km · relay 15° up or more', to: 'Buoy gateway G-2' },
+          { from: 'Buoy gateway G-2', via: 'acoustic modem 9–14 kHz · about 5 km · buffered between passes', to: 'Shelf acoustic network' },
+          { from: 'Shelf acoustic network', via: 'acoustic channel', to: 'Floats F-1 … F-9 and probe OP-3' },
+          { from: 'Endurance', via: 'no direct link (11 500 km or more)', to: 'Buoy gateway G-2' },
+        ], note: 'Endurance and G-2 have no direct link: 11 500 km or more apart, below the receive threshold.' },
+      ]),
     ],
   });
 
@@ -1628,7 +2141,7 @@ A press is followed through this chain in the traces: button event, binding, req
         { t: 'h', n: 'auto', text: 'Automatic running' },
         { t: 'p', text: 'In AUTO the unit controller belt_control_<n> (a CONTROLLER at ' + rate + ' on ctl.transport) starts the unit when the motion detector at its entry sees a person or a robot, with a lead of ' + B.detectLead + ' m upstream, and stops it after ' + B.idleStop + ' s without motion. It also stops a unit whose downstream gate refuses to open (observation blocked). Units are idle and armed at the start of the watch.' },
         { t: 'h', n: 'power', text: 'Supply' },
-        { t: 'p', text: 'Each sector bus feeds its units through the circuit power.circuit.<bus>.belts with the breaker power.cb.<bus>.belts (power.cb.s<N>.belts on sector bus N). A unit is rated ' + B.kWperM + ' kW per metre of belt; it draws ' + pct(B.idleFraction) + ' of that running empty, rising with speed, and only standby power when stopped. The belts circuit is a deferrable load at shed priority ' + B.priority + ': it is shed first (POWER-SERVICE).' },
+        { t: 'p', text: 'Each sector bus feeds its units through the circuit power.circuit.<bus>.belts with the breaker power.cb.<bus>.belts (power.cb.s<N>.belts on sector bus N). A unit is rated ' + B.kWperM + ' kW per metre of belt; it draws ' + pct(B.idleFraction) + ' of that running empty, rising with speed, and no power when stopped. The belts circuit is a deferrable load at shed priority ' + B.priority + ': it is shed first (POWER-SERVICE).' },
         { t: 'h', n: 'fail-safe', text: 'Stopping and fail-safe' },
         { t: 'p', text: 'The drive accelerates at ' + B.accelUp + ' m/s2. A service stop brakes at ' + B.brakeService + ' m/s2. Loss of supply or of the controller host opens the motor contactor and the spring brake stops the unit at ' + B.brakeFailSafe + ' m/s2, without any program. An emergency stop brakes at ' + B.brakeEstop + ' m/s2. A walker on a stopping belt keeps their footing; programs cannot exceed nominal speed or soften any brake rate.' },
       ]),
@@ -1692,7 +2205,7 @@ A press is followed through this chain in the traces: button event, binding, req
   };
   let beltBuilt = null;
   man({
-    id: 'BELT-SERVICE', rev: 1, title: 'Middle-lane belts · operation and service', kind: 'service', terminal: 'doc.ops', canonical: true,
+    id: 'BELT-SERVICE', rev: 2, title: 'Middle-lane belts · operation and service', kind: 'service', terminal: 'doc.ops', canonical: true,
     covers: { interfaces: ['BELT_CTL@1', 'BELT_DRV@1'] },
     get sections() {
       if (beltBuilt) return beltBuilt;
@@ -1794,16 +2307,24 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
     ],
   });
   man({
-    id: 'THERM-NH3', rev: 1, title: 'Ammonia heat-rejection lines · drawing and service', kind: 'drawing', terminal: 'doc.thermal',
+    id: 'THERM-NH3', rev: 2, title: 'Ammonia heat-rejection lines · drawing and service', kind: 'drawing', terminal: 'doc.thermal',
     covers: { interfaces: ['THM_NH3@1'], equipment: ['thermal.nh3_line_a', 'thermal.nh3_line_c', 'thermal.nh3_line_d'] },
     sections: [
-      S(1, 'Layout', `DWG-THM-NH3 (lower hull, not to scale)
-
-  cabin side (pressurised)          lower hull pipeway (atm.pipeway.<k>)        exterior
-  cold plates, HVAC coils  ──►  interface heat exchanger  ══►  NH3 line (double wall)  ══►  radiator panels
-     water / glycol loop            thermal.exchanger_<k>        thermal.nh3_line_<k>         thermal.radiator_<k>
-
-Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat through ammonia lines; loop B (Operations Centre bay) has no ammonia. Each pipeway is a small closed volume (about 800 m3) under its ring sector with an access hatch, an HVAC damper and a vent valve to space.`),
+      Object.assign(S(1, 'Layout', ''), { blocks: [
+        { t: 'figure', title: 'DWG-THM-NH3 (lower hull, not to scale)', groups: [
+          { label: 'Cabin side (pressurised)', nodes: [{ id: 'cabin', label: 'Cold plates, HVAC coils', note: 'water / glycol loop' }] },
+          { label: 'Lower hull pipeway (atm.pipeway.<k>)', nodes: [
+            { id: 'thermal.exchanger_<k>', label: 'Interface heat exchanger', note: 'thermal.exchanger_<k>' },
+            { id: 'thermal.nh3_line_<k>', label: 'NH3 line (double wall)', note: 'thermal.nh3_line_<k>' },
+          ] },
+          { label: 'Exterior', nodes: [{ id: 'thermal.radiator_<k>', label: 'Radiator panels', note: 'thermal.radiator_<k>' }] },
+        ], links: [
+          { from: 'Cold plates, HVAC coils (cabin side)', via: 'water / glycol loop', to: 'Interface heat exchanger (thermal.exchanger_<k>)' },
+          { from: 'Interface heat exchanger (thermal.exchanger_<k>)', via: 'ammonia, inside the pipeway', to: 'NH3 line (double wall, thermal.nh3_line_<k>)' },
+          { from: 'NH3 line (double wall, thermal.nh3_line_<k>)', via: 'ammonia, through the hull to the exterior', to: 'Radiator panels (thermal.radiator_<k>)' },
+        ] },
+        { t: 'p', text: 'Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat through ammonia lines; loop B (Operations Centre bay) has no ammonia. Each pipeway is a small closed volume (about 800 m3) under its ring sector with an access hatch, an HVAC damper and a vent valve to space.' },
+      ] }),
       S(2, 'Double wall and annulus monitor', `Section through a line: inner pipe (NH3, 8–35 bar depending on temperature), annulus (nitrogen blanket, 100 kPa), outer pipe (pipeway air). The annulus monitor alarms when its pressure departs more than 50 kPa from the blanket (E-TOX-1103): pressure up means the inner wall leaks (the ammonia is still held by the outer wall), pressure down means the outer wall leaks. Only a breach of both walls releases ammonia into the pipeway, at a rate set by the smaller hole and the line pressure. Debris strikes, fire heating and sustained line pressure above 35 bar (loop outlet above about 70 degC) damage the walls.`),
       S(3, 'Isolation and relief', `Motorised isolation valves close at 10 %/s (THM_NH3.isolate, or automatically per auto_isolate: release = when the pipeway NH3 detector alarms; annulus = already on an annulus leak; off). Closed valves trap about 8 % of the loop inventory in the line segment; the rest of the loop loses its radiator path until restore reopens them, so the loop runs hotter. The mechanical relief vents ammonia outboard above 38 bar (E-TOX-1105): keep the loop outlet cool enough.`),
     ],
@@ -3313,7 +3834,8 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
     const pending = [];
     const prog = O.prog;
     for (const r of ROUTINES) {
-      if (done.routines.has(r.id)) continue;
+      // Note: a routine counts as done only while its program exists, so a restore without it installs it again.
+      if (done.routines.has(r.id) && prog && typeof prog.get === 'function' && prog.get(r.id)) continue;
       if (!prog || typeof prog.install !== 'function') { pending.push(r.id); continue; }
       // Note: a binding for a control another owner registers later waits until the control exists.
       if (r._needs && !(O.controls && O.controls.get && O.controls.get(r._needs))) { pending.push(r.id); continue; }
@@ -3346,7 +3868,7 @@ Loops A (sector 4, 6 t NH3), C (sector 5, 5 t) and D (sector 6, 4 t) reject heat
     lateInit() {
       registerDocs('late');
       registerAutoManuals();
-      content.installRoutines();
+      if (O.prog && typeof O.prog.installer === 'function') O.prog.installer(content.installRoutines); else content.installRoutines();
       // Note: LANG or owners may register later than expected; retry installs and generated manuals on the first ticks instead of failing the boot.
       let tries = 0;
       const off = O.onTick('record', () => { tries++; registerAutoManuals(); if ((!content.installRoutines().length && tries > 3) || tries > 40) off(); }, 99, 'content-install');

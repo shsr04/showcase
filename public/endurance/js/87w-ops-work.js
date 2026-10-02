@@ -398,8 +398,9 @@ window.__halcyonFile = "87w-ops-work.js";
         state = 'rejected';
         const exRun = busy && /([A-Z]+-\d+)/.exec(String(busy.result || ''));
         const exOrder = exRun ? ordersByRun.get(exRun[1]) || null : null;
-        cause = busy ? 'Already running — ' + (exOrder || (exRun && exRun[1]) || 'existing run') : (delivered.find((d) => d.error) ? delivered.find((d) => d.error).error + ' ' + (delivered.find((d) => d.error).result || '') : ev.reason || ev.status || 'no installed binding receives the event');
-        statusLabel = busy ? 'Not started' : 'Not started';
+        cause = busy ? (exOrder || (exRun && exRun[1]) || 'existing run') : (delivered.find((d) => d.error) ? delivered.find((d) => d.error).error + ' ' + (delivered.find((d) => d.error).result || '') : ev.reason || ev.status || 'no installed binding receives the event');
+        // Note: a busy press is not a refusal reason; the label names the existing job (G3).
+        statusLabel = busy ? 'Already running' : 'Not started';
       } else if (run && (run.status === 'running' || run.status === 'waiting' || run.status === 'queued')) { state = 'requested'; statusLabel = 'Request accepted'; }
       else if (run && run.status === 'done') { state = 'completed'; statusLabel = 'Run completed'; }
       else if (run && (run.status === 'failed' || run.status === 'stopped')) { state = 'failed'; statusLabel = 'Run ' + run.status; cause = run.diag && typeof run.diag === 'object' ? run.diag.code + (run.diag.detail ? ' · ' + run.diag.detail : '') : String(run.diag || ''); }
@@ -424,7 +425,7 @@ window.__halcyonFile = "87w-ops-work.js";
     const ex = r.executorLabel ? ' — ' + r.executorLabel : '';
     if (r.state === 'completed') {
       const chk = (r.timeline || []).find((x) => x.kind === 'check' && x.state === 'completed' && x.key !== 'ROB_DRV.report');
-      return 'Completed at ' + O.clock.fmt(r.updatedAt) + (chk ? ' · ' + chk.label.replace(/^Checking/, 'Check') + ' passed' : '') + (r.returning ? ' · ' + (r.executorKind || 'executor') + ' returning (' + (r.phase || 'returning') + ')' : '');
+      return 'Completed at ' + O.clock.fmt(r.updatedAt) + (chk ? ' · ' + (chk.key === 'ROB_DRV.check_link' ? 'Link check' : chk.label.replace(/^Checking/, 'Check')) + ' passed' : '') + (r.returning ? ' · ' + (r.executorKind || 'executor') + ' returning' : '');
     }
     if (r.state === 'failed') return 'Failed — ' + (r.errorCode || 'error') + (r.errorDetail ? ' · ' + r.errorDetail : '');
     if (r.callerTimedOut) return 'Caller timed out · ' + (r.state === 'blocked' ? 'Blocked' : (r.phase || 'work continues')) + ex;

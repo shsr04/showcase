@@ -3,10 +3,10 @@
 // Note: A50-A52 belt equipment core on the real worker files (Node vm, no browser): registry, power, fail-safe braking, hardwired emergency stop and RESET, C&W trip, damage, persistence, motion-detect AUTO.
 // Note: mutants run the same checks on a copied source tree with one deliberate edit each; every mutant must fail the check named for it.
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createSimulation } = require('./lib/simulation.cjs');
+const { withMutantDir, replaceOnce } = require('./lib/mutate.cjs');
 
 const SRC = path.join(__dirname, '../public/endurance/js');
 let failed = 0;
@@ -64,7 +64,6 @@ async function runChecks(dir, sink) {
     const opp = rows.findIndex((r) => r.part === 'sector' && r.dir < 0);
     T('only the unit of the occupied half runs', V(opp) === 0, V(opp));
     // ---- E-stop with a program running and a player present
-    const ctlDown = (v) => ev(`H.ops.controls.state('${v}')`);
     press(ids.estops[1]);
     adv(DT);
     T('emergency stop latches the unit with the controller still requesting run', ev(`${U(idx)}.m.estop`) === true && ev(`H.opsBelts.runCmd(${U(idx)}.m)`) === false, {});
@@ -116,7 +115,7 @@ async function runChecks(dir, sink) {
     T('impact jams the unit and it brakes at the emergency rate', ev(`${U(idx)}.m.jam`) === true, {});
     adv(20);
     T('jammed unit is stopped and annunciates TRIP', V(idx) === 0 && ev(`H.ops.cw.active().some((a) => (a.key || '') === 'TRIP:${r0.id}' || a.src === '${r0.id}')`), {});
-    // ---- persistence
+    // ---- persistence (module part only; an older save restored through the real boot path is guided-legacy-restore-check.cjs, RC16-save-3)
     const snap = ev(`JSON.stringify(H.opsBelts.save())`);
     ev(`${U(idx)}.m.jam = false; ${U(idx)}.m.cond = 1; ${U(idx)}.m.estop = true;`);
     ev(`H.opsBelts.load(JSON.parse(${JSON.stringify(snap)}))`);
@@ -169,16 +168,6 @@ async function stationChecks(patch) {
   return res;
 }
 
-// Note: copies the source tree and applies one text edit; returns the directory.
-function mutantDir(file, from, to) {
-  const dir = fs.mkdtempSync(path.join(process.env.BELT_CHECK_TMP || os.tmpdir(), 'belt-mutant-'));
-  for (const f of fs.readdirSync(SRC)) fs.copyFileSync(path.join(SRC, f), path.join(dir, f));
-  const p = path.join(dir, file), s = fs.readFileSync(p, 'utf8');
-  if (!s.includes(from)) throw new Error('mutant anchor missing in ' + file + ': ' + from.slice(0, 60));
-  fs.writeFileSync(p, s.replace(from, to));
-  return dir;
-}
-
 const MUTANTS = [
   ['E-stop through a program path (host-bound, supply-dependent control)', '89a-ops-belts.js', "' pull station'), kind: 'button', host: null, powered: () => true });", "' pull station'), kind: 'button', host: 'ctl.transport' });", 'emergency stop works with the host dead'],
   ['C&W list back to thermal-only', '90-ops-cw.js', "all.filter((e) => !e.control && (e.interfaces", "all.filter((e) => !e.control && /^thermal\\./.test(e.id) && (e.interfaces", 'C&W annunciates TRIP for the stopped unit'],
@@ -194,7 +183,7 @@ const MUTANTS = [
     for (const [n, c, d] of await stationChecks()) ok(n, c, d);
     if (!process.argv.includes('--no-mutants')) {
       // Note: mutant: the pull stations stand on the belt (lateral offset -1.9 m): the placed check must fail.
-      const res = await stationChecks((f, src) => (f === '95-ops-controls.js' ? src.replace('const BELT_Y = 0.55,', 'const BELT_Y = -1.9,') : src));
+      const res = await stationChecks((f, src) => (f === '95-ops-controls.js' ? replaceOnce(src, 'const BELT_Y = 0.55,', 'const BELT_Y = -1.9,', f) : src));
       ok('mutant "stations placed on the belt" is caught by the placed-station check', res.some((x) => !x[1]), res);
     }
     console.log(failed ? 'FAIL belt-stations: ' + failed + ' failure(s)' : 'ALL PASS belt-stations');
@@ -203,16 +192,19 @@ const MUTANTS = [
   const only = process.argv.includes('--mutants-only'), noMut = process.argv.includes('--no-mutants');
   if (!only) await runChecks(SRC, null);
   if (!noMut) {
+    let ran = 0;
     for (const [name, file, from, to, expectFail] of MUTANTS) {
       if (process.argv.includes('--mutant') && !name.includes(process.argv[process.argv.indexOf('--mutant') + 1])) continue;
-      let dir;
-      try { dir = mutantDir(file, from, to); } catch (e) { ok('mutant "' + name + '" applies', false, e.message); continue; }
+      ran++;
       const sink = [];
-      try { await runChecks(dir, sink); } catch (e) { sink.push(['run', false, String(e.message).slice(0, 120)]); }
+      try {
+        // Note: rm16-D1/D2 unique anchor checked before the temp dir exists, dir removed in finally; an anchor error or crash is FAIL, never a kill.
+        await withMutantDir({ prefix: 'belt-mutant', tmpBase: process.env.BELT_CHECK_TMP, edits: [[file, from, to]] }, (dir) => runChecks(dir, sink));
+      } catch (e) { ok('mutant "' + name + '" applies and runs', false, String(e.message).slice(0, 160)); continue; }
       const bad = sink.filter((x) => !x[1]).map((x) => x[0]);
       ok('mutant "' + name + '" is caught by "' + expectFail + '"', bad.includes(expectFail), { caught: bad });
-      fs.rmSync(dir, { recursive: true, force: true });
     }
+    if (!ran) ok('--mutant filter matches a mutant', false, process.argv[process.argv.indexOf('--mutant') + 1]);
   }
   console.log(failed ? 'FAIL belt-sim: ' + failed + ' failure(s)' : 'ALL PASS belt-sim');
   process.exit(failed ? 1 : 0);

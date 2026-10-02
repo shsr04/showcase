@@ -39,12 +39,14 @@ window.__halcyonFile = "30-ring.js";
     for (const m of BELT_U.mids) if (y >= m) half++;
     return (span * BELT_U.np + part) * BELT_U.nh + half;
   };
+  // Note: constant-index select over the packed vec4 slots (bu >> 2), generated from BELT_U.nq; a runtime uniform-array index is an ANGLE/D3D11 rule violation (RC16-shaders-1).
+  const beltSel = (arr) => Array.from({ length: BELT_U.nq }, (_, k) => (k === BELT_U.nq - 1 ? `${arr}[${k}]` : `bu < ${4 * k + 4} ? ${arr}[${k}] : `)).join('');
   // Note: the same lookup as GLSL, unrolled (no loops, ANGLE D3D11); ms is the arc modulo the spoke pitch, bu clamps to a valid slot.
   const BELT_IDX_GLSL = `int bspan = int(floor(sa / RING_SPK));
   int bu = clamp((bspan * ${BELT_U.np} + int(${BELT_U.bounds.map((b) => `step(${b.toFixed(4)}, ms)`).join(' + ') || '0.0'})) * ${BELT_U.nh} + int(${BELT_U.mids.map((m) => `step(${m.toFixed(4)}, y)`).join(' + ') || '0.0'}), 0, ${BELT_U.n - 1});
   float bin = step(${BELT_U.lo.toFixed(4)}, ms) * step(ms, ${BELT_U.hi.toFixed(4)});
-  float bph = ring_pick(uBeltPh[bu >> 2], bu & 3);
-  float bam = ring_pick(uBeltAmt[bu >> 2], bu & 3) * bin;`;
+  float bph = ring_pick(${beltSel('uBeltPh')}, bu & 3);
+  float bam = ring_pick(${beltSel('uBeltAmt')}, bu & 3) * bin;`;
   // Note: a chevron's apex lies ahead in the travel direction; a is the 30 m periodic arc coordinate, so the apex sits at larger a for dir +1.
   const CHEV_TERMS = LANE_HALVES.map((h) => `ring_bnd(${(-h.dir).toFixed(1)} * a - abs(y - (${h.y.toFixed(1)})) * 0.8, 0.0, 0.45, w) * step(abs(y - (${h.y.toFixed(1)})), 1.1)`);
   const CHEV_GLSL = CHEV_TERMS.join('\n             + ');
@@ -454,7 +456,9 @@ bool ring_inBuilding(float s, float y, float hgt) {
     return m4.fromBasis(m4.create(), x, tu, n, p, 1);
   }
   // Note: debug list of every sign and panel (tests/r3-ring-signs.js renders a gallery from it): {site, label, pos, n, up, w, h, mount}.
-  const signList = [];
+  const signList = [], canopyList = [];
+  // Note: entrance canopy box (m): projects out from the facade, between z0 and top above the floor; the name board stands on its front edge (board = stand-off, lift = gap above the canopy).
+  const CANOPY = { out: 2.2, z0: 3.1, top: 3.35, board: 0.07, lift: 0.1 };
   // Note: wing = key of the wing being built (empty outside wings), base = ring radius of the floor the plate stands on; both feed the wall-label audit.
   let CUR_WING = '';
   // Note: G18: ceiling height of the room whose fill is being built (0 outside fills); wall plates are kept below it.
@@ -1106,7 +1110,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
 
   // ------------------------------------------------------------------ facility kit: segmented walls with openings, sliding doors, wings, descent portals
   const WARM_WIN = 0xffd9a8, COOL_WIN = 0xcfefff, BLUE = 0xdfe7ee;
-  const WT = 0.2, DH = 2.35;
+  const WT = 0.2, DH = 2.35, RIB_STEP = 6;
   // Note: box split into <= 8 m pieces along s, so long walls and slabs follow the deck curvature.
   function bxs(mb, s0, s1, y, hy, h0, h1, base) {
     const n = Math.max(1, Math.ceil((s1 - s0) / 8 - 1e-6)), l = (s1 - s0) / n;
@@ -1379,9 +1383,12 @@ bool ring_inBuilding(float s, float y, float hgt) {
         const dsU = [e, ...rooms.filter((r) => r.band !== 'x' && r.door !== null && r.door !== undefined).map((r) => r.door)];
         const stair = hole ? [Math.min(S(hole[0] - 0.5), S(hole[1] + 2)), Math.max(S(hole[0] - 0.5), S(hole[1] + 2))] : null;
         mt(mb, PAL.trim, 0.45, 0.5, 0, 2);
-        for (let s = S(hallU[0]) + 3; s < S(hallU[1]) - 1; s += 6) {
+        // Note: W.ribs publishes the rib rule and positions so a check can assert spacing per wing (C-023 AC4, consistent style, not equal height).
+        W.ribs = { first: S(hallU[0]) + 3, last: S(hallU[1]) - 1, step: RIB_STEP, doorClear: 2.0, doors: dsU.map((u) => S(u)), stair, at: [] };
+        for (let s = S(hallU[0]) + 3; s < S(hallU[1]) - 1; s += RIB_STEP) {
           if (dsU.some((u) => Math.abs(S(u) - s) < 2.0)) continue;
           if (stair && s > stair[0] && s < stair[1]) continue;
+          W.ribs.at.push(s);
           bx(mb, s, Y(hA) + dir * (WT / 2 + 0.06), 0.15, 0.06, 0, hallH); bx(mb, s, Y(hB) - dir * (WT / 2 + 0.06), 0.15, 0.06, 0, hallH);
         }
       }
@@ -1445,7 +1452,12 @@ bool ring_inBuilding(float s, float y, float hgt) {
     mt(mb, 0xff7a1a, 0.5); bx(mb, (pa + pb) / 2, dy(2.2), (pb - pa) / 2 + 0.6, 0.02, 3.1, 3.35);
     mt(mb, 0xfff4e0, 0.3, 0, 0.8, 0, NE); bx(mb, (pa + pb) / 2, dy(1.1), (pb - pa) / 2 - 0.2, 0.15, 3.07, 3.1);
     const big = Math.min(0.085, (2 * (U1 - U0) * 0.3) / (o.label.length * 6));
-    sign(mb, S(e), fy - dir * 0.06, Math.max(4.05, Math.min(h - 1.6, 5.2)), faceOut, o.label.toUpperCase(), big, 0xf4f6f7, 0x1b2127, R, ROUTE_COL[WING_FUNC[o.key]] || 0xff7a1a, { site: 'facade' });
+    // Note: C-023/RC16-shots-6: the name board stands on the canopy front (not on the wall behind it), so the canopy never cuts its lower letters from the street; two short posts carry it, registered in H.ring.canopies for the facade-plate check.
+    const bigH = big * 11, boardY = CANOPY.top + CANOPY.lift + bigH / 2, fWid = textW(o.label.toUpperCase(), big) + big * 6;
+    sign(mb, S(e), dy(CANOPY.out + CANOPY.board), boardY, faceOut, o.label.toUpperCase(), big, 0xf4f6f7, 0x1b2127, R, ROUTE_COL[WING_FUNC[o.key]] || 0xff7a1a, { site: 'facade', depth: 0.05, mount: 'free' });
+    mt(mb, 0x6a7178, 0.4, 0.7, 0, 2);
+    for (const q of [-1, 1]) bx(mb, S(e) + q * (fWid / 2 - 0.3), dy(CANOPY.out + CANOPY.board - 0.03), 0.04, 0.03, CANOPY.top, CANOPY.top + CANOPY.lift + 0.02);
+    canopyList.push({ wing: o.key, side: dir, y0: Math.abs(Y(0)), out: CANOPY.out, z0: CANOPY.z0, top: CANOPY.top, s: S(e), half: (pb - pa) / 2 + 0.6, wall: h });
     // Note: the door-code plate hangs from the canopy front edge on two rods.
     const cw = sign(mb, (pa + pb) / 2, dy(2.23), 2.8, faceOut, o.code || 'PRESSURE DOOR', 0.022, 0x1b2127, 0xf4f6f7, undefined, undefined, { depth: 0.05, site: 'door-code', mount: 'hang' });
     mt(mb, 0x6a7178, 0.4, 0.7, 0, 2);
@@ -2223,7 +2235,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
   // ------------------------------------------------------------------ programs: one cluster per segment (SPEC 1.5 + 11.4, placements per research/GAPS.md; see notes/ring.md)
   const dyn = [], grounds = [], placeAt = {}, wingInfo = {};
   const infoOf = (W, extra) => Object.assign({ entryS: W.entryS, exitS: W.exitS, hallY: W.hallY, hallSegs: W.hallSegs, y0: W.Y(0), dir: W.dir, hA: W.hA, hB: W.hB, hallH: W.hallH, hc: W.hc,
-    rooms: W.rooms.map((r) => ({ label: r.label, band: r.band, arch: !!r.arch, u1: r.u1, s0: r.s0, s1: r.s1, sc: r.sc, yc: r.yc, door: r.door === null || r.door === undefined || r.band === 'x' ? null : W.S(r.door), inw: r.inw, y1: r.at(1.5) })) }, extra);
+    ribs: W.ribs || null, rooms: W.rooms.map((r) => ({ label: r.label, band: r.band, arch: !!r.arch, u1: r.u1, s0: r.s0, s1: r.s1, sc: r.sc, yc: r.yc, door: r.door === null || r.door === undefined || r.band === 'x' ? null : W.S(r.door), inw: r.inw, y1: r.at(1.5) })) }, extra);
   function deckWing(key, o) {
     const b = DECKB[key];
     const W = wing(Object.assign({ mb: chOf(b.s).L0, key, s: b.s, ls: b.ls, side: b.side, D: b.D, h: b.h, hall: b.hall, label: b.label }, o));
@@ -3902,7 +3914,8 @@ void main() {
   // Note: belt skin (G15.10): per unit a phase (m of travel along +s, mod 30 = the chevron period; the slat period divides it) and a skin amount that fades in with speed; unpowered, tripped, jammed or stopped units stay plain floor.
   // Note: lane data for checks and stills: halves, shader chevron expression, painted stencils, shader unit lookup mirror, live skin state, optional force(row) -> {v, on}.
   const lane = { halves: LANE_HALVES, chevGlsl: CHEV_GLSL, chevTerms: CHEV_TERMS, stencils: LANE_STENCILS, units: BELT_U, unitAt: beltIndexAt, idxGlsl: BELT_IDX_GLSL, lamp: LAMP_Y, edge: LANE_EDGE, pattern: LANE_PATTERN, step: (dt) => updateBeltSkin(dt), phase: null, amount: null, force: null };
-  const beltPh = new Float32Array(4 * BELT_U.nq), beltAmt = new Float32Array(4 * BELT_U.nq), beltLive = [];
+  // Note: beltAcc is the float64 phase accumulator (a Float32Array one drifts 0.04 m per hour and differs per unit); beltPh is the float32 upload copy.
+  const beltAcc = new Float64Array(4 * BELT_U.nq), beltPh = new Float32Array(4 * BELT_U.nq), beltAmt = new Float32Array(4 * BELT_U.nq), beltLive = [];
   // Note: speed source: the lane.force hook (stills, checks) first, then the ops mirror H.opsBind.belt.get(id).m {v, supply, jam, estop, trips} (4 Hz snapshot, extrapolated by its owner).
   function beltView(row) {
     const f = lane.force;
@@ -3916,7 +3929,7 @@ void main() {
     const rows = C.BELTS, full = 0.25 * C.BELT.speed;
     for (let i = 0; i < rows.length; i++) {
       const st = beltView(rows[i]), v = st && st.on ? st.v : 0;
-      if (v > 0) beltPh[i] = (((beltPh[i] + rows[i].dir * v * dt) % 30) + 30) % 30;
+      if (v > 0) beltPh[i] = beltAcc[i] = (((beltAcc[i] + rows[i].dir * v * dt) % 30) + 30) % 30;
       beltAmt[i] = Math.min(1, v / full);
       beltLive[i] = v;
     }
@@ -3988,7 +4001,7 @@ void main() {
       buildDoorLeaves();
       // Note: toolkit for js/37-routes.js (floor lines, labels); palettes and route colours stay the single source in this file.
       H.ringKit = { text, textW, plateM, signArrow, withArrow, wrapS, mix3, ROUTE_COL, WING_FUNC, SECTOR_PAL, palOfS, SP, SPORT, ROUTE_OPS, REGISTER, sign, consolePlate, stationPlate, wallLabelCut };
-      H.ring = { stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, shafts, signs: signList, ops2, seats: seatList, lane, obstacles, reserved, robots, jog, get dimLevel() { return dimLevel; } };
+      H.ring = { stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, shafts, signs: signList, canopies: canopyList, ops2, seats: seatList, lane, obstacles, reserved, robots, jog, get dimLevel() { return dimLevel; } };
       // Note: X28 seat API for other modules: add({pos (floor point under the seat), Y (facing), h (seat height), w?, both?, front?, label?}) → seat (static seats only; moving cabs need their own attach-based seating).
       H.seats = {
         list: seatList,

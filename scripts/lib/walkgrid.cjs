@@ -251,6 +251,7 @@ class World {
     return { gate: H.C.GATE_NAMES[gi], part, mode: leaf.mode, requested: leaf.requested, position: +leaf.position.toFixed(2), powered: leaf.powered, membrane: g.membrane, sealed: g.sealed, blocked: g.blocked, presence: b && b.position !== undefined ? !!(O.plant.S.bnd[part] || {}).presence : null, renderAmt: sd ? +sd.amt.toFixed(2) : null, jam: sd ? !!sd.jam : null };
   }
 
+  // Note: o.pen(s, y) is an optional cost factor per step (>= 1 keeps the heuristic admissible); absent = plain distance.
   // Note: A* on the (s, y, rho) grid; returns {ok, points, doors, length} or {ok:false, reason, expanded, nearest}.
   plan(from, to, o = {}) {
     const H = this.H, c = o.cell || CELL, cap = o.maxExpand || 4e6, tol = o.tol || 0.6;
@@ -289,7 +290,7 @@ class World {
         // Note: step limits: up to STEP_UP at once, gentle slopes only (0.45 m per 0.2 m cell is a stair edge, not a wall).
         if (info.rho - g2.rho > H.C.STEP_UP + 1e-6 || g2.rho - info.rho > 0.6) continue;
         if (di && dj && (!fa(info.i + di, info.j, info.rho) || !fa(info.i, info.j + dj, info.rho))) continue;
-        const k2 = keyOf(i2, j2, rq(g2.rho)), cost = gc + (di && dj ? 1.414 : 1) * c;
+        const k2 = keyOf(i2, j2, rq(g2.rho)), cost = gc + (di && dj ? 1.414 : 1) * c * (o.pen ? o.pen(s0 + i2 * c, y0 + j2 * c) : 1);
         if (best.has(k2) && best.get(k2) <= cost) continue;
         best.set(k2, cost); parent.set(k2, k); cellInfo.set(k2, { i: i2, j: j2, rho: g2.rho });
         open.push(cost + h(i2, j2), k2);

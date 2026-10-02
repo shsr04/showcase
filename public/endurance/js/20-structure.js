@@ -702,7 +702,7 @@ void main() {
   // Note: bridge = presence message out and gate view back (0.1 s each, the matrix lag), tick = one ops controller tick, travel x clear = leaf travel until the lane is free (0.6 s x 0.55), frame = one render frame at 30 fps, slack = reserve.
   const GATE_CHAIN = { bridge: 0.2, travel: 0.6, clear: 0.55, frame: 1 / 30, slack: 0.15 };
   const gateLead = () => GATE_CHAIN.bridge + ((H.ops && H.ops.clock && H.ops.clock.DT) || 0.25) + GATE_CHAIN.travel * GATE_CHAIN.clear + GATE_CHAIN.frame + GATE_CHAIN.slack;
-  const GATE_NEAR = 16, GATE_MAX_REACH = 40, LEAF_TRAVEL_INSET = 0.15;
+  const GATE_NEAR = 16, GATE_MAX_REACH = 40, LEAF_TRAVEL_INSET = 0.15, JAM_PASS_MARGIN = 0.05;
   let leafMain = null, leafSide = null;
   // Note: gate membranes: the stowed cassette deploys a sheet down the whole arch (drawn in MEM_LEVELS steps); with it deployed the arch is sealed and the door passages are blocked.
   const MEM_LEVELS = 8, gateMem = [];
@@ -803,10 +803,11 @@ void main() {
       const st = { id, gi, di, open: false, amt: 0, lamp: 0, s: th * C.R_FLOOR, yc, w, h };
       gateDoors.push(st);
       lampB.forEach((mb, k) => { const mesh = mb.upload(); H.render.addDynamic({ mesh, bounds: mesh.bounds, castShadow: false, getModel: () => (st.lamp === k ? LAMP_M : null) }); });
-      // Note: the collision volume is the two leaves themselves (half gap = inner leaf edge, jammed leaves keep their position); isOpen stays the healthy-open reading for checks and planners.
+      // Note: the collision volume is the two leaves themselves (half gap = inner leaf edge, jammed leaves keep their position); isOpen reads the same gap, so planners agree with the collider: a jammed leaf counts open only when the gap clears the capsule.
       H.phys.addDoor({ id, zone: 'ring', s: th * C.R_FLOOR, y: yc, width: w, thickness: 0.8, height: h, axis: 'y', nearRadius: GATE_NEAR, leadTime: gateLead(), maxReach: GATE_MAX_REACH,
         leaf: () => (gateMem[gi] && gateMem[gi].mem > 0.5 ? 0 : st.amt * (w / 2 - LEAF_TRAVEL_INSET)),
-        isOpen: () => (st.jam || st.amt > 0.9) && !(gateMem[gi] && gateMem[gi].mem > 0.5) });
+        // Attention: healthy leaves read open above 90 % travel; a jammed leaf stays where it stopped, so it reads open only when the half gap clears the capsule plus JAM_PASS_MARGIN.
+        isOpen: () => !(gateMem[gi] && gateMem[gi].mem > 0.5) && (st.jam ? st.amt * (w / 2 - LEAF_TRAVEL_INSET) >= H.C.PLAYER_RADIUS + JAM_PASS_MARGIN : st.amt > 0.9) });
       const leaf = w > 6 ? leafMain : leafSide;
       for (const side of [-1, 1]) {
         const mm = m4.create(), q = [0, 0, 0], jm = m4.create(), jr = m4.create();
@@ -901,6 +902,8 @@ void main() {
     [(m, b) => !!(b && b.jammed), 'leaf jammed'],
     [(m, b) => m.sealed || m.membrane > 0.02, 'membrane deployed'],
     [(m, b) => !!(b && b.interlockHeld), 'pressure difference above the limit'],
+    // Note: RC16-g8-2: a leak response closes the leaves on a pressure loss (panel LEAK HOLD / PRESSURE INTERLOCK); the cue names it instead of 'still opening'.
+    [(m, b) => !!(b && b.autoClosed), 'pressure hold by the leak response'],
     [(m) => m.mode === 'closed', 'held closed'],
   ];
   function blockCause(d) {

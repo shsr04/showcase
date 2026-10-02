@@ -343,7 +343,7 @@ async function main() {
     if (!hf.slab || !hf.slab.ok) fails.push('P0 self test: a slab between the eyes and a visible plate did not hide it (hidden channel blind)');
     if (!hf.near || !hf.near.ok) fails.push('P0 self test: near eyes must clear a station plate but never a door or room-inside plate');
   }
-  // Note: rm-F4/rm-P1: placement records; only the full audit (--all) covers cabinets and consoles, whose plates are post-mounted.
+  // Note: rm-F4/rm-P1: the placement records of cabinets and consoles are audited in every run except --ring-only; --all only widens the overlap audit to their post-mounted plates.
   const pa = RING_ONLY ? { stations: 'n/a (--ring-only)', consoles: 'n/a', fails: [] } : placementAudit(H);
   notes.push('stations ' + JSON.stringify(pa.stations) + ' consoles ' + JSON.stringify(pa.consoles));
   for (const f of pa.fails) fails.push(f);

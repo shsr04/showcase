@@ -33,66 +33,156 @@ For save/restore, pass `storage` to another `createSimulation` with `search: ''`
 
 Use `--storage path.json --search ''` to restore a saved storage map. Errors set a failing exit status. The CLI uses no browser dependencies.
 
-## Checks and evidence
+## How to run
 
 ```sh
-node scripts/guided-exploration-check.cjs
-node scripts/guided-simulation-check.cjs
-node scripts/guided-change-selection-check.cjs
+node scripts/guided-all-checks.cjs --fast         # the quick set: entries marked `fast: true`
+node scripts/guided-all-checks.cjs                # default run: every Node check, mutants included
+node scripts/guided-all-checks.cjs --all          # default run plus the opt-in entries (routes-extra, regress-2seeds)
+node scripts/guided-all-checks.cjs --only id,id   # only the named entries (an opt-in id named here runs too)
+node scripts/guided-all-checks.cjs --list         # ids, costs, totals; runs nothing
+node scripts/guided-wall-label-check.cjs --all    # one check by hand: its own flags, see "Flags and environment"
 ```
 
-### All `scripts/guided-*.cjs`
+1. The runner prints id, expected cost, measured wall time and exit status per entry, and exits 1 when any entry fails. Other runner flags: `--stop` (first failure ends the run), `--json`, `--lock FILE` (several agents share one machine: one lock file around every single run, `lib/lock.cjs`; stale only when its owner process is dead). Unknown flags exit 2.
+2. Each entry is one script run with fixed `args` and `env` from the manifest in `guided-all-checks.cjs`. Run one by hand with the same arguments (`--list` shows the id; the manifest line shows `args` and `env`).
+3. Fast set and default run totals are printed by `--list`; they are the only totals (no number repeated here).
+4. Run logs go to `$GUIDED_ALL_LOG_DIR` (default `<tmp>/guided-all-checks`), never into `scripts/`.
+5. Every run has a timeout (entry `timeout`, or the larger of 60 s, 4 x cost and `budget` + 30 s; `GUIDED_ALL_TIMEOUT_SCALE` multiplies it). At the timeout the whole process group gets SIGTERM, 5 s later SIGKILL. The child sees `GUIDED_DEADLINE_S` (timeout minus 10 s); a script with its own wall-time budget stops and exits 3 with a message before it, never a silent kill.
+6. A check missing from the manifest fails the run, so a new `guided-*.cjs` file needs a manifest entry and a README row.
 
-Classes: static/source = reads source, no simulation. candidate-simulation (Node) = real worker files in Node VM, no browser. geometry/grid proof = headless ring/ship geometry, Node. browser-only probe = needs Chrome; not runnable in Implement. Cost: `about N s` = one measured wall-clock run (Thread 014, WSL2, machine shared with other agents, so an upper-ish estimate; the only measured value per script, no repeats); `unmeasured` = no timing was taken. Cost never comes from file comments. Costs are load-sensitive: with 4 agent trees running at once the runner measured `guided-lane-arrows-check.cjs` at 50 s, against 7 s on a quiet machine, so read each value as a rough scale, not a bound.
+## Reading mutant output
+
+A mutant is a deliberate defect in an in-memory or temp copy of the source. The check that owns it must fail. Never in the real tree: the mutant copy is a temp directory that is removed on exit, SIGINT and SIGTERM (`lib/mutate.cjs`).
+
+| output | exit | meaning |
+|---|---|---|
+| `MUTANT-KILLED <name>` | 1 | the check failed on the mutant: killed, as wanted |
+| `MUTANT-ERROR <name>: ...` | 2 | the mutant itself is broken: anchor text missing or found twice in the source, unknown mutant name, or a crash; counts as FAIL, never as killed |
+| `MUTANT-SURVIVED <name>` | 3 | the check passed on the mutant: it has a blind spot; FAIL |
+
+1. A single-mutant manifest entry (`expect: 'fail'`) passes only on exit 1 plus the `MUTANT-KILLED` line. A crash, signal, timeout, exit 2 or exit 3 is FAIL.
+2. Loop scripts run all their mutants themselves (`--mutate=all`, `--mutants-only`, `--self-test`, a bare `guided-belts-join-check.cjs`) and exit 0 only when every mutant was killed. An anchor error or crash inside the loop is a FAIL, not a kill. Their manifest entries are plain entries (no `expect`).
+3. Scripts not yet converted to `lib/mutate.cjs` are listed in `LEGACY_KILL` in `guided-all-checks.cjs`; for those the runner accepts exit 1 without the marker line. The list only shrinks.
+4. Mutant selection is by flag (`--mutate=NAME`, `--mutant=NAME`) or by env (`TV_MUTANT`, `PGGRID_MUTANT`, `DOCGRID_MUTANT`, `DEPS_MUTANT`, `LANGSCALE_MUTANT`), per script; see below.
+
+## Flags and environment
+
+Only flags a script parses are listed. A flag the manifest passes is marked (runner). Script names are the file names without `guided-` and `.cjs`.
+
+| script | flag or env | effect |
+|---|---|---|
+| (all mutant scripts) | `--mutate=NAME` | run one mutant; the list of names is in the script header |
+| typography-check | `--src=DIR`, `--json`, `--list`, `--self-test [--expect-clean]`, env `TYPO_MUTANT` | other JS tree; machine output; list rules; run all mutants (`--expect-clean`: the baseline must be clean too); env equals `--mutate` |
+| wall-label-check | `--all` (runner), `--ring-only`, `--no-hidden`, `--json`, `--explain=TEXT`, `--mutant=NAME` (runner) | `--all`: overlap audit covers station and console plates too (mount `post`), without it only mounts `wall`, `board`, `beam`; `--ring-only`: skip the station and console placement audit; `--no-hidden`: skip the hidden-channel proof; `--explain`: why one label passes or fails |
+| belt-sim-check | `--no-mutants` (runner), `--mutants-only` (runner), `--stations` (runner), `--mutant=NAME`, env `BELT_CHECK_TMP` | main run without mutants; mutants only; placed stations; one mutant; base dir of the mutant temp copies |
+| belts-join-check | `--no-mutants` (runner), `--mutants-only` (runner), `--mutate=NAME` | main run without mutants; mutants only; one mutant; a bare run includes the mutants |
+| belt-units-check | `--mutate=inject` (runner), `--mutate=weak` (runner), `--mutate=inject-unit`, `--mutate=inject-exit` | prop in one unit and one exit run; 1.0 m cells and 1.5 m band (guard fails); prop in a unit only; prop in an exit run only; all must exit 1 and print the coordinates |
+| belt-times-check | `--mutate=NAME` (runner, 6 mutants) | one mutant (feed-zero, feed-reverse, no-drive, unpowered-moves, gate-leaf-blocks, feed-half) on the first leg only; must exit 1 with `MUTANT-KILLED` |
+| level-lift-check | `--no-mutants`, `--baseline-only` (runner), `--verbose` | skip mutants; baseline equivalence against the former-lift commit with its two mutants, no ride suite; more output |
+| level-lift-walk | `--mutate=NAME`, `--full`, env `WALK_BUDGET_S` | one mutant runs only its target groups, `--full` all; wall-time budget (default 170 s, 90 s for a mutant), overrun exits 3 |
+| origins-check | `--no-fixture`, `--mutate=NAME`, env `ORIGINS_WIDE` | skip the data-only fixtures (shipped registries only); one mutant; list 4000 instead of 260 characters per violation |
+| opening-baseline-check | `--stages`, `--seed`, `--belts-open`, `--tree-dir`, `--write-reference`, `--ref-dir` | see the script header |
+| opening-check | `--legacy` | the old "annunciations only" view logic; must fail the ACK check |
+| arch-walk-check | `--map=WING` | print an ASCII occupancy map of one wing (debug) |
+| regress-check | `--seeds 731,4242`, env `REGRESS_SEEDS` | more seeds; each costs about the same again |
+| routes-check | mode or leg-name words, env `ROUTES_LOG_DIR`, `GUIDED_MARGIN_FLOOR` | see the mode table; log directory; floor for the `speed` mode (below 1.5 m fails the run) |
+| programming-ui-check | env `PROGUI_RED=1` | RED run: one assertion expects the old text, so the check must fail |
+| programs-grid-check | env `PGGRID_CAP`, `PGGRID_MUTANT` | at most N terminals sampled (default 16); mutant |
+| grid-layout-check | `--mutate=NAME`, `--list-mutants`, env `GRID_MUTANT`, `GRID_SRC` | one source mutant (exit 1 when caught); list mutants; run on another JS copy |
+| deps-check | env `DEPS_JS_DIR`, `DEPS_MUTANT` | simulate another JS tree (RED runs); mutant |
+| simulation | `--seed`, `--storage`, `--search`, `--directory` | see the CLI section; `--directory` selects another JS tree |
+| all-checks | `--list --all --fast --only --stop --lock FILE --json`, env `GUIDED_ALL_LOG_DIR`, `GUIDED_ALL_TIMEOUT_SCALE`; set for each child: `GUIDED_DEADLINE_S`, `ROUTES_LOG_DIR` | see "How to run" |
+
+## Checks and evidence
+
+### Classes and the cost column
+
+Evidence classes (the manifest `cls` field adds free detail in parentheses, never a new class):
+
+1. static/source: reads source, no simulation.
+2. candidate-simulation (Node): real worker files in a Node VM (or a stub DOM on top of them), no browser.
+3. geometry/grid proof: headless ring and ship geometry, Node.
+4. browser-only probe: needs Chrome; not runnable in Implement. Never part of the runner, never a fresh-player result.
+5. tool: no verdict of its own.
+
+Cost column (checked by `guided-docs-check.cjs` F-docs-7 against the `guided-all-checks.cjs` manifest, by entry id):
+
+1. `about N s` is the manifest cost of the entry named like the script (`guided-X-check.cjs` -> `X`).
+2. Every further non-mutant entry of the script follows as `; <entry-id> about N s` (an entry with args or env is one more entry, with its own number).
+3. `(text)` after a timing is a free note. `unmeasured` is only for files without a manifest entry.
+4. A row that does not follow this fails the check. Single-mutant entries (`expect: 'fail'`) need no timing.
+5. A timing is one measured wall-clock run on WSL2 with other agents running (an upper-ish estimate, no repeats); it never comes from file comments or script headers (they carry no runtimes). Costs are load-sensitive: read each value as a rough scale, not a bound.
+6. Vintage: most values are Thread 014 or Thread 016 measurements, edited where a Thread changed the entry. Thread 017 re-costed 3 entries (worker-views, origins, work) from the Thread 016 review timings taken alone; the Thread 017 measurement ran under machine load 10-30 and is not used for any value. Under load a check can run several times slower than its cost.
+
+### Checks (one row per `scripts/guided-*.cjs` check)
 
 | script | what it proves | typical cost | evidence class |
 |---|---|---|---|
 | `guided-exploration-check.cjs` | opening/timeline constants and required source strings | about 0.3 s | static/source |
 | `guided-change-selection-check.cjs` | change-selection and source graph pick the right parts; every product file names an owning probe group; no second script list; 3 mutants (`--mutate=drop\|empty\|badgroup`) | about 0.5 s | static/source |
-| `guided-typography-check.cjs` | G20 ratchet: every CSS literal and inline style of `87*.js`/`95-ops-controls.js` allows only 2 families, sizes 16/13 px, weights 400/700, ink/muted/paper/line plus accent (caution strip exempt); `--self-test` and `--mutate=` mutants; browser twin `guided-typography-probe.fast.cjs` (not in the runner) | about 1 s | static/source |
-| `guided-terminal-views-check.cjs` | G20 views through a stub DOM (`lib/render-smoke.cjs`): Work chain order, Controls scope and hints, Readings hierarchy against `OPS.deps` edges at all 12 programming terminals, 8 source mutants (`TV_MUTANT`) | about 8 s | candidate-simulation (stub DOM) |
+| `guided-typography-check.cjs` | G20 ratchet: every CSS literal and inline style of `87*.js`/`95-ops-controls.js` allows only 2 families, sizes 16/13 px, weights 400/700, ink/muted/paper/line plus accent (caution strip exempt); `--self-test` and `--mutate=` mutants; browser twin `guided-typography-probe.fast.cjs` (not in the runner) | about 1 s; typography-selftest about 10 s | static/source |
+| `guided-terminal-views-check.cjs` | G20 views through a stub DOM (`lib/render-smoke.cjs`): Work chain order, Controls scope and hints, Readings hierarchy against `OPS.deps` edges at all 12 programming terminals, controls beside a terminal listed and counted (ops.main, ops.alt, computers), 12 source mutants (`TV_MUTANT`) | about 20 s | candidate-simulation (stub DOM) |
+| `guided-render-rate-check.cjs` | RC16-render-1/2, RC16-g3-2: worker-mode Ops Subsystems, Work and Traces render at most 2 per second over 10 s (fake worker, 5 ms reads, virtual 10 Hz clock), first load reaches the screen within 0.9 s, a focused input survives refresh; 3 source mutants (`RR_MUTANT`) | about 12 s | candidate-simulation (stub DOM, fake worker) |
 | `guided-programs-grid-check.cjs` | G20 Programs tab through a stub DOM: panel order Pick, Starts from, Source, Actions, Save result, Latest run on every programming terminal; no chain boxes, arrows, pills or wide tables; 3 mutants (`PGGRID_MUTANT`) | about 19 s | candidate-simulation (stub DOM) |
+| `guided-grid-layout-check.cjs` | G20 grid layout through a stub DOM and a small model of the grid CSS: an empty lead or trail cell takes no column, the state column fits its longest word, list bodies keep a minimum width (console and tablet), one plural helper, arrow legend lines, id tokens do not break at a hyphen; 9 mutants (`--mutate`) | about 12 s | candidate-simulation (stub DOM, grid CSS model) |
 | `guided-docs-grid-check.cjs` | G20 grid rules for DOC, Ops console tabs, Stores, Info, panels, thermal mounts; error catalogue collapsed; 3 mutants (`DOCGRID_MUTANT`) | about 3 s | candidate-simulation (stub DOM) |
 | `guided-deps-check.cjs` | `OPS.deps` registry: layout properties (random DAGs, cycles, diamonds), real edges and declarations per subsystem, 6 mutants (`DEPS_MUTANT`) | about 1 s | candidate-simulation (Node) |
 | `guided-simulation-check.cjs` | Node adapter: init, save/restore, timeouts, identity hash change | about 1 s | candidate-simulation (Node) |
 | `guided-opening-check.cjs` | H0/H1 opening: startup, ACK vs fault, record removal, save tolerance | about 3 s | candidate-simulation (Node) |
-| `guided-opening-baseline-check.cjs` | C-001 AC3: same-seed opening state equals the committed reference of git 98bc6f1 at t=2, 1 h and 12 h (`guided-opening-baseline.json.gz`) | about 91 s | candidate-simulation (Node) |
-| `guided-first-cycle-stagger-check.cjs` | C-001 AC3 fast guard (F-1): sample times of the tree equal the 98bc6f1 reference at t=2; the belt sense reading its downstream gate moves none; a late-installed controller (any id) moves none, an early ordinary one does; 3 mutants | about 15 s | candidate-simulation (Node) |
+| `guided-opening-baseline-check.cjs` | C-001 AC3: same-seed opening state equals the committed reference of git 98bc6f1 at t=2, 1 h and 12 h (`guided-opening-baseline.json.gz`); the comparer names the worst leaf; AC2 record stamps and the PROTECTED_S end are asserted from the reference `extras`; mutants `--mutate=stamp`, `--mutate=protected` | about 91 s | candidate-simulation (Node) |
+| `guided-first-cycle-stagger-check.cjs` | C-001 AC3 fast guard (F-1): sample times of the tree equal the 98bc6f1 reference at t=2; the belt sense reading its downstream gate moves none; a late-installed controller (any id) moves none, an early ordinary one does; idle belts add no load; 4 checks, run by `--no-mutants` (the entry `first-cycle-stagger`); the 5 mutants (`--mutants-only`, the entry `first-cycle-stagger-mutants`) must each fail their named checks | about 2 s; first-cycle-stagger-mutants about 8 s | candidate-simulation (Node) |
 | `guided-opening-legs-check.cjs` | J01-J03 simulation side (no ACK, ACK at Home Core, resume after a wrong turn) and the `?pos=`/`?place=` pre-roll; 4 mutants (`--mutate=`) | about 14 s | candidate-simulation (Node) |
 | `guided-first-frame-check.cjs` | C-012: a pressed control never reads Ready before the worker answers `events.get`; `--mutate=ready-on-pending` | about 2 s | candidate-simulation (Node) |
-| `guided-origins-check.cjs` | A32/C-024 AC3: every registry origin of thermal loops, controllers, links, boundaries, robots, work and controls gets the same shared views, associations and healthy/unreachable/stale honesty; data-only fixtures; no ID literal in the view code; 9 mutants (`--mutate=`) | about 10 s | candidate-simulation (Node) |
+| `guided-origins-check.cjs` | A32/C-024 AC3: every registry origin of thermal loops, controllers, links, boundaries, robots, work and controls gets the same shared views, associations and healthy/unreachable/stale honesty; data-only fixtures; no ID literal in the view code; 9 mutants (`--mutate=`) | about 5 s | candidate-simulation (Node) |
 | `guided-matrix-check.cjs` | C-008 AC1/A68: `guided-matrix.json` maps A01-A64 and J01-J28 to runner check ids and lists the cases with no automated check; fails on an unknown check id, missing id or silent gap; `--gaps`, 5 mutants (`--mutate=`) | about 1 s | static/source |
+| `guided-shader-lint-check.cjs` | RC16-shaders-2 (E-014 gate of AGENT-BRIEF 3.4): scans every GLSL template literal of `public/endurance/js/*.js` (nested templates, `#include`-free call graph over all templates): (a) no shadow-map fetch reachable from a vertex shader, (b) every `for (int` starts at LOOP_ZERO (or is a literal-start loop with a literal bound up to 4), (c) no uniform array `u[A-Z]*[...]` indexed by a runtime expression; shipped instances are an explicit allowlist with reasons (`--list-allow`), so only new ones fail and a vanished one fails too; `--mutate=NAME` runs 8 injected snippets (3 vertex-shadow, 2 loop, 3 index), `--self-test` runs them all; static, no compile and no GPU | about 2 s; shader-lint-selftest about 2 s | static/source |
 | `guided-control-feedback-check.cjs` | G4 per-control feedback status | about 3 s | candidate-simulation (Node) |
-| `guided-tablet-check.cjs` | C-034 handheld Ops tablet: registry listing, plate-equivalent operation, shared local reach, remote guards (flag, link, authority, path, power, never guarded/key/host-less/damaged), honest state, UI smoke on a stub DOM; `--mutate=all` runs 24 mutants that must all fail | about 4 s (mutants about 13 s) | candidate-simulation (Node) |
+| `guided-tablet-check.cjs` | C-034 handheld Ops tablet: registry listing, plate-equivalent operation, shared local reach, remote guards (flag, link, authority, path, power, never guarded/key/host-less/damaged), honest state, UI smoke on a stub DOM; `--mutate=all` runs 27 mutants that must all fail | about 4 s; tablet-mutants about 13 s | candidate-simulation (Node) |
 | `guided-docs-check.cjs` | G5-G7 docs: references, search, error catalogue (distinct held codes equal all registered codes, per-terminal pins), DOC typography, `D.audit` structure (one Technical reference, no prose in generated lists, 3 mutants), the pinned IF- ids (at most 65, only shrinks; any other IF- page fails), LIFT-OPS §7 as a real table (RD-6), PWR-DIST/LIFT-OPS supply facts against the lift machine table (each with a mutant on the real text), manual `rev` ratchet against `guided-docs-revs.json` and the committed ledger (`--update-revs` refuses a re-pin without a rev rise), README timings equal to the runner manifest | about 0.5 s | candidate-simulation (Node, fake DOM) |
-| `guided-level-lift-views-check.cjs` | C-033 generality: each `C.LEVEL_LIFTS` lift in registry, docs, controls, fault and work data like a spoke lift, with 3 mutants | about 1 s | candidate-simulation (Node) |
-| `guided-lane-arrows-check.cjs` | A58 middle-lane chevrons: shader chevrons and painted stencils point the same way in each lane half; the drawn arrow glyph bitmap has its tip up and each half carries its own spoke label; G15.10: `LANE_HALVES` is `C.LANE.halves`, lamp dashes at 3.20-3.35 m, the generated shader belt-unit lookup equals every `C.BELTS` row, the belt phase travels with the belt direction and unpowered units stay plain; 13 mutants must be caught (old chevron, reversed arc, widened half, flipped plate face, flipped glyph bitmap, switched arrow character, swapped labels, phase sign, on flag, part bound, lamp dashes, half split) | about 150 s | candidate-simulation (Node, headless ring) |
-| `guided-route-lines-check.cjs` | G15.10 / C-031 AC8 / A54 / A66: route lines in two slots per (segment, side) at 3.38-3.86 m on the facility side, never over a belt, colour = function, hall line inside every facility, decals outboard (y from 3.95 m) and free of obstacles, crossings and each other, capsule reach at the gate planes; 4 mutants must be caught | about 90 s | geometry (Node, headless ring) |
+| `guided-level-lift-views-check.cjs` | C-033 generality: each `C.LEVEL_LIFTS` lift in registry, docs, controls, fault and work data like a spoke lift, with 4 mutants | about 1 s | candidate-simulation (Node) |
+| `guided-lane-arrows-check.cjs` | A58 middle-lane chevrons: shader chevrons and painted stencils point the same way in each lane half; the drawn arrow glyph bitmap has its tip up and each half carries its own spoke label; G15.10: `LANE_HALVES` is `C.LANE.halves`, lamp dashes at 3.20-3.35 m, the generated shader belt-unit lookup equals every `C.BELTS` row, the belt phase travels with the belt direction and unpowered units stay plain; 13 mutants must be caught (names in the script) | about 150 s | candidate-simulation (Node, headless ring) |
+| `guided-route-lines-check.cjs` | G15.10 / C-031 AC8 / A54 / A66: route lines in two slots per (segment, side) at 3.38-3.86 m on the facility side, never over a belt, colour = function, hall line inside every facility, decals outboard (y from 3.95 m) and free of obstacles, crossings and each other, capsule reach at the gate planes; 4 mutants must be caught | about 90 s | geometry/grid proof (Node, headless ring) |
 | `guided-hall-sync-check.cjs` | hall tables of `30-ring.js`, `83-ops-plant.js` and `92-ops-damage.js` agree, plus ray probe on the ECLSS-A hall glazing | about 33 s | candidate-simulation (Node, headless ring) |
-| `guided-label-overlap-check.cjs` | floating role plates and door plates do not overlap in world space over every station | about 32 s | source/geometry (Node) |
-| `guided-level-lift-check.cjs` | C-033 the five level lifts as real lifts (wait, ride, door interlock, trip mid-ride) with mutants that must fail | about 61 s | candidate-simulation (Node) |
-| `guided-level-lift-walk-check.cjs` | C-033 walk proof on the level lift cars, shaft and landing doors (six `--mutate=` mutants hole, opendoor, norestore, nocall, nolabels, oldground must fail; each runs only its target assertion groups, `--full` runs all; exit 3 = time budget or no kill) | about 39 s | geometry/grid proof |
+| `guided-label-overlap-check.cjs` | floating role plates and door plates do not overlap in world space over every station | about 32 s | geometry/grid proof (Node) |
+| `guided-facade-plate-check.cjs` | C-023 G18 / RC16-shots-6: every facade name board is fully visible from standing eyes in front of the entrance (canopy box never crosses a sight line), no overlap with the door-code plate; `--mutate=wall`, `behind`, `nocanopy` must be caught | about 20 s (x4 with mutants) | source/geometry (Node) |
+| `guided-level-lift-check.cjs` | C-033 the five level lifts as real lifts (wait, ride, door interlock, trip mid-ride) with mutants that must fail | about 61 s; level-lift-baseline about 2 s | candidate-simulation (Node) |
+| `guided-legacy-restore-check.cjs` | C-025/C-031/C-033 (RC16-save-1..4): a save without the belt and level-lift programs is stripped from a world save and restored through the real boot path; `O.prog.installer` reinstalls only the missing programs (player revisions kept, late flag), belts start, lifts move, same-seed state identical; class pass strips every installation-record program; 4 mutants (`--mutant=noreinstall\|overwrite\|latelost\|nocarry`) | about 30 s | candidate-simulation (Node) |
+| `guided-level-lift-walk-check.cjs` | C-033 walk proof on the level lift cars, shaft and landing doors (nine `--mutate=` mutants hole, opendoor, norestore, nocall, nolabels, oldground, polishleaf, flatliner, buffer must fail; A9 also checks the door leaf, liner contrast and pit buffer render data; each runs only its target assertion groups, `--full` runs all; exit 3 = time budget or no kill) | about 39 s | geometry/grid proof |
+| `guided-lift-restore-check.cjs` | C-033 / RC16-shaders-6: mid-ride save and restore on spoke lift A and the central lift (attached, on the car floor, ride finishes); `--mutate=detach` and `--mutate=nopose` must fail | about 57 s | candidate-simulation |
 | `guided-belt-physics-check.cjs` | A48/A49 player side of the powered belts (C-031): eased floor drive (standing 8, walk 10.4, run 15, sprint 22 m/s ground-frame, own speed unchanged), both halves, stale or stopped mirror, braking ramp, belt end, 30/60/144 fps, jump, teleport, save round trip, no carry through a step, closed leaf at 22 m/s with `door-blocked`, leaf-following collider, velocity-aware reach, hysteresis; halt before a refusing gate, healthy closed gate keeps running; 16 `--mutate=<name>` runs must fail | about 12 s | geometry/grid proof |
 | `guided-breaker-links-check.cjs` | E-025 every registered breaker (`power.cb.*`, including those registered late) has a control link from `ctl.power` and answers open and close; a mutant that removes the late-registration link must fail (`--no-mutants` skips it) | about 340 s | candidate-simulation (Node) |
-| `guided-wall-label-check.cjs` | G18/H15/A59 every wall-attached label against built prop geometry and other labels: overlaps, hidden labels, label clashes, `wallClear:false` stations and consoles; near eyes (0.8, 1.2 m) count only for station and console plates (E-032, count reported), self tests: overlap box, hidden-channel slab, near-eye rule. Flags: `--all` (also station and console plates, mount `post`; the runner always passes it), `--ring-only`, `--no-hidden`, `--json`, `--explain=TEXT`, `--mutant=resolver-off|hidden-blind|near-all|wallclear-false|console-fallback|no-door-gap` (each must fail; own runner entries) | about 85 s | source/geometry (Node, headless ring) |
+| `guided-wall-label-check.cjs` | G18/H15/A59 every wall-attached label against built prop geometry and other labels: overlaps, hidden labels, label clashes, `wallClear:false` stations and consoles; near eyes (0.8, 1.2 m) count only for station and console plates (E-032, count reported), self tests: overlap box, hidden-channel slab, near-eye rule. Flags in the flags section; `--mutant=NAME` with NAME one of resolver-off, hidden-blind, near-all, wallclear-false, console-fallback, no-door-gap (each must fail; own runner entries) | about 85 s | geometry/grid proof (Node, headless ring) |
 | `guided-supply-cause-check.cjs` | F-OPS-4/RC-2 unpowered gate leaf: computed CAUSE (open breaker, dead bus, load shed) and CB AT on the boundary view and the gate panel | about 3 s | candidate-simulation (Node) |
-| `guided-regress-check.cjs` | cross-module regression: t=-299 to t=2 (E5 cautions), +1 h, +12 h, save, restore, +60 s, no boot errors; default seed 731 only (`--seeds 731,4242` or `REGRESS_SEEDS`) | about 60 s | candidate-simulation (Node) |
-| `guided-programming-ui-check.cjs` | programming terminal model (G2, H4b, A09, A10, A34, A35) | about 10 s | candidate-simulation (Node) + source |
+| `guided-regress-check.cjs` | cross-module regression: t=-299 to t=2 (E5 cautions), +1 h, +12 h, save, restore, +60 s, no boot errors; default seed 731 only (`--seeds 731,4242` or `REGRESS_SEEDS`) | about 60 s; regress-2seeds about 82 s | candidate-simulation (Node) |
+| `guided-programming-ui-check.cjs` | programming terminal model (G2, H4b, A09, A10, A34, A35) | about 10 s | candidate-simulation (Node, plus source) |
 | `guided-lang-scale-check.cjs` | programming language scale: language and bus limits; mutants (`LANGSCALE_MUTANT=lang\|bus\|1`, each must fail; own runner entries) | about 1 s | candidate-simulation (Node) |
 | `guided-stores-check.cjs` | H4a stores: search, item view, read-only selection | about 4 s | candidate-simulation (Node) |
-| `guided-thermal-check.cjs` | thermal loop/link views (G1/G8/G9), hull supply (H3) | about 12 s | candidate-simulation (Node) |
-| `guided-work-check.cjs` | category-neutral work model `O.work` | about 11 s | candidate-simulation (Node) |
-| `guided-worker-views-check.cjs` | diagnostics log readable via worker bridge, watch <= 2 Hz; machine channels (lifts, belts) rebuilt from the 4 Hz snapshot deltas equal the worker rows, <= 4 pushes per world second; watch table LRU with evicted-key report (F-ops-2) | about 16 s | candidate-simulation (Node) |
-| `guided-belt-units-check.cjs` | A46/A53 powered belts: 36 derived units (18 per direction) from lane, gate and spoke data, compared with the real ring pits, stairs and deck ground provider; abutment at gate planes, exit margins, direction per half equals the painted halves; 5 mutants (hand-placed length, no clearance, zero margin, reversed half, row without data) | about 67 s | geometry/grid proof |
-| `guided-belt-sim-check.cjs` | A50-A52 belt equipment on the real worker files: registry and control set of every unit, hardwired native E-stop and RESET, shed priority and kW, AUTO start on presence and idle stop, stop-distance bounds (E-stop, supply loss, host loss), jam and C&W TRIP, persistence, Save installs only; `--mutants-only` 7 mutants (about 37 s), `--stations` placed stations (about 121 s) | about 5 s | candidate-simulation (Node) |
-| `guided-belts-join-check.cjs` | C-031 belts join: a worker unit started by presence, its 4 Hz snapshot replayed through the real host mirror (96-ops-sim-host, fake Worker), then the lane skin step (30-ring, uniforms) and the player floor drive (62-belt-drive, real capsule) must agree with it for all 36 units: nominal 8 m/s, stopped, E-stop, RESET, unpowered, jammed, blocked gate; shader unit/phase lookup equals `C.BELTS`; snapshot bound 4 Hz with no new push type; `--mutants-only` 5 mutants (about 30 s) | about 10 s | candidate-simulation (Node) |
-| `guided-arch-walk-check.cjs` | grid walk over ring floor areas, door/egress wings, routes | about 30 s | geometry/grid proof |
+| `guided-entry-proof-check.cjs` | RC16-g4b-5/-7: entry ops count only physical results (copy at destination, stocked output); a unit never starts on kits another order reserved | about 60 s | candidate-simulation (Node) |
+| `guided-thermal-check.cjs` | thermal loop/link views (G1/G8/G9), hull supply (H3); pre-G9 timing signature (5ac612f), legacy-save restore, real Save asserts; 5 mutants | about 18 s | candidate-simulation (Node) |
+| `guided-work-check.cjs` | category-neutral work model `O.work` | about 14.5 s | candidate-simulation (Node) |
+| `guided-worker-views-check.cjs` | diagnostics log readable via worker bridge, watch <= 2 Hz; machine channels (lifts, belts) rebuilt from the 4 Hz snapshot deltas equal the worker rows, <= 4 pushes per world second; watch table LRU with evicted-key report (F-ops-2); `--push-rates` (own entry): measured world.gate / gateRelease push rates (E-033, RC16-hz-2) with 2 in-check mutants | about 8 s; worker-views-push-rates about 2 s | candidate-simulation (Node) |
+| `guided-belt-units-check.cjs` | A46/A53 powered belts: 36 derived units (18 per direction) from lane, gate and spoke data, compared with the real ring pits, stairs and deck ground provider; abutment at gate planes, exit margins, direction per half equals the painted halves; 5 mutants (hand-placed length, no clearance, zero margin, reversed half, row without data); RC16-shaders-5 sweep of the real obstacle hash and ring door boxes (gate leaves excluded) over all 36 units (0.2 m cells, y within 3.0 m of the lane centre) and the 24 spoke-end exit runs (v^2/(2*18)), with a gate-leaf control and self-tests; runner mutants `--mutate=inject` (prop in one unit and one exit run) and `--mutate=weak` (1.0 m cells, 1.5 m band), about 80 s each | about 80 s | geometry/grid proof |
+| `guided-belt-sim-check.cjs` | A50-A52 belt equipment on the real worker files: registry and control set of every unit, hardwired native E-stop and RESET, shed priority and kW, AUTO start on presence and idle stop, stop-distance bounds (E-stop, supply loss, host loss), jam and C&W TRIP, persistence, Save installs only; `--mutants-only` 7 mutants (about 37 s), `--stations` placed stations (about 121 s) | about 5 s; belt-sim-mutants about 37 s; belt-stations about 121 s | candidate-simulation (Node) |
+| `guided-belts-join-check.cjs` | C-031 belts join: a worker unit started by presence, its 4 Hz snapshot replayed through the real host mirror (96-ops-sim-host, fake Worker), then the lane skin step (30-ring, uniforms) and the player floor drive (62-belt-drive, real capsule) must agree with it for all 36 units: nominal 8 m/s, stopped, E-stop, RESET, unpowered, jammed, blocked gate; shader unit/phase lookup equals `C.BELTS`; snapshot bound 4 Hz with no new push type; `--mutants-only` 5 mutants (about 30 s) | about 10 s; belts-join-mutants about 30 s | candidate-simulation (Node) |
+| `guided-belt-times-check.cjs` | A54 / G15.10 / C-002 / C-031 AC7 leg travel times with the lane belts powered and unpowered (RC16-g1-5): real planner with the optional `o.pen` belt-half cost, real 08-physics capsule, real 62-belt-drive floor drive (units fed 8 m/s every 0.25 s); Thermal -> Switchgear (run; plain walk 2.4 m/s unpowered, units fed 0 = unfed) and Ops -> Fabrication (run): no stall, unpowered time = path / own speed, on/off ratio below its bound, powered time within 15% of the on-belt share model; the table is printed; 6 `--mutate=<name>` runs must fail. Not asserted: sprint (planner corner) and belts-on at walk speed (unit-end stall, RC16-routetimes-2) | about 59 s (measured at load average 30; each mutant 28-40 s) | geometry/grid proof |
+| `guided-arch-walk-check.cjs` | grid walk over ring floor areas, door/egress wings, routes; A30 style per wing (hall rib spacing 6 m, archway span and position; ceiling height is reported, not asserted: E-040); `gate.jam`: a jammed gate leaf reads open only when its gap clears the capsule (RC16-shaders-4); mutants `--mutate=jam-open\|rib-step\|rib-drop\|rib-offgrid\|arch-narrow` (own runner entries) | about 45 s (measured 46 s with other agents loading the machine) | geometry/grid proof |
 | `guided-service-groups-check.cjs` | F4 service-group placement: rays and grid on real obstacles | about 35 s | geometry/grid proof |
-| `guided-routes-check.cjs` | H2 route legs walked by the real capsule (modes below) | see mode table | geometry/grid proof + candidate-simulation |
-| `guided-all-checks.cjs` | tool: aggregate runner over every Node `guided-*` check: name, expected cost, measured wall time, exit status; opt-in entries (speed22, extra routes, second regress seed) need `--all`; a mutant entry (`expect: 'fail'`) passes only on exit status 1 (a crash, signal, spawn error or timeout is FAIL); every run has a timeout (4 x cost, at least 60 s, `GUIDED_ALL_TIMEOUT_SCALE`); `--lock DIR` takes over a lock older than 15 min; `--fast` runs exactly the entries marked `fast: true` in the manifest (explicit set, summed cost under 150 s); unknown flags exit 2; a check missing from its manifest fails the run (`--list`, `--only`, `--stop`, `--json`) | unmeasured (sum of the manifest entries; `--list` prints the totals) | tool, candidate-simulation (Node) |
-| `guided-simulation.cjs` | CLI: JSON-lines worker commands (tool, no verdict) | unmeasured | candidate-simulation (Node), tool |
-| `guided-static-server.cjs` | tool: static file server for browser probes | unmeasured | tool, browser support |
-| `guided-run.cjs` | tool: runs fast probes (`--changed`, `--all`, `--accept`) | unmeasured | browser-only probe runner |
+| `guided-routes-check.cjs` | H2 route legs walked by the real capsule (modes below) | about 183 s (default legs; the other modes are in the mode table below) | geometry/grid proof (plus Node simulation) |
+
+### Tools (no verdict of their own, or the runner)
+
+| script | what it does | typical cost | evidence class |
+|---|---|---|---|
+| `guided-all-checks.cjs` | tool: aggregate runner over every Node `guided-*` check, see "How to run" and "Reading mutant output"; opt-in entries (`routes-extra`, `regress-2seeds`) need `--all`; `--fast` runs exactly the entries marked `fast: true` (explicit set, summed cost within `FAST_BUDGET_S` of the runner, `--list` prints both); a check missing from its manifest fails the run | unmeasured (sum of the manifest entries; `--list` prints the totals) | tool |
+| `guided-simulation.cjs` | CLI: JSON-lines worker commands (tool, no verdict) | unmeasured | tool |
+| `guided-static-server.cjs` | tool: static file server for browser probes | unmeasured | tool (browser support) |
+| `guided-run.cjs` | tool: runs fast probes (`--changed`, `--all`, `--accept`) | unmeasured | tool (probe runner) |
+
+### Browser probes (Chrome; not run in Implement, not in the runner)
+
+| script | what it proves | typical cost | evidence class |
+|---|---|---|---|
 | `guided-blind-driver.fast.cjs` | tool: command-only player driver, one screenshot per act | unmeasured | browser-only probe |
 | `guided-blind-driver-probe.cjs` | walk and wait move the player and advance time after Begin | unmeasured | browser-only probe |
 | `guided-h0-start-probe.fast.cjs` | five cold-start scenarios: title, Begin, reload | unmeasured | browser-only probe |
@@ -102,28 +192,29 @@ Classes: static/source = reads source, no simulation. candidate-simulation (Node
 | `guided-ops-console-open-probe.fast.cjs` | Operations console opening view visible at 960x540 | unmeasured | browser-only probe |
 | `guided-shift-timeline.fast.cjs` | E-004 timeline shift: world-t values, calendar, orbit phases | unmeasured | browser-only probe |
 | `guided-sign-arrow-check.fast.cjs` | route arrow glyph matches camera right vector | unmeasured | browser-only probe |
-| `guided-typography-probe.fast.cjs` | G20 computed typography (A63): token families, sizes, weights, colours, overflow and column offsets of the terminals and tabs at 960x540 and 1280x720; `--mutate` family, color, weight or size | unmeasured | browser-only probe |
+| `guided-typography-probe.fast.cjs` | G20 computed typography (A63): token families, sizes, weights, colours, overflow and column offsets of the terminals, their tabs and the Ops tablet (3 tabs) at 960x540 and 1280x720; `--mutate` family, color, weight, size, tablet-family or tablet-size | unmeasured | browser-only probe |
 | `guided-watch-eviction-probe.fast.cjs` | position-keyed watches do not evict gate views | unmeasured | browser-only probe |
 
 `*.fast.cjs` files and all browser probes are not run during Implement. `guided-run.cjs` and `guided-static-server.cjs` only serve those probes.
 
 ### `guided-routes-check.cjs` modes
 
-Usage: `node scripts/guided-routes-check.cjs [mode | leg-name ...]`. Modes as of now; there is no `--help`, so read the `want.includes` chain at the end of the file for later additions. Costs are single measured runs where given, `unmeasured` otherwise.
+Usage: `node scripts/guided-routes-check.cjs [mode | leg-name ...]`. There is no `--help`: the `MODES` table near the end of the file and the Usage comment at its top list the words. Costs follow the cost column rules above.
 
 | mode | what it proves | typical cost | evidence class |
 |---|---|---|---|
-| (none) | all default legs: C-09 cabin to Operations (J01 no ACK, J02 after ACK, J03 after a wrong turn to Fabrication and back, `mutant:ack-isolation` and `mutant:wrong-turn-seal` must fail), Thermal, Switchgear, both Fabrication approaches, Spares Vault and the back legs Fabrication to Operations and Switchgear; a leg-name filter matching no leg fails | about 183 s | geometry/grid proof + simulation (Node) |
+| (none) | all default legs: C-09 cabin to Operations (J01 no ACK, J02 after ACK, J03 after a wrong turn to Fabrication and back, J02 and J03 also have mutants, run only with the words `mutant:ack-isolation` and `mutant:wrong-turn-seal` (the run must then fail; own runner entries `routes-mutant-*`), Thermal, Switchgear, both Fabrication approaches, Spares Vault and the back legs Fabrication to Operations and Switchgear; a leg-name filter matching no leg fails | about 183 s | geometry/grid proof (plus Node simulation) |
 | `<leg-name>` | only legs whose name contains the text | unmeasured | same |
-| `extra` | the extra legs (Hull Access, Science, Grow Hall, Water, Haven) | about 125 s | same |
-| `homecore` | Home Core exits to Ring Deck: stairs, lift (real level-lift wait and ride, A57), lift `trip` mid-ride; scenario words `stairs lift trip mutant:instant-car mutant:landing-door` (no word = stairs, lift, trip); the two `mutant:` words must fail | about 16 s | same |
+| `extra` | the 8 extra legs (opt-in in the runner): Thermal to Power Conditioning, Fabrication to Hull Access, Ops to Science offices, Science offices to Observatory, Ops to Grow Hall A, Water Recovery, Haven D, Haven A | about 125 s | same |
+| `homecore` | Home Core exits to Ring Deck: stairs, lift (real level-lift wait and ride, A57), lift `trip` mid-ride; scenario words `stairs lift trip mutant:instant-car mutant:landing-door mutant:noclose` (no word = stairs, lift, trip); the two `mutant:` words must fail | about 14 s | same |
 | `speed` | sprint (14 m/s) gate crossing passes on both halves in both directions (64 crossings); the open margin is compared unrounded to the 1.5 m floor and `GUIDED_MARGIN_FLOOR` below 1.5 fails the run | about 40 s | same |
 | `speed22` | 22 m/s (sprint 14 on a powered belt 8 through the real floor drive) gate crossing, asserted: 32 crossings, zero collisions, margin floor; `mutant:reach-literal` and `mutant:no-belt-drive` must fail | about 28 s | same |
-| `release` | C-032 emergency release on the gate faces: enclosed cell, refusals, save/restore, plate legibility; `release semantics` runs the E-026 part alone (charge paid by leaf movement, press without movement free, re-arm during a hold, hold not abortable); add `mutants` for source-copy mutants (handler, powered, press-cost, abort, travel-free, hold-at-boot), which must fail | about 33 s (89 checks); `release semantics mutants` about 12 s | candidate-simulation (Node) |
-| `negative` | unsafe gate (closed, pressure) still stops the capsule, shows cause | about 29 s | same |
-| `power` | gate breaker open: leaf stays shut, names missing power; remedy reopens (F3) | about 10 s | same |
-| `register` | readable address register matches expected places and labels | about 2 s | same |
-| `persist` | save then restore keeps closed/default gate states (H2) | about 2 s | simulation (Node, worker adapter) |
+| `speed22 interlock` | A49 at 22 m/s (RC16-g8-2): healthy control passes, and no power, membrane, jam and pressure each stop the belt rider at the leaf face (16 crossings per variant: 30/60 fps x lag 0/100 ms x 2 lanes x 2 tick phases) with a door-blocked cue and a named cause; the real upstream belt units read blocked; real plant state (breaker open and membrane through dispatch; jam and the held pressure difference are FIXTURE patches); `variant:<healthy\|power\|membrane\|jam\|pressure>` selects one; 9 mutants `mutant:il-no-power`, `il-jam`, `il-membrane`, `il-pressure`, `il-leak-cause`, `il-belt-leak-no-halt`, `il-follows-request`, `il-no-cue`, `il-belt-no-halt` (each with its variant word) must exit 1 | about 45 s (mutant about 12 s) | same |
+| `release` | C-032 emergency release on the gate faces: enclosed cell, refusals, save/restore, plate legibility; `release semantics` runs the E-026 part alone (charge paid by leaf movement, press without movement free, re-arm during a hold, hold not abortable); add `mutants` for source-copy mutants (press-cost, abort, travel-free, hold-at-boot in the semantics part; plain `release mutants` adds handler, powered, panel-guard), each of which must be caught (the whole run exits 0; 97 checks pass, Simulation verified) | about 66 s (97 checks); routes-release-semantics about 4 s; routes-release-semantics-mutants about 17 s; routes-release-guards-mutants about 30 s | candidate-simulation (Node) |
+| `negative` | unsafe gate (closed, pressure) still stops the capsule, shows cause | about 23 s | same |
+| `power` | gate breaker open: leaf stays shut, names missing power; remedy reopens (F3) | about 8 s | same |
+| `register` | readable address register matches expected places and labels | about 1 s | same |
+| `persist` | save then restore keeps closed/default gate states (H2) | about 2 s | candidate-simulation (Node, worker adapter) |
 
 Logs of the routes check go to `$ROUTES_LOG_DIR` (default the system temp directory) as `guided-routes-check[.<mode>].log`, never into `scripts/`; `scripts/*.log` and `scripts/*.out` are git-ignored.
 
@@ -134,7 +225,7 @@ Logs of the routes check go to `$ROUTES_LOG_DIR` (default the system temp direct
 - IF- pages: `IF_PINNED` lists the registered legacy ids (65 now, the Q37 kept pages, not folded ones; E-035); the cap is `<= 65` and the list only shrinks (H5 folding). Any other IF- page, generated or authored, fails; folding one never fails the check.
 - Space-aligned column text: `ALIGNED_LEGACY` pins 4 legacy sections; any other non-mono section with indented aligned columns fails (use a table block).
 - Fixtures that cannot be removed (`docs.add`, `catalog.define`) run in a throw-away simulation; the check asserts the live registry is unchanged at the end.
-- README timings: each row's `about N s` equals the cost in the `guided-all-checks.cjs` manifest; update both together.
+- README timings: the cost column rules above; every non-mutant manifest entry (args and opt-in ones included) needs its timing, equal to the manifest cost, and an unparsable cell fails. Update both together.
 
 None of these is a browser route walk or a fresh-player result.
 

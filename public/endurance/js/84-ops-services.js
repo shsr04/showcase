@@ -112,6 +112,7 @@ window.__halcyonFile = "84-ops-services.js";
     ['E-ROB-0212', 'job request not taken', 'robot host controller', 'The job request event reached no installed binding on the robot, or every receiving binding refused it (busy, host not operating, program invalid). Nothing was started.', ['binding edited or removed', 'identical job already running (REPEAT BUSY)', 'ctl.robotics not operating'], [REF.rob, 'OPS-LANG §11']],
     ['E-ROB-0213', 'robot not ready for the command', 'robot supervisor', 'The primitive command does not apply to the robot state: it is travelling or busy with other tool work, stands elsewhere than the work site, or carries nothing to act on.', ['job program step order', 'robot moved or halted'], [REF.rob]],
     ['E-ROB-0214', 'robot work halted', 'robot supervisor', 'The robot stopped the travel or tool work in progress on a halt command (stop control or job program). Tool work that was interrupted had no effect.', ['STOP control pressed', 'job program halted the robot', 'travel superseded'], [REF.rob]],
+    ['E-ROB-0215', 'work ended without its physical result', 'robot job record', 'The job program ended, but the module is not installed in the target slot, or the inspection record does not exist. The job is reported failed.', ['job program edited so that it never installs', 'job program ended before the install'], [REF.rob]],
     ['E-STO-0301', 'stock record not found', 'stores inventory', 'No inventory record exists for the stock id.', ['typing error', 'item never registered'], [REF.sto]],
     ['E-STO-0303', 'item not at recorded location', 'robot retrieval', 'The robot did not find the item at its recorded location. The inventory record is corrected to the physical count.', ['item removed without a record', 'mis-shelved'], [REF.sto]],
     ['E-FAB-0501', 'feedstock insufficient', 'fabricator', 'The fabricator hopper line holds less feedstock than the next unit requires. The job waits.', ['feedstock consumed', 'wrong feedstock stocked'], [REF.fab]],
@@ -119,9 +120,10 @@ window.__halcyonFile = "84-ops-services.js";
     ['E-FAB-0503', 'fabricator stalled', 'fabricator', 'The fabricator has no supply or is damaged; the current unit makes no progress.', ['supply lost', 'fabricator damaged'], [REF.fab]],
     ['E-FAB-0504', 'fabricator thermal limit', 'fabricator hardware interlock', 'The build chamber exceeded its hardware temperature limit; the unit pauses until it cools.', ['cooling loop degraded', 'high ambient temperature'], [REF.fab]],
     ['E-FAB-0505', 'job not supported', 'fabrication planner', 'The job record is not a fabrication job supported by this fabricator.', ['wrong record type', 'unsupported process'], [REF.fab]],
-    ['E-FAB-0506', 'unit failed QA test', 'fabrication QA', 'A produced unit failed its acceptance test; it is stocked with the failed test result.', ['process variation', 'input kit defect'], [REF.fab]],
+    ['E-FAB-0506', 'unit failed QA test', 'fabrication QA', 'A produced unit failed its acceptance test; it is scrapped and not stocked; its inputs are not returned.', ['process variation', 'input kit defect'], [REF.fab]],
     ['E-FAB-0507', 'fabrication request not taken', 'fabrication host controller', 'The order request reached no installed binding, or the receiving binding refused it. Nothing was reserved or started.', ['binding edited or removed', 'ctl.fabrication not operating'], [REF.fab, 'OPS-LANG §11']],
     ['E-FAB-0508', 'build stopped', 'fabricator', 'The build was stopped on command; a started unit was abandoned and its consumed inputs are not returned.', ['FABRICATOR · STOP control', 'order program stopped the build'], [REF.fab]],
+    ['E-FAB-0509', 'order ended without its output', 'fabrication order record', 'The order program ended, but the output stock records the order names do not exist. The order is reported failed; nothing is counted as produced.', ['order program edited so that it never builds', 'order program ended before the build'], [REF.fab]],
     ['E-COM-0601', 'contact unavailable', 'receiver sequencer', 'The contact handle is not a usable opportunity, or the opportunity closed or became unreachable before reception began.', ['window passed', 'trajectory change', 'wrong handle'], [REF.com]],
     ['E-COM-0602', 'receiver not ready', 'receiver sequencer', 'The receiver had no supply or was damaged when reception was required.', ['bus unpowered', 'receiver damaged'], [REF.com, 'POWER-SERVICE §3']],
     ['E-COM-0603', 'reception inhibited by software trip', 'receiver sequencer', 'The software temperature trip (high_temp_trip on thermal.controller_b) inhibits reception while the receiver is above the trip temperature; it clears 3 degC below.', ['cooling loop degraded', 'trip setting lower than operating temperature'], [REF.com, 'THERM-SERVICE §7']],
@@ -130,6 +132,7 @@ window.__halcyonFile = "84-ops-services.js";
     ['E-COM-0606', 'destination unavailable', 'archive writer', 'The destination archive was unpowered, damaged or full; received data could not be stored.', ['archive unpowered', 'archive full'], [REF.com, REF.rec]],
     ['E-COM-0607', 'front-end hardware cut-out', 'receiver front-end hardware', 'The fixed front-end thermal cut-out removed front-end power. It resets when the front-end has cooled; it is not configurable.', ['software trip disabled while cooling is inadequate', 'cooling lost'], [REF.com, 'THERM-SERVICE §7']],
     ['E-COM-0608', 'reception request not taken', 'comms host controller', 'The reception request reached no installed binding, or the receiving binding refused it. Nothing was scheduled.', ['binding edited or removed', 'ctl.comms not operating'], [REF.com, 'OPS-LANG §11']],
+    ['E-COM-0609', 'reception ended without a stored package', 'comms job record', 'The reception program ended, but no complete package record exists in the archive. The request is reported failed.', ['reception program edited so that it never transfers', 'contact ended before the package was complete'], [REF.com]],
     ['E-NET-0404', 'request not taken', 'sector computers host', 'The reconnect or copy request reached no installed binding, or the receiving binding refused it. Nothing was started.', ['binding edited or removed', 'ctl.computers not operating'], [REF.net, 'OPS-LANG §11']],
     ['E-NET-0401', 'path unavailable', 'network supervisor', 'No usable network path exists from this node to the core switch.', ['switch unpowered', 'link damaged'], [REF.net]],
     ['E-NET-0402', 'no physical link', 'network supervisor', 'The requested neighbour is not cabled to this node.', ['wrong node', 'cable absent'], [REF.net]],
@@ -138,6 +141,7 @@ window.__halcyonFile = "84-ops-services.js";
     ['E-REC-0702', 'record copy destroyed', 'record service', 'A stored copy was destroyed or corrupted by damage to its store.', ['physical damage to storage'], [REF.rec]],
     ['E-REC-0703', 'record permanently lost', 'record service', 'Every usable copy of the record has been destroyed.', ['no replica existed', 'all stores damaged'], [REF.rec]],
     ['E-REC-0704', 'copy not possible', 'record service', 'The copy request could not be carried out: source or destination unavailable, or destination full.', ['store unpowered', 'no path', 'capacity'], [REF.rec]],
+    ['E-REC-0705', 'copy not found at destination', 'record service', 'The copy program ended, but the destination store holds no intact copy of the record. The request is reported failed; no copy is counted.', ['copy program edited so that it never writes', 'copy program ended before the write'], [REF.rec]],
     ['E-DCK-0807', 'docking request not taken', 'docking host controller', 'The cycle or mission request reached no installed binding, or the receiving binding refused it. Nothing was started.', ['binding edited or removed', 'identical request already running (REPEAT BUSY)', 'ctl.docking not operating'], [REF.dck, 'OPS-LANG §11']],
     ['E-DCK-0801', 'seal fault', 'docking sequencer', 'The vestibule did not hold pressure during the cycle.', ['seal damaged'], [REF.dck]],
     ['E-DCK-0802', 'repressurisation source insufficient', 'docking sequencer', 'The cabin side of the lock cannot supply the gas to repressurise it through the equalisation valve.', ['cabin side depressurised', 'equalisation valve blocked'], [REF.dck]],
@@ -244,7 +248,7 @@ window.__halcyonFile = "84-ops-services.js";
     },
   });
   O.catalog.define({
-    code: 'FAB_CTL', version: 1, title: 'Fabrication controller interface', manual: 'IF-FAB-CTL-001', manualRev: 1, owner: 'services',
+    code: 'FAB_CTL', version: 1, title: 'Fabrication controller interface', manual: 'IF-FAB-CTL-001', manualRev: 2, owner: 'services',
     doc: 'Runs documented fabrication jobs. Each unit consumes its recorded inputs, feedstock, power, cooling and time, and enters inventory once when finished.',
     members: {
       fabricate: {
@@ -252,7 +256,7 @@ window.__halcyonFile = "84-ops-services.js";
         params: { job: P('FAB_JOB', 'Fabrication job record (fab.jobs.*).'), quantity: P('INT', 'Number of units, 1 to 10.', { range: [1, 10] }) },
         doc: 'Queue a fabrication order. Input kits are reserved when accepted and consumed when each unit starts; feedstock is drawn per unit. Output stock appears at the Fabrication Hall output rack with its QA result.',
         completion: 'All units produced and stocked.', flags: { done: 'all units stocked', failed: 'order failed' },
-        errors: ['E-FAB-0501', 'E-FAB-0502', 'E-FAB-0503', 'E-FAB-0504', 'E-FAB-0505', 'E-FAB-0506'], refs: [REF.fab],
+        errors: ['E-FAB-0501', 'E-FAB-0502', 'E-FAB-0503', 'E-FAB-0504', 'E-FAB-0505', 'E-FAB-0506', 'E-FAB-0509'], refs: [REF.fab],
       },
       feedstock: { kind: 'obs', type: 'MASS', unit: 'kg', doc: 'Feedstock available on the hopper line (all materials).' },
       queue: { kind: 'obs', type: 'INT', doc: 'Orders queued or running.' },
@@ -324,7 +328,7 @@ window.__halcyonFile = "84-ops-services.js";
     },
   });
   O.catalog.define({
-    code: 'NET_CTL', version: 1, title: 'Network node interface', manual: 'IF-NET-CTL-001', manualRev: 1, owner: 'services',
+    code: 'NET_CTL', version: 1, title: 'Network node interface', manual: 'IF-NET-CTL-001', manualRev: 2, owner: 'services',
     doc: 'Backbone switches and host controllers. Reports link state and the current path to the core switch; can move an uplink to a pre-cabled alternate.',
     members: {
       link_status: { kind: 'obs', type: 'ENUM', values: ['up', 'degraded', 'down'], doc: 'up: path to net.core; degraded: path but a cabled neighbour unreachable; down: no path.' },
@@ -368,7 +372,7 @@ window.__halcyonFile = "84-ops-services.js";
         kind: 'op', cap: 'computers', result: 'OP<REC_COPY>',
         params: { record: P('RECORD', 'Record to copy.'), destination: P('REC_STORE', 'Store that receives the copy.') },
         doc: 'Copy a record held by this store to another store over the network. Takes time proportional to size.',
-        completion: 'Copy written.', flags: { done: 'copy written', failed: 'failure reported' }, errors: ['E-REC-0704'], refs: [REF.rec],
+        completion: 'Copy written.', flags: { done: 'copy written', failed: 'failure reported' }, errors: ['E-REC-0704', 'E-REC-0705'], refs: [REF.rec],
       },
       COPY_RECORD: { kind: 'event', doc: 'Request fired by copy_record. Installed bindings start the copy program (installed: record_copy_job on ctl.computers).', params: { job: P('OP<REC_COPY>', 'Handle of the request.'), record: P('RECORD', 'Record named in the request.'), destination: P('REC_STORE', 'Store named in the request.') } },
     },
@@ -1038,12 +1042,41 @@ window.__halcyonFile = "84-ops-services.js";
     return j;
   }
   const entryOfCtx = (ctx) => (ctx && ctx.run && O.runs && typeof O.runs.get === 'function' ? jobOfRun(O.runs.get(ctx.run), 0) : null);
+  // Note: RC16-g4b-5: an entry op whose outcome is a physical result is done only when that result exists; a finished run or a report alone is no proof. Each proof returns null or {code, detail}.
+  const ENTRY_PROOF = {
+    COPY_RECORD(o) {
+      const rid = idOf(o.args && o.args.record), dest = idOf(o.args && o.args.destination), r = O.records.get(rid);
+      return r && (r.copies || []).some((c) => c.store === dest && c.ok !== false) ? null : { code: 'E-REC-0705', detail: 'the copy program ended, but ' + dest + ' holds no intact copy of ' + rid };
+    },
+    FABRICATE(o, e) {
+      const a = (o.args && o.args.quantity) || 1, n = Math.round(typeof a === 'object' && a ? a.v : +a) || 1;
+      const outs = (e.facts.result && e.facts.result.outputs) || [];
+      return outs.length >= n && outs.every((id) => !!S.stock[id]) ? null : { code: 'E-FAB-0509', detail: 'the order program ended with ' + outs.length + ' of ' + n + ' output stock records' };
+    },
+    REPLACE_MODULE(o) {
+      const slot = idOf(o.args && o.args.target), stock = idOf(o.args && o.args.replacement), m = slotInstalled(slot);
+      return m && S.modules[m] && S.modules[m].stock === stock ? null : { code: 'E-ROB-0215', detail: 'the job program ended, but ' + stock + ' is not installed in ' + slot };
+    },
+    INSPECT_EQUIPMENT(o, e) {
+      const rec = e.facts.result && e.facts.result.record;
+      return rec && O.records.get(rec) ? null : { code: 'E-ROB-0215', detail: 'the job program ended, but no inspection record exists' };
+    },
+    RECEIVE(o, e) {
+      const res = e.facts.result, rec = res && res.record;
+      return rec && O.records.get(rec) && res.fraction >= 1 - 1e-9 ? null : { code: 'E-COM-0609', detail: 'the reception program ended, but no complete package record exists' };
+    },
+  };
+  const entryProofMiss = (o, e) => { const P = e && ENTRY_PROOF[e.event]; return P ? P(o, e) : null; };
+  // Note: finished entry op or any op: true unless its documented physical result is missing (campaign beats count only proven work).
+  const entryProven = (o) => { const e = o && S.entry[o.id]; return !e || !!o.status && (o.status !== 'done' || !entryProofMiss(o, e)); };
   // Note: a finished run settles its entry op unless the program already reported it (robot jobs report done before the robot returns).
   function settleEntry(oid, run) {
     const o = O.op.get(oid), e = S.entry[oid];
     if (!o || !e) return;
     e.runEnded = now();
     if (O.op.finished(o)) return;
+    const miss = run.status === 'done' ? entryProofMiss(o, e) : null;
+    if (miss) { failOp(o, miss.code, e.dev, miss.detail + ' (' + run.name + ' r' + run.rev + ' ' + run.id + ')', e.facts.result !== undefined ? e.facts.result : o.result); return; }
     if (run.status === 'done') { O.op.update(o, { status: 'done', progress: 1, result: e.facts.result !== undefined ? e.facts.result : o.result, note: run.name + ' r' + run.rev + ' (' + run.id + ') completed' }); return; }
     const dg = run.diag || {};
     const code = dg.code || 'R-RUN-0003';
@@ -1129,6 +1162,8 @@ window.__halcyonFile = "84-ops-services.js";
     if (O.op.finished(jo)) return O.op.update(o, { status: 'done', note: job + ' already ' + jo.status });
     const f = entryFacts(job);
     if (outcome === 'done') {
+      const miss = entryProofMiss(jo, S.entry[job]);
+      if (miss) { failOp(jo, miss.code, dev, miss.detail + ' (reported done by ' + ((ctx && ctx.program) || 'program') + ')', f.result !== undefined ? f.result : jo.result); return O.op.update(o, { status: 'done', note: job + ' reported done, refused: ' + miss.code }); }
       O.op.update(jo, { status: 'done', progress: 1, result: f.result !== undefined ? f.result : jo.result, note: f.doneNote || 'work order complete' });
       return O.op.update(o, { status: 'done', note: job + ' reported done' });
     }
@@ -2282,6 +2317,8 @@ window.__halcyonFile = "84-ops-services.js";
     st.history.push({ t: now(), event: 'consumed ' + qty + ' ' + (stockDef(stock) || {}).unit + ' by ' + job });
     return true;
   }
+  // Note: quantity of a stock line one order may draw: the recorded quantity less what other orders have reserved.
+  const fabFree = (stock, order) => { const st = S.stock[stock]; return st ? st.qty - st.reservations.filter((r) => r.state === 'reserved' && r.job !== order).reduce((a, r) => a + r.qty, 0) : 0; };
   function fabTick(dt) {
     const F = S.fab;
     if (F.claims && F.claims.length) {
@@ -2307,9 +2344,11 @@ window.__halcyonFile = "84-ops-services.js";
       else if (fabTemp() > 55) { fj.state = 'paused'; fabNote(fj, 'hot', 'build chamber ' + fabTemp().toFixed(1) + ' degC above the hardware limit 55 degC; paused until it cools', 'E-FAB-0504'); }
       else {
         if (!fj.unitStarted) {
-          // Note: a unit starts only when its feedstock is physically on the line.
-          const short = J.feed.find((x) => !S.stock[x.stock] || S.stock[x.stock].qty + 1e-9 < x.kg);
-          if (short) { fabFail(fj, o, 'E-FAB-0501', 'feedstock ' + short.stock + ' exhausted (' + (S.stock[short.stock] ? S.stock[short.stock].qty : 0) + ' kg, unit needs ' + short.kg + ' kg)'); return; }
+          // Note: RC16-g4b-7: a unit starts only when its kit and feedstock are on the line and not reserved by another order.
+          const kitShort = J.inputs.find((x) => fabFree(x.stock, fj.order) + 1e-9 < x.qty);
+          if (kitShort) { fabFail(fj, o, 'E-FAB-0502', 'kit ' + kitShort.stock + ' unavailable (' + Math.round(fabFree(kitShort.stock, fj.order) * 1000) / 1000 + ' ea free of other reservations, unit needs ' + kitShort.qty + ')'); return; }
+          const short = J.feed.find((x) => fabFree(x.stock, fj.order) + 1e-9 < x.kg);
+          if (short) { fabFail(fj, o, 'E-FAB-0501', 'feedstock ' + short.stock + ' unavailable (' + Math.round(fabFree(short.stock, fj.order) * 1000) / 1000 + ' kg free of other reservations, unit needs ' + short.kg + ' kg)'); return; }
           for (const x of J.feed) consumeReserved(x.stock, x.kg, fj.order);
           for (const x of J.inputs) consumeReserved(x.stock, x.qty, fj.order);
           fj.unitStarted = true; fj.unitT = 0; fj.state = 'running';
@@ -2656,6 +2695,7 @@ window.__halcyonFile = "84-ops-services.js";
   }
   O.services = {
     addNetCtl,
+    entryProven,
     netRead: (id, f) => netRead(id, f),
     damage: (id, sev, info) => { const e = O.equip.get(id); if (e && e.impl && e.impl.damage) return e.impl.damage(sev, info || {}); return applyDamage(id, sev, info || {}); },
     state: () => S,

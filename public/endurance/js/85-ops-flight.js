@@ -1435,7 +1435,7 @@ window.__halcyonFile = "85-ops-flight.js";
       },
     });
     O.catalog.define({
-      code: 'SCI_OBS', version: 1, title: 'Science observation interface', manual: 'IF-SCI-OBS-001', manualRev: 1,
+      code: 'SCI_OBS', version: 1, title: 'Science observation interface', manual: 'IF-SCI-OBS-001', manualRev: 2,
       doc: 'Observatory telescope on the despun platform. Needs pointing, power, a cold detector and a destination archive.',
       members: {
         observe: { kind: 'op', cap: 'science', params: { target: { type: 'ENUM', values: TARGETS.slice(), required: true }, duration: { type: 'DURATION', required: true, unit: 's' }, destination: { type: 'RX_STORE', required: true } }, result: 'OP<OBSERVATION>', errors: ['E-SCI-0301', 'E-SCI-0302', 'E-SCI-0303', 'E-SCI-0304', 'E-SCI-0305'], doc: 'Integrates for duration seconds of valid conditions (pointing settled, target observable, detector below −40 degC) within 3 × duration + 30 min, then stores a record. Partial integrations store a partial record and report E-SCI-0304.' },
@@ -1445,7 +1445,7 @@ window.__halcyonFile = "85-ops-flight.js";
       },
     });
     O.catalog.define({
-      code: 'SCI_DET', version: 1, title: 'Science detector interface', manual: 'IF-SCI-OBS-001', manualRev: 1, primitive: true,
+      code: 'SCI_DET', version: 1, title: 'Science detector interface', manual: 'IF-SCI-OBS-001', manualRev: 2, primitive: true,
       doc: 'Detector, shutter and job register of an observing instrument. SCI_OBS.observe registers one job (a new one supersedes the old); the detector integrates while the shutter is open and light from the target reaches it, up to the requested integration. finish_job reads out and writes the record.',
       members: {
         shutter_request: { kind: 'setting', cap: 'science', type: 'BOOL', primitive: true, doc: 'Open (TRUE) or close the shutter.' },
@@ -2151,7 +2151,8 @@ window.__halcyonFile = "85-ops-flight.js";
     lateInit() {
       attachAll();
       linkHosts();
-      installPrograms();
+      // Note: registered so a restore that lacks installed programs installs the missing ones again.
+      O.prog.installer(installPrograms);
     },
   });
 })();

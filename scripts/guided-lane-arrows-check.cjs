@@ -172,6 +172,10 @@ const wrongHalves = (expr, halves) => halves.filter((h) => chevronDirs(expr, h.y
   const opposite = rows.find((r) => r.dir !== rows[0].dir && r.span === 0);
   lane.force = (r) => (r.n === opposite.n ? { v: 8, on: true } : null); lane.step(1);
   ok('the opposite half travels the other way (phase decreases mod 30)', Math.abs(lane.phase[opposite.n] - mod(opposite.dir * 8, 30)) < 1e-4 && opposite.dir !== rows[0].dir, { n: opposite.n, ph: lane.phase[opposite.n] });
+  // Note: RC16-stillsjudge-1 long play: the phase accumulates in float64 (a Float32Array accumulator drifts about 0.04 m per hour at 2 m/s and differs per unit, offsetting adjacent slat rows); 1 h at 60 fps, 2.37 m/s.
+  const LONGN = rows.length - 1, longDrift = (L) => { L.force = (r) => (r.n === LONGN ? { v: 2.37, on: true } : null); for (let i = 0; i < 216000; i++) L.step(1 / 60); L.force = null; const d = Math.abs(L.phase[LONGN] - mod(rows[LONGN].dir * 2.37 * 3600, 30)); return Math.min(d, 30 - d); };
+  const dLong = longDrift(lane);
+  ok('belt phase keeps float64 accuracy over 1 h of play (drift < 0.005 m)', dLong < 0.005, dLong);
   lane.force = null;
   const mu = rows.length * 4 + 1; // Note: Frame UBO packs units 4 per vec4: capacity must cover every unit.
   ok('Frame UBO carries one phase and one amount per unit', lane.phase.length >= rows.length && lane.phase.length % 4 === 0 && lane.amount.length === lane.phase.length && mu > 0, lane.phase.length);
@@ -179,7 +183,7 @@ const wrongHalves = (expr, halves) => halves.filter((h) => chevronDirs(expr, h.y
   // ---- mutants of the belt visuals
   // Note: one extra build carries four independent source mutants (each assertion looks at its own property): phase sign, on flag, part bounds, lamp dashes, half split.
   const MUT = [
-    ['beltPh[i] + rows[i].dir * v * dt', 'beltPh[i] - rows[i].dir * v * dt'],
+    ['beltAcc[i] + rows[i].dir * v * dt', 'beltAcc[i] - rows[i].dir * v * dt'],
     ['v = st && st.on ? st.v : 0;', 'v = st ? st.v : 0;'],
     ['bounds: span0.slice(1).map((r) => r.s0)', 'bounds: span0.slice(1).map((r) => r.s0 + 2)'],
     ['LAMP_Y = [C.LANE.edge[1], C.LANE.bundle.inner - 0.03]', 'LAMP_Y = [3.35, 3.5]'],
@@ -187,9 +191,13 @@ const wrongHalves = (expr, halves) => halves.filter((h) => chevronDirs(expr, h.y
   ];
   const mutated = await loadRing({ patch: (f, src) => (f === '30-ring.js' ? MUT.reduce((t, [a, b]) => { if (!t.includes(a)) throw new Error('mutant anchor missing: ' + a); return t.replace(a, b); }, src) : src) });
   const ML = mutated.H.ring.lane, mg = glslIdx(ML.idxGlsl), nh = ML.units.nh;
-  ML.force = (r) => (r.n === 0 ? { v: 8, on: true } : r.n === 1 ? { v: 8, on: false } : null); ML.step(1);
+  ML.force = (r) => (r.n === 0 ? { v: 8, on: true } : r.n === 1 ? { v: 8, on: false } : null); ML.step(1); const amOnMut = ML.amount[1];
   mutOk('phase sign reversed (belt would slide against its chevrons)', Math.abs(ML.phase[0] - mod(rows[0].dir * 8, 30)) > 1e-3, ML.phase[0]);
-  mutOk('unpowered unit keeps its skin (on flag ignored)', ML.amount[1] > 0, ML.amount[1]);
+  // Note: separate build: only the accumulator type changes, so the sign mutant above cannot fake this catch.
+  const f32 = await loadRing({ patch: (f, src) => { const x = 'beltAcc = new Float64Array(4 * BELT_U.nq)'; if (f !== '30-ring.js') return src; if (!src.includes(x)) throw new Error('mutant anchor missing: ' + x); return src.replace(x, 'beltAcc = new Float32Array(4 * BELT_U.nq)'); } });
+  const dF32 = longDrift(f32.H.ring.lane);
+  mutOk('phase accumulated in float32 (1 h of play drifts the slat rows)', dF32 > 0.005 && dF32 < 1, dF32);
+  mutOk('unpowered unit keeps its skin (on flag ignored)', amOnMut > 0, amOnMut);
   const partBad = rows.filter((r) => Math.floor(ML.unitAt(r.s0 + 0.5, r.y) / nh) !== Math.floor(r.n / nh) || Math.floor(mg(r.s0 + 0.5, r.y).bu / nh) !== Math.floor(r.n / nh));
   mutOk('part bound shifted by 2 m (JS and GLSL lookup disagree with C.BELTS)', partBad.length > 0, partBad.length);
   mutOk('lamp dashes left at 3.35-3.5 m (outside the dashes-inward amendment)', Math.abs(ML.lamp[0] - 3.2) > 1e-6, ML.lamp);

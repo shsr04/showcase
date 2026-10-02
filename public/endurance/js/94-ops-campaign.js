@@ -307,8 +307,8 @@ window.__halcyonFile = "94-ops-campaign.js";
         '   The installed revision is stamped by the controller clock. That is the record.',
         '2. Receive the next index. The receiver stamps it on its own clock.',
         '3. Take the plates at the pulse (the shelf pulse: every 40 min, 00:00, 00:40 …),',
-        '   calibration stars before and after. BRACKET 2 PLATES: two plates;',
-        '   BRACKET 4 PLATES: four, if the pass allows (bracketed_series, plates = 2 or 4).',
+        '   calibration stars before and after. BRACKET · COMPACT: two plates;',
+        '   BRACKET · LONG: four, if the pass allows (bracketed_series, plates = 2 or 4).',
         '4. Compare, with the clock uncertainties from TIME-SYNC §3:',
         '   did the index list the scheduled series before it began?',
         '   do the plates meet the quality threshold (OBS-PLATES §2)?',
@@ -322,6 +322,8 @@ window.__halcyonFile = "94-ops-campaign.js";
 
   // ------------------------------------------------------------ authored manuals (documentation terminals)
   const S2 = (n, h, body, mono) => (mono ? { n: String(n), h: '§' + n + '  ' + h, body, mono: true } : { n: String(n), h: '§' + n + '  ' + h, body });
+  // Note: canonical pages use named anchors (86-ops-content.js C).
+  const C2 = (n, h, blocks, extra) => Object.assign({ n, h, blocks }, extra);
   function buildDocs() {
     return [
       {
@@ -333,14 +335,77 @@ window.__halcyonFile = "94-ops-campaign.js";
         ],
       },
       {
-        id: 'OBS-PLATES', rev: 1, title: 'Plate quality, positions and bracketed series', kind: 'service', terminal: 'doc.science', store: 'store.observatory',
+        id: 'OBS-PLATES', rev: 2, title: 'Plate quality, positions and bracketed series', kind: 'service', terminal: 'doc.science', store: 'store.observatory', canonical: true,
         covers: { interfaces: ['SCI_OBS@1'] },
+        legacy: { '1': 'completion.products', '2': 'completion.quality', '3': 'completion.position', '4': 'procedure', '5': 'procedure.schedules' },
         sections: [
-          S2(1, 'Plate products', 'Plate records contain reduced image, source offset and uncertainty, exposure, pointing error and quality; deep_field frames calibrate photometry.'),
-          S2(2, 'Quality threshold', 'Detection needs quality ≥0.55, detector <−40 °C, settled pointing and complete exposure; lower quality is inconclusive, worsened by warmth, pointing error, sunlit geometry or short exposure.'),
-          S2(3, 'Position uncertainty', '1σ offset = 0.3 px × √(40 s / exposure) × (1 + error / 0.05°) / quality; survey imager is 4× coarser; N consistent plates reduce uncertainty by √N, with ≤2σ agreement consistent.'),
-          S2(4, 'Bracketed series', 'bracketed_series takes calibration, 1–4 target plates, then calibration; BRACKET buttons pass target and plate count. Each slew waits for <0.05° pointing error; allow several minutes.'),
-          S2(5, 'Schedules', 'AT rules on ctl.science start at stamped times (TIME-SYNC §3); rehearse on deep_field first to verify calibration and budget cryocooler/mount time.'),
+          C2('operation', 'Operation', [
+            { t: 'p', text: 'Take bracketed plate series of Thalia with the telescope (calibration plates around one to four target plates), judge each plate by quality and position uncertainty, and start series at stamped clock times (bracketed_series, SCI_DET).' },
+          ]),
+          C2('before-starting', 'Before starting', [
+            { t: 'p', text: 'The exposure conditions of OBS-OPS apply to every plate: supply, observable target, settled pointing, writable archive.' },
+            { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+              ['Detector below −40 degC', 'READ science.telescope.detector_temperature at the Observatory programming terminal.', 'The exposure waits (E-SCI-0302); a warm detector also lowers plate quality.'],
+              ['Calibration target observable', 'READ science.telescope.observable for deep_field.', 'The series waits at its calibration step.'],
+              ['Archive writable', 'records.observatory_plates on store.observatory has supply and free space.', 'The plate is not stored (E-SCI-0305).'],
+              ['Schedule saved before it is needed (scheduled series only)', 'The saved AT rule on ctl.science; its installed revision is stamped by the controller clock (TIME-SYNC §3).', 'A rule saved or edited after a comparison index was received proves nothing.'],
+            ] },
+          ]),
+          C2('controls', 'Controls', [
+            { t: 'p', text: 'The buttons are on the Telescope exposure panel beside the Observatory programming terminal in the CONTROL ROOM.' },
+            { t: 'table', columns: ['Control', 'Bound procedure', 'Effect'], rows: [
+              ['BRACKET · COMPACT', 'bracketed_series (target = thalia, plates = 2)', 'Calibration plate, two Thalia plates, calibration plate.'],
+              ['BRACKET · LONG', 'bracketed_series (target = thalia, plates = 4)', 'Calibration plate, four Thalia plates, calibration plate.'],
+              ['EXPOSURE · STOP', 'observation_abort', 'Ends the exposure in progress with a partial record (OBS-OPS).'],
+            ] },
+            { t: 'h', n: 'settings', text: 'Procedure settings' },
+            { t: 'table', columns: ['Setting', 'Default', 'Meaning'], rows: [
+              ['target', 'thalia', 'Target of the plates.'],
+              ['calibrator', 'deep_field', 'Target of the calibration plates.'],
+              ['plates', '2', 'Number of target plates, 1 to 4.'],
+              ['exposure', '40 s', 'Integration of each target plate.'],
+              ['calibration', '20 s', 'Integration of each calibration plate.'],
+              ['settle_limit', '20 min', 'Longest wait of one exposure for pointing and visibility.'],
+              ['archive', 'records.observatory_plates', 'Destination of every plate.'],
+            ] },
+          ]),
+          C2('procedure', 'Procedure', [
+            { t: 'steps', items: [
+              'Check the conditions under Before starting.',
+              'At the Telescope exposure panel press BRACKET · COMPACT (two Thalia plates) or BRACKET · LONG (four).',
+              'Follow the run in Work. The series takes a calibration plate, the Thalia plates one after another, then a calibration plate. Each exposure waits for pointing below 0.05 deg; allow several minutes.',
+              'When the run ends, open the plate records in DOC Records.',
+            ] },
+            { t: 'h', n: 'schedules', text: 'Scheduled series' },
+            { t: 'p', text: 'AT rules on ctl.science start at stamped times (TIME-SYNC §3). Save a rule with AT hh:mm that runs bracketed_series; the installed revision is the record. Rehearse on deep_field first to verify calibration and to budget cryocooler and mount time.' },
+          ]),
+          C2('during-work', 'During work', [
+            { t: 'p', text: 'bracketed_series runs its exposures in order and waits for each plate record. Work shows the active step. Leaving the terminal is safe. Plates 3 and 4 are taken only when plates asks for them.' },
+          ]),
+          C2('completion', 'Completion', [
+            { t: 'list', items: [
+              'Every plate of the series is stored in the archive.',
+              'The series is bracketed when a good calibration plate precedes the first and another follows the last complete Thalia plate.',
+              'A plate is usable for position when its quality is at least 0.55, its integration is complete and its 1 sigma uncertainty is below 1.5 px.',
+            ] },
+            { t: 'h', n: 'products', text: 'Plate products' },
+            { t: 'p', text: 'Plate records contain the reduced image, source offset and uncertainty, exposure, pointing error and quality. deep_field frames calibrate photometry.' },
+            { t: 'h', n: 'quality', text: 'Quality threshold' },
+            { t: 'p', text: 'Detection needs quality of at least 0.55, a complete exposure and a position uncertainty below 1.5 px. Lower quality is inconclusive. Quality is lowered by a warm detector (the telescope needs it below −40 degC) and by sunlit geometry; the survey imager has a lower base quality. Pointing error and short exposures raise the position uncertainty.' },
+            { t: 'h', n: 'position', text: 'Position uncertainty' },
+            { t: 'p', text: '1 sigma offset = 0.3 px × √(40 s / exposure) × (1 + error / 0.05 deg) / quality; the survey imager is 4 times coarser. N consistent plates reduce the uncertainty by √N; offsets within 2 sigma of each other are consistent. Timestamp uncertainty is in TIME-SYNC §3.' },
+          ]),
+          C2('troubleshooting', 'Troubleshooting', [
+            { t: 'table', columns: ['Symptom', 'Check', 'Remedy'], rows: [
+              ['Plate record reads INCONCLUSIVE, quality below 0.55', 'detector_temperature, partial integration, sunlit geometry.', 'Cool the detector (THERM-SERVICE) and repeat the series.'],
+              ['No position given although quality is high', 'pointing_error and exposure: the uncertainty may be 1.5 px or more.', 'Settle the platform; use longer exposures or BRACKET · LONG.'],
+              ['Plates disagree by more than 2 sigma', 'Calibration plates before and after; instrument artefacts (OBS-OPS).', 'Treat the offset as unconfirmed; repeat the series.'],
+              ['Series waits between plates or ends at a step', 'target_visible and pointing_error for that step; settle_limit.', 'See OBS-OPS Troubleshooting; the step ends when settle_limit passes.'],
+              ['Plate times conflict with a received index', 'The clock uncertainties of the plate and of the reception.', 'Compare only beyond the combined uncertainty (TIME-SYNC §3).'],
+            ] },
+          ]),
+          C2('reference', 'Technical reference', [
+          ], { reference: ['SCI_DET'], errors: ['E-SCI-0302', 'E-SCI-0303', 'E-SCI-0304', 'E-SCI-0305'] }),
         ],
       },
       {
@@ -557,7 +622,8 @@ window.__halcyonFile = "94-ops-campaign.js";
         'ORIGIN    endpoint 7F (not in ship registry)',
         'FORMAT    Endurance science archive plate, revision 6 · raw, 2048 × 3072 px, 16 bit, lossless',
         '',
-        'PLATE ' + b[0] + '   Thalia south limb   exposure 40 s   ' + b[1] + '   request R-0931 (P. Ionescu)',
+        'PLATE ' + b[0] + ' · Thalia south limb · exposure 40 s · ' + b[1] + ' · request R-0931 (P. Ionescu)',
+        '',
         ...plateImage({ target: 'thalia', q: 0.9, start: 204 + BULK_PLATES.indexOf(b), pos: POINT_PX }),
         '  candidate       point, unresolved, steady over 40 s, ' + POINT_PX + ' px above the terminator',
         '  instrument      science.telescope (observatory, despun platform)',
@@ -863,21 +929,21 @@ window.__halcyonFile = "94-ops-campaign.js";
   const receivedAt = (key) => { const r = rxRecord(key); return r ? r.provenance.t : null; };
 
   // ------------------------------------------------------------ plates (observation products, measurement, image)
+  // Note: the reduced plate frame is written as labelled rows, not a character picture, so DOC lays it out proportionally (G6).
   function plateImage(p) {
-    const W = 33, Hh = 9, g = [];
-    for (let y = 0; y < Hh; y++) g.push(new Array(W).fill(' '));
-    for (let x = 0; x < W; x++) { const y = Math.round(7.6 - 0.006 * (x - 16) * (x - 16)); if (y >= 0 && y < Hh) g[y][x] = '·'; }
-    for (let x = 4; x < W - 4; x += 2) { const y = Math.round(7.6 - 0.006 * (x - 16) * (x - 16)) - 2; if (y >= 0) g[y][x] = g[y][x] === ' ' ? ':' : g[y][x]; }
+    const W = 33, Hh = 9;
+    let marks = 0, stars = 0;
     if (p.target === 'thalia') {
       let s = (Math.floor(p.start) * 2654435761) >>> 0;
       const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+      const taken = new Set();
+      for (let x = 0; x < W; x++) { const y = Math.round(7.6 - 0.006 * (x - 16) * (x - 16)); if (y >= 0 && y < Hh) taken.add(x + ',' + y); }
+      for (let x = 4; x < W - 4; x += 2) { const y = Math.round(7.6 - 0.006 * (x - 16) * (x - 16)) - 2; if (y >= 0) taken.add(x + ',' + y); }
       const noise = Math.round((1 - Math.min(1, p.q)) * 18);
-      for (let i = 0; i < noise; i++) { const x = Math.floor(rnd() * W), y = Math.floor(rnd() * Hh); if (g[y][x] === ' ') g[y][x] = '.'; }
-      if (p.pos !== null) { const y = Math.max(0, Math.min(Hh - 1, Math.round(5.6 - p.pos * 1.1))); g[y][16] = '+'; }
-    } else {
-      for (const [x, y] of [[5, 1], [11, 3], [20, 2], [27, 5], [8, 6], [23, 7]]) g[y][x] = '*';
-    }
-    return g.map((r) => '   │' + r.join('') + '│');
+      for (let i = 0; i < noise; i++) { const x = Math.floor(rnd() * W), y = Math.floor(rnd() * Hh); if (!taken.has(x + ',' + y)) { taken.add(x + ',' + y); marks++; } }
+    } else stars = 6;
+    const what = p.target === 'thalia' ? 'terminator arc across the frame · ' + marks + ' noise pixels' + (p.pos !== null ? ' · candidate point marked at the measured position' : ' · no candidate point') : stars + ' calibration stars';
+    return ['FRAME        reduced image, ' + W + ' × ' + Hh + ' px · ' + what];
   }
   function measure(tg, ctx) {
     const q = Number.isFinite(ctx.quality) ? ctx.quality : 0;
@@ -898,13 +964,14 @@ window.__halcyonFile = "94-ops-campaign.js";
     const head = p.target === 'thalia'
       ? ['PLATE ' + p.id + ' · Thalia south limb · ' + (p.instr === 'science.survey_imager' ? 'survey imager (spin-scan)' : 'telescope, visible and near-IR'), '']
       : ['CALIBRATION ' + p.id + ' · star field (deep_field) · telescope', ''];
-    const img = ['   ┌' + '─'.repeat(33) + '┐', ...plateImage(p), '   └' + '─'.repeat(33) + '┘', p.target === 'thalia' ? '    · limb   : terminator   + candidate point   . noise' : '    * calibration stars'];
+    const img = plateImage(p);
     const meas = p.target === 'thalia'
       ? (p.detect
-        ? ['', 'CANDIDATE  point source ' + p.pos.toFixed(2) + ' ± ' + p.sigma.toFixed(2) + ' px above the terminator (1 sigma, OBS-PLATES §3)', '           unresolved, steady over the exposure · plate quality ' + p.q.toFixed(2) + ' (threshold ' + QMIN + ')']
-        : ['', 'INCONCLUSIVE  plate quality ' + p.q.toFixed(2) + (p.partial ? ' · partial integration' : '') + ' · below the detection threshold ' + QMIN + ' or position uncertainty too large (OBS-PLATES §2)', '              no position given'])
-      : ['', 'CALIBRATION  photometric solution ' + (p.good ? 'within 0.02 mag · PASS' : 'not reached · FAIL') + ' · quality ' + p.q.toFixed(2)];
-    const tail = ['', 'START ' + fmt(p.start) + ' · END ' + fmt(p.end) + ' (observatory shutter clock, TIME-SYNC §2) · shelf pulse epoch ' + fmt(p.pulse).slice(-8) + ' + ' + Math.floor(p.afterPulse / 60) + ' min ' + (p.afterPulse % 60) + ' s'];
+        ? ['CANDIDATE    point source ' + p.pos.toFixed(2) + ' ± ' + p.sigma.toFixed(2) + ' px above the terminator (1 sigma, OBS-PLATES §3)', '             unresolved, steady over the exposure · plate quality ' + p.q.toFixed(2) + ' (threshold ' + QMIN + ')']
+        : ['INCONCLUSIVE  plate quality ' + p.q.toFixed(2) + (p.partial ? ' · partial integration' : '') + ' · below the detection threshold ' + QMIN + ' or position uncertainty too large (OBS-PLATES §2)', '             no position given'])
+      : ['CALIBRATION  photometric solution ' + (p.good ? 'within 0.02 mag · PASS' : 'not reached · FAIL') + ' · quality ' + p.q.toFixed(2)];
+    // Note: one labelled block (label, then text after two spaces) so DOC shows the plate as a table; the clock rows keep TIME-SYNC §2.
+    const tail = ['START        ' + fmt(p.start), 'END          ' + fmt(p.end) + ' (observatory shutter clock, TIME-SYNC §2)', 'SHELF PULSE  epoch ' + fmt(p.pulse).slice(-8) + ' + ' + Math.floor(p.afterPulse / 60) + ' min ' + (p.afterPulse % 60) + ' s'];
     const origBody = orig && orig.body ? String(orig.body).split('\n').filter((l) => !/South limb:/.test(l)) : [];
     return { title: (p.target === 'thalia' ? 'Plate ' + p.id + ' · Thalia south limb' : 'Calibration ' + p.id + ' · star field') + ' · ' + fmt(p.end), body: P([...head, ...img, ...meas, ...tail, '', ...origBody]) };
   }
@@ -1041,7 +1108,8 @@ window.__halcyonFile = "94-ops-campaign.js";
     while (queue.length) {
       const o = O.op.get(queue.shift());
       if (!o) continue;
-      const ok = o.status === 'done';
+      // Note: RC16-g4b-5: a beat counts a physical result (destination copy, stocked output, installed module), never the status of a finished run alone.
+      const ok = o.status === 'done' && (!O.services || typeof O.services.entryProven !== 'function' || O.services.entryProven(o));
       if (ok && o.member === 'call' && o.kind === 'ARRIVAL') mark('b1', 'lift arrival ' + o.device);
       if (ok && o.member === 'replace_module') mark('b3', o.device + ' → ' + JSON.stringify(o.args.target || ''));
       if (ok && playerOp(o) && (/^lighting\.(garden|core)$/.test(o.device) || (o.device === 'water.controller' && /^(misting|fountain)_schedule$/.test(o.member)) || /^water\.fountain_/.test(o.device))) mark('b5', o.device + ' ' + o.member);
@@ -1174,7 +1242,8 @@ window.__halcyonFile = "94-ops-campaign.js";
   });
   H.events.on('ops-op', onOp);
   H.events.on('ops-console', onConsole);
-  H.events.on('ops-restored', () => { installRoutines(); });
+  // Note: the installed set is boot state; after a restore every routine is checked against the restored program store again.
+  H.events.on('ops-restored', () => { installed.clear(); retries = 0; installRoutines(); });
 
   O.campaign = {
     SPE: Object.assign({}, SPE_EVENT),

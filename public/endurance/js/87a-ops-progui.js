@@ -70,7 +70,7 @@ window.__halcyonFile = "87a-ops-progui.js";
     if (!d) return null;
     const pc = OPS.panelControls && OPS.panelControls.record ? safe(() => OPS.panelControls.record(id), null) : null;
     const lines = Array.isArray(d.legendLines) && d.legendLines.length ? d.legendLines : (pc && Array.isArray(pc.legendLines) && pc.legendLines.length ? pc.legendLines : null);
-    const legend = lines ? lines.join(' / ') : (typeof d.legend === 'string' && d.legend ? d.legend : d.label || id);
+    const legend = lines ? (OPS.grid && OPS.grid.legend ? OPS.grid.legend(lines, ' / ') : lines.join(' / ')) : (typeof d.legend === 'string' && d.legend ? d.legend : d.label || id);
     const noun = KIND_NOUN[d.kind] || 'Control';
     const place = (pc && pc.stationLabel) || (d.location && d.location.room) || null;
     const anchor = (pc && pc.anchor) || d.progTerminal || null;
@@ -389,6 +389,16 @@ window.__halcyonFile = "87a-ops-progui.js";
     opts = opts || {};
     const q = el('input', { type: 'text', class: 'pg-search', placeholder: 'Search name, equipment, control or ID', spellcheck: 'false', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'data-region': '', 'data-fk': 'pg-search', 'aria-label': 'Search programs', value: sel.pq || '' });
     const lst = G.list([], { keep: 'pg-rail', label: 'Programs' });
+    // Note: whoever rebuilds the view after a pick (click, soft key, refresh) must leave focus on the selected row, never on the previously focused one (RC16-stillsjudge-10).
+    const pickRow = (id) => {
+      const a = document.activeElement;
+      const had = !!(a && a.closest && a.closest('.pg-pick'));
+      onPick(id);
+      if (!had) return;
+      const root = X.ui && X.ui.root;
+      const it = root && root.querySelector('.pg-pick [data-k="pg:' + id + '"]');
+      if (it) { X.focusEl(it, false); X.roveAll(); }
+    };
     const drawList = () => {
       sel.pq = q.value;
       const rs = PG.rows(t.id, q.value);
@@ -398,7 +408,7 @@ window.__halcyonFile = "87a-ops-progui.js";
         if (r.group !== g) { g = r.group; lst.appendChild(G.title(GROUP_NAME[g])); }
         const on = r.id === sel[selKey];
         const state = r.running ? 'Running' : X.ui.buffers.has(r.id) ? 'Unsaved' : r.hasDraft ? 'Not installed' : '';
-        const it = G.row(state, el('div', null, el('div', null, r.name), el('div', { class: 'muted' }, r.id)), 'r' + (r.rev || '—'), { item: 'pg:' + r.id, on, opens: true, bold: state ? 'lead' : null, onclick: () => onPick(r.id) });
+        const it = G.row(state, el('div', null, el('div', null, r.name), el('div', { class: 'muted' }, r.id)), 'r' + (r.rev || '—'), { item: 'pg:' + r.id, on, opens: true, bold: state ? 'lead' : null, onclick: () => pickRow(r.id) });
         if (on) it.setAttribute('data-autofocus', '');
         lst.appendChild(it);
       }

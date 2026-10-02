@@ -1,14 +1,16 @@
 // Note: H2 route proof, no browser: real geometry + ops plant in one Node VM (lib/geometry.cjs), grid plan from the real colliders (lib/walkgrid.cjs), then the real 08-physics capsule walks every leg at 2.4 m/s in the settled post-impact world (t=2).
 // Note: evidence class: Simulation verified + geometric.
 // Note: It is NOT a browser route walk and NOT a fresh-player result; the worker-to-main snapshot latency of the app is not modelled.
-// Usage: node scripts/guided-routes-check.cjs [leg-name ... | extra | persist | register | homecore | power | negative | speed | speed22 | release [semantics] [mutants]] [mutant:ack-isolation | mutant:wrong-turn-seal | mutant:reach-literal | mutant:no-belt-drive (speed runs)]
-// Note: a leg-name filter that matches no leg fails; the two `mutant:` words (J02 ACK leg, J03 wrong-turn leg) must make the run fail (runner entries expect exit 1).
+// Usage: node scripts/guided-routes-check.cjs [leg-name ... | extra | persist | register | homecore | power | negative | speed | speed22 [interlock [variant:NAME]] | release [semantics] [mutants]] [mutant:ack-isolation | mutant:wrong-turn-seal | mutant:reach-literal | mutant:no-belt-drive (speed runs)]
+// Note: a leg-name filter that matches no leg fails. rm16-M2/X1/F1 mutant contract (lib/mutate.cjs): a `mutant:<name>` word or a lowered GUIDED_MARGIN_FLOOR makes the run print `MUTANT-KILLED <name>` and exit 1 when a check fails, `MUTANT-SURVIVED` and exit 3 when none does, `MUTANT-ERROR` and exit 2 for an unknown name, a stale anchor or a crash.
+// Note: release mode words: `release guards mutants` runs only the three enclosed-cell mutants (handler, powered, panel-guard) and passes (exit 0) when all are caught.
 // Note: logs go to $ROUTES_LOG_DIR (default os.tmpdir()) as guided-routes-check[.<mode>].log, never into scripts/.
 // Note: `speed` = 14 m/s assertions (about one boot per fps/lag pair, under 120 s); `speed22` = 22 m/s (sprint on a powered belt), asserted like `speed`, opt-in only because the runner keeps the two apart.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { boot } = require('./lib/walkgrid.cjs');
+const mut = require('./lib/mutate.cjs');
 
 const out = [];
 const log = (...a) => { const s = a.join(' '); out.push(s); console.log(s); };
@@ -72,6 +74,7 @@ function preState(W, id) {
 // Note: mutant words of this run (argv `mutant:<name>`); a mutant seals every gate through the ordinary dispatch path at the point its leg observes a changed world.
 const MUTANT = (process.argv.slice(2).find((a) => a.startsWith('mutant:')) || '').slice(7) || null;
 // Note: speed-run mutants (vm source patches, each must fail the speed22 run): the gate reach back to a literal, and the belt drive removed (22 m/s must really come from the floor drive).
+// Note: names a `mutant:` word may take; patches live in SPEED_PATCH / IL_PATCH, the two homecore names in lib/lift-route.cjs, `margin-floor` is the lowered GUIDED_MARGIN_FLOOR.
 const SPEED_PATCH = { 'reach-literal': [['20-structure.js', 'leadTime: gateLead(),', 'leadTime: 0,']], 'no-belt-drive': [['62-belt-drive.js', "H.phys.addFloorDrive('belts', api.drive);", '']] };
 function sealAllGates(W) {
   const H = W.H, O = W.O, T = O.term.list().find((t) => (t.caps || []).includes('boundaries')).id;
@@ -234,6 +237,8 @@ async function runPower(gi) {
 const MARGIN_FLOOR_MIN = 1.5;
 const MARGIN_FLOOR = Number(process.env.GUIDED_MARGIN_FLOOR || MARGIN_FLOOR_MIN);
 const floorLowered = (f) => !(f >= MARGIN_FLOOR_MIN);
+// Note: a lowered GUIDED_MARGIN_FLOOR is the mutant `margin-floor` (killed when the speed run fails).
+const MARGIN_MUTANT = process.env.GUIDED_MARGIN_FLOOR !== undefined && floorLowered(MARGIN_FLOOR);
 // Note: a missing margin counts as a failure, so a case that never measured one cannot hide.
 const marginFloorFails = (rows, floor) => rows.filter((r) => typeof r.openMarginM !== 'number' || !(r.openMarginM >= floor));
 (function marginSelfTest() {
@@ -268,6 +273,80 @@ async function runSpeed(speed) {
   check('A1 sprint ' + speed + ' m/s: margin floor is not lowered below ' + MARGIN_FLOOR_MIN + ' m (GUIDED_MARGIN_FLOOR=' + (process.env.GUIDED_MARGIN_FLOOR || 'unset') + ')', !floorLowered(MARGIN_FLOOR), MARGIN_FLOOR);
   check('A1 sprint ' + speed + ' m/s: every case keeps an open margin >= ' + MARGIN_FLOOR + ' m (smallest ' + worst.toFixed(2) + ' m)', marginFloorFails(rows, MARGIN_FLOOR).length === 0, marginFloorFails(rows, MARGIN_FLOOR).slice(0, 4));
   check('A1 sprint ' + speed + ' m/s: healthy gate passes in all ' + n + ' cases (30/60 fps x lag 0/100 ms x ' + lanes.length + ' lane/direction pairs x 4 tick phases), zero collisions', fails.length === 0, fails.slice(0, 4));
+}
+
+// Note: A49 / RC16-g8-2: "repeat with pressure, membrane, jam and no power" at 22 m/s. Real plant state per variant (no fake gate): breaker open and membrane deployed go through ordinary dispatch, jam and the pressure difference are FIXTURE patches of plant state (no ordinary path in this harness, as in lib/release-check.cjs).
+// Note: each variant must stop the belt rider at the leaf face with a door-blocked cue and the matching cause line, and the real upstream belt units must read blocked; the healthy control must pass through the same harness.
+const IL_PATCH = {
+  // Note: variant ignored (weak implementation): the plant leaf moves although unpowered, although jammed, the collider ignores the deployed membrane, the pressure force limit is gone, no cue is raised, the belt units never halt.
+  'il-no-power': [['83-ops-plant.js', 'function bndPowered(b) { const d = REG.get(b.id); return d && d.load ? d.load.powered() : true; }', 'function bndPowered(b) { return true; }']],
+  'il-follows-request': [['20-structure.js', 'd.amt = m.position; d.requested = m.requested;', 'd.amt = Math.max(m.position, m.requested); d.requested = m.requested;']],
+  'il-jam': [['83-ops-plant.js', 'if ((!powered && !batt) || s.jam || s.cond <= 0.05) { s.stall = true; continue; }', 'if ((!powered && !batt) || s.cond <= 0.05) { s.stall = true; continue; }']],
+  'il-membrane': [['20-structure.js', 'gateMem[gi].mem > 0.5 ? 0 : st.amt', 'gateMem[gi].mem > 5 ? 0 : st.amt']],
+  // Note: the pressure refusal has three layers (leak response holding the leaves and deploying the membrane, leaf program ΔP interlock, drive force limit); the mutant drops all three.
+  'il-pressure': [['83-ops-plant.js', 'const dp = Math.abs(dpAcross(b)) * 1000;', 'const dp = 0;'], ['83-ops-plant.js', "'  #      IF rate < leak_rate',", "'  #      IF FALSE AND rate < leak_rate',"], ['83-ops-plant.js', "'  #        IF d.dp_abs > d.dp_limit',", "'  #        IF FALSE AND d.dp_abs > d.dp_limit',"]],
+  'il-leak-cause': [['20-structure.js', "[(m, b) => !!(b && b.autoClosed), 'pressure hold by the leak response'],", "[(m, b) => false, 'x'],"]],
+  'il-belt-leak-no-halt': [['89a-ops-belts.js', 'b.interlockHeld || b.autoClosed ||', 'b.interlockHeld ||']],
+  'il-no-cue': [['08-physics.js', "H.events.emit('door-blocked'", "H.events.emit('door-blocked-off'"]],
+  'il-belt-no-halt': [['89a-ops-belts.js', 'm.blocked = !!(b && (b.blocked ||', 'm.blocked = !!(false && (b.blocked ||']],
+};
+// Note: rm16-F1 every name a `mutant:` word may take; anything else exits 2 before a world boots.
+const MUTANT_NAMES = ['ack-isolation', 'wrong-turn-seal', ...Object.keys(SPEED_PATCH), ...Object.keys(IL_PATCH), 'instant-car', 'landing-door', 'noclose'];
+if (MUTANT && !MUTANT_NAMES.includes(MUTANT)) mut.unknown(MUTANT, MUTANT_NAMES);
+const MUTANT_RUN = MUTANT || (MARGIN_MUTANT ? 'margin-floor' : null);
+const IL_VARIANTS = [
+  { id: 'healthy control', pass: true },
+  { id: 'no power', cause: /no power/, setup: (W, ctx) => { W.O.dispatch.call(ctx.cb, 'open', {}, { terminal: 'term.power.prog' }); ctx.adv(30); } },
+  { id: 'membrane', cause: /membrane deployed/, setup: (W, ctx) => { W.O.dispatch.set('bnd.gate_' + W.H.C.GATE_TAGS[0] + '_membrane', 'mode', 'closed', { terminal: ctx.T }); ctx.adv(150); } },
+  { id: 'jam', cause: /leaf jammed/, setup: (W, ctx) => { W.O.plant.S.bnd[ctx.leafId].jam = true; ctx.adv(10); } },
+  // Note: the leak response first holds the leaves (cause 'pressure hold ...') and later deploys the membrane on its own, so either cause is a correct, named refusal for this variant.
+  // Warning: FIXTURE: the pressure difference is a scaled compartment inventory on the approach side (the stowed-membrane arch equalises within seconds), re-applied before every frame and plant tick; both sides are held so the leak response does not start.
+  { id: 'pressure', cause: /pressure|membrane deployed/, hold: 0.85, setup: (W, ctx) => { ctx.adv(10); } },
+];
+async function runInterlock22() {
+  const speed = 22, belt = speed - 14, lanes = [[-1.5, 1], [1.5, -1]], fails = [];
+  const patch = IL_PATCH[MUTANT] ? { patch: IL_PATCH[MUTANT] } : {};
+  // Note: `variant:<healthy|power|membrane|jam|pressure>` words select variants (default all); a mutant run names only the variant it must break.
+  const only = process.argv.slice(2).filter((a) => a.startsWith('variant:')).map((a) => a.slice(8)), key = (v) => v.id.split(' ')[0] === 'no' ? 'power' : v.id.split(' ')[0];
+  check('variant filter selects at least one variant (' + (only.join(',') || 'all') + ')', IL_VARIANTS.some((v) => !only.length || only.includes(key(v))), IL_VARIANTS.map(key));
+  for (const v of IL_VARIANTS.filter((x) => !only.length || only.includes(key(x)))) {
+    const W = await boot(patch), H = W.H, O = W.O, S = O.plant.S, R = W.R;
+    const leafId = 'bnd.gate_' + H.C.GATE_TAGS[0] + '_door_1', door = H.phys.doors.find((d) => d.id === 'structure-gate-0-1'), sd = H.structure.gateDoors.find((x) => x.id === door.id);
+    const T = O.term.list().find((t) => (t.caps || []).includes('boundaries')).id, cb = O.power.circuit(O.power.circuitOf(leafId)).feeder;
+    const cidA = O.atmo.compartmentAt(H.geo.cyl(H.C.GATE_THETA[0] - 12 / R, 0, R - 1.5)), n0 = S.comp[cidA].n.slice();
+    const cidB = O.atmo.compartmentAt(H.geo.cyl(H.C.GATE_THETA[0] + 12 / R, 0, R - 1.5)), nB = S.comp[cidB].n.slice();
+    // Note: both sides are held (A scaled, B at its start inventory) so no pressure fall is sampled and the leak response stays out of the picture.
+    const scale = (k) => { S.comp[cidA].n = n0.map((x) => x * k); S.comp[cidB].n = nB.slice(); };
+    // Note: a held fixture is re-applied before every plant tick (advance in 0.25 s steps) and every frame.
+    const ctx = { T, cb, leafId, scale, adv: (sec) => { if (!v.hold) return O.advance(sec, Math.ceil(sec / O.clock.DT) + 2); for (let t = 0; t < sec; t += 0.25) { scale(v.hold); O.advance(0.25, 2); } } };
+    if (v.hold) { const f0 = W.frame.bind(W); W.frame = (dt, fwd) => { scale(v.hold); return f0(dt, fwd); }; }
+    log('\n=== A49 INTERLOCK 22 m/s: ' + v.id + (MUTANT ? ' (MUTANT ' + MUTANT + ')' : '') + ' ===');
+    if (v.setup) v.setup(W, ctx);
+    const dp = Math.abs(O.atmo.reading(H.geo.cyl(H.C.GATE_THETA[0] - 12 / R, 0, R - 1.5)).pressureKPa - O.atmo.reading(H.geo.cyl(H.C.GATE_THETA[0] + 12 / R, 0, R - 1.5)).pressureKPa);
+    const b0 = O.atmo.boundary(leafId), mem0 = O.atmo.boundary(leafId.replace('_door_1', '_membrane'));
+    // Note: the fixture really holds the state it claims, read through the ordinary boundary views (a variant that silently did not apply would pass as healthy and be caught here).
+    const held = v.pass ? b0.powered !== false && !b0.jammed && mem0.position > 0.98 && dp < 0.5 : v.id === 'no power' ? b0.powered === false : v.id === 'membrane' ? mem0.position < 0.02 : v.id === 'jam' ? b0.jammed === true : dp > 2;
+    check('A49 ' + v.id + ': fixture state is real (powered ' + b0.powered + ', jammed ' + b0.jammed + ', membrane position ' + mem0.position + ', dP ' + dp.toFixed(2) + ' kPa)', held, { powered: b0.powered, jammed: b0.jammed, membrane: mem0.position, dp });
+    // Note: the real belt units upstream of the gate (the two rows that run toward it) halt, or run for the healthy control.
+    const units = H.opsBelts.rows.filter((r) => r.gateDown === leafId).map((r) => H.opsBelts.get(r.id));
+    ctx.adv(10);
+    check('A49 ' + v.id + ': the ' + units.length + ' real belt units running toward the gate ' + (v.pass ? 'are not halted' : 'read blocked (halt before the closed gate)'), units.length >= 2 && units.every((u) => !!u.m.blocked === !v.pass), units.map((u) => [u.id, u.m.blocked]));
+    const rows = [];
+    for (const dt of [1 / 60, 1 / 30]) for (const lag of [0, 0.1]) for (const [y, dir] of lanes) for (const phase of v.pass ? [0] : [0, 0.125]) {
+      W.place({ s: H.C.GATE_THETA[0] * R - 90, y: 0, rho: R }, 0);
+      for (let k = 0; k < 3600 && (k < (v.pass ? 600 : 120) || !O.world.gate(0).doors.every((d) => d.position < 0.01) || door.leaf() > 0.01); k++) W.frame(1 / 60, false);
+      sd.blockedCause = null; sd.blockedN = 0;
+      const r = W.sprintCross({ gi: 0, y, dir, belt, speed, dt, phase, lag, approach: 120 });
+      const stopped = !r.passed && r.end < 0 && r.end > -2 && r.collisions >= 1 && r.minSpeed < 1;
+      const row = { fps: Math.round(1 / dt), lagMs: lag * 1000, lane: y, dir, tickPhase: phase, passed: r.passed, collisions: r.collisions, end: r.end, minSpeed: +r.minSpeed.toFixed(1), speedAtGate: r.speedAtGate === undefined ? null : +r.speedAtGate.toFixed(1), cause: sd.blockedCause || null };
+      rows.push(row); log('  ' + JSON.stringify(row));
+      const good = v.pass ? r.passed && r.collisions === 0 && r.minSpeed >= 0.75 * speed : stopped && v.cause.test(sd.blockedCause || '');
+      if (!good) fails.push(Object.assign({ variant: v.id }, row));
+    }
+    const bad = rows.filter((x) => fails.some((f) => f.variant === v.id && f.fps === x.fps && f.lagMs === x.lagMs && f.lane === x.lane && f.tickPhase === x.tickPhase));
+    check('A49 ' + v.id + ' at 22 m/s: ' + (v.pass ? 'healthy control passes with zero collisions' : 'every one of ' + rows.length + ' crossings (30/60 fps x lag 0/100 ms x 2 lanes x 2 phases) stops at the leaf face, raises door-blocked and names the cause (' + v.cause + ')'), bad.length === 0, bad.slice(0, 3));
+    check('A49 ' + v.id + ': no engine errors', H.errors.length === W.errorsBefore, H.errors.slice(0, 3));
+  }
 }
 
 // Note: Home Core exits (spec F1, H1, A57): from the cabin C-09 doorway both exits to the Ring Deck are walked with the real capsule.
@@ -399,15 +478,17 @@ const MODES = [
   { word: 'persist', run: () => runPersist() },
   { word: 'register', run: () => runRegister() },
   { word: 'homecore', log: 'homecore', run: () => runHomeCore() },
-  { word: 'speed', alt: ['speed22'], run: async (want) => { log('\n=== SPEED A1 ==='); if (want.includes('speed')) await runSpeed(14); if (want.includes('speed22')) await runSpeed(22); } },
+  { word: 'speed', alt: ['speed22'], run: async (want) => { log('\n=== SPEED A1 ==='); if (want.includes('speed')) await runSpeed(14); if (want.includes('speed22') && want.includes('interlock')) await runInterlock22(); else if (want.includes('speed22')) await runSpeed(22); } },
   { word: 'power', log: 'power', run: () => runPower(0) },
   { word: 'negative', log: 'negative', run: async () => { const n = (await boot({ settle: false })).H.C.GATE_TAGS.length; for (const gi of [0, n - 1]) await runNegative(gi); } },
 ];
 const modeOf = (want) => MODES.find((m) => want.includes(m.word) || (m.alt || []).some((a) => want.includes(a)));
-const logName = (want, m) => 'guided-routes-check' + (want.includes('extra') ? '.extra' : want.includes('speed22') ? '.speed22' : m && m.log ? '.' + m.log : m && m.word === 'speed' ? '.speed' : want.length ? '.partial' : '') + '.log';
+const logName = (want, m) => 'guided-routes-check' + (want.includes('extra') ? '.extra' : want.includes('speed22') ? (want.includes('interlock') ? '.speed22.interlock' : '.speed22') : m && m.log ? '.' + m.log : m && m.word === 'speed' ? '.speed' : want.length ? '.partial' : '') + '.log';
 
 (async () => {
   const want = process.argv.slice(2).filter((a) => !a.startsWith('mutant:'));
+  const mutArgs = process.argv.slice(2).filter((a) => a.startsWith('mutant:'));
+  if (mutArgs.length > 1) mut.broken(mutArgs.join(' '), 'one mutant word per run');
   const m = modeOf(want);
   if (m) await m.run(want);
   else {
@@ -421,5 +502,7 @@ const logName = (want, m) => 'guided-routes-check' + (want.includes('extra') ? '
   const logDir = process.env.ROUTES_LOG_DIR || os.tmpdir();
   fs.mkdirSync(logDir, { recursive: true });
   fs.writeFileSync(path.join(logDir, logName(want, m)), out.join('\n') + '\n');
+  // Note: mutant runs end through lib/mutate.cjs (kill marker, survived, error); plain runs keep exit 0/1.
+  if (MUTANT_RUN) { if (failures) mut.killed(MUTANT_RUN, out.find((l) => l.startsWith('FAIL '))); else mut.survived(MUTANT_RUN, 'no check failed'); }
   process.exitCode = failures ? 1 : 0;
-})().catch((e) => { console.error(e.stack); process.exitCode = 2; });
+})().catch((e) => { if (MUTANT_RUN) mut.broken(MUTANT_RUN, e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : e); console.error(e.stack); process.exitCode = 2; });

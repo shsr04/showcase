@@ -328,6 +328,8 @@ function evaluate(files) {
     for (const d of ds) checkDecl(d, { file: s.file, line: s.line }, { inline: true, via: s.via });
   }
   for (const u of C.unread) fail('HIDDEN', { file: u.file, line: 0 }, `${u.why} but the ratchet parsed no CSS literal there (inline the CSS as a literal)`);
+  // Note: the Ops tablet (C-034, G19) must stay in the ratchet: its CSS literal has to be parsed or the check fails.
+  if (files['87e-ops-tablet-ui.js'] !== undefined && !C.rules.some((r) => r.file === '87e-ops-tablet-ui.js' && /#ops-tablet/.test(r.sel))) fails.push({ kind: 'PARSE', file: '87e-ops-tablet-ui.js', line: 0, msg: 'no #ops-tablet CSS rule parsed (the tablet is outside the typography ratchet)' });
   if (C.rules.length < 10) fail('PARSE', { file: '-', line: 0 }, 'only ' + C.rules.length + ' CSS rules parsed; the source discovery is broken');
   const counts = {
     files: Object.keys(files).filter((f) => SCOPE.pattern.test(f) || SCOPE.extra.includes(f)).length,
@@ -359,6 +361,8 @@ const MUTANTS = {
   italic: { kind: 'ITALIC', rule: 'font-style: italic;' },
   uppercase: { kind: 'TRANSFORM', rule: 'text-transform: uppercase;' },
   spacing: { kind: 'SPACING', rule: 'letter-spacing: 0.06em;' },
+  'tablet-family': { kind: 'FAMILY', tablet: 'font-family: Georgia;' },
+  'tablet-size': { kind: 'SIZE', tablet: 'font-size: 15px;' },
   override: { kind: 'OVERRIDE', css: '\n  #ops-ws [style*="font-size"] { font-size: var(--fs-sm) !important; }\n' },
   important: { kind: 'IMPORTANT', rule: 'color: var(--ink) !important;' },
   token: { kind: 'TOKEN', token: ['--fs', '15px'] },
@@ -376,6 +380,12 @@ function mutate(files, name) {
   const target = C.rules.find((r) => !r.keyframes && !r.at && r !== tokenRule && !r.sel.split(',').every((s) => ALLOWED.exempt.test(s)));
   const ins = (file, off, text) => { out[file] = out[file].slice(0, off) + text + out[file].slice(off); };
   if (m.rule) { if (!target) throw new Error('no plain CSS rule to mutate'); ins(target.file, target.bodyOff, ' ' + m.rule + ' '); return { files: out, where: target.file + ':' + target.line + ' ' + target.sel }; }
+  if (m.tablet) {
+    const tr = C.rules.find((r) => r.file === '87e-ops-tablet-ui.js' && /#ops-tablet/.test(r.sel) && !r.at);
+    if (!tr) throw new Error('no #ops-tablet CSS rule to mutate');
+    ins(tr.file, tr.bodyOff, ' ' + m.tablet + ' ');
+    return { files: out, where: tr.file + ':' + tr.line + ' ' + tr.sel };
+  }
   if (m.css) { if (!target) throw new Error('no CSS literal to mutate'); ins(target.file, target.off, m.css); return { files: out, where: target.file + ':' + target.line + ' (new rule before it)' }; }
   if (m.append) { const f = target ? target.file : Object.keys(files)[0]; out[f] = out[f] + m.append; return { files: out, where: f + ' (end of file)' }; }
   if (m.token) {

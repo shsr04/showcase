@@ -177,7 +177,11 @@ window.__halcyonFile = "86a-ops-docs.js";
       if (ERROR_CODE.test(raw) && !O.diag.get(raw)) push({ kind: 'error', id: raw, key: 'err:' + raw, title: 'Definition unavailable', g: null }, null);
       else if (SECTION_REF.test(raw) || DOC_ID_LIKE.test(raw)) push({ kind: 'unavailable', id: raw, key: 'unavailable:' + raw, title: 'Reference unavailable' }, null);
     }
-    return res.slice(0, 80);
+    // Note: g4-1 a query equal to a registered error title or reporting device lists those error entries first; the terminal opens the first row.
+    const exactErr = (r) => r.kind === 'error' && r.g && [r.g.title, r.g.reporter].some((x) => x && String(x).trim().toLowerCase() === Q);
+    const lead = res.filter(exactErr);
+    const ranked = lead.length ? lead.concat(res.filter((r) => !exactErr(r))) : res;
+    return ranked.slice(0, 80);
   };
 
   // ------------------------------------------------------------ legacy body to blocks
@@ -318,9 +322,22 @@ window.__halcyonFile = "86a-ops-docs.js";
         if (b.t === 'p' && /\b(ERROR CODES|METHODS)\b/.test(b.text) && /^(ERROR CODES|METHODS)/.test(b.text)) issues.push('generic group heading text in ' + s.n);
       }
       const txt = bodyText(s.body);
-      if (/[─-╿]/.test(txt)) issues.push('box drawing in ' + s.n);
+      // Note: box, block and arrow-head glyphs in any authored block are ASCII art even when the page has no mono flag.
+      if (/[─-╿]/.test(txt) || /[─-◿✕]/.test(JSON.stringify(blocks))) issues.push('box drawing in ' + s.n);
     }
+    // Note: live-state claims in static prose (G5, RC16-g4b-2) are part of the audit of every canonical, service and drawing page.
+    if (d.canonical || d.kind === 'service' || d.kind === 'drawing') for (const x of D.liveClaims(d)) issues.push('live claim ' + x);
     return issues;
+  };
+  // Note: a static page may state design facts and dated records ("on D177"), never present state; each pattern is one way to say "now".
+  D.LIVE_CLAIM_PATTERNS = [/\bsince D\d+/i, /\bout of service since\b/i, /\bis filling\b/i, /\bstill in the queue\b/i, /\bcurrently\b/i, /\bat the moment\b/i, /\bright now\b/i, /\bat present\b/i, /\bnever started\b/i, /\bspare on order\b/i];
+  D.liveClaims = (d) => {
+    const hits = [];
+    for (const s of d.sections || []) {
+      const t = String(s.h || '') + '\n' + JSON.stringify(D.blocks(s));
+      for (const re of D.LIVE_CLAIM_PATTERNS) { const m = re.exec(t); if (m) hits.push('"' + m[0] + '" in ' + s.n); }
+    }
+    return hits;
   };
 
   H.addModule({

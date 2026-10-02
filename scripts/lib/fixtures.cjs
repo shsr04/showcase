@@ -68,17 +68,9 @@ exports.compare = (want, got) => {
   return diffs;
 };
 
-// Note: cross-process capture lock so two runs never capture the same cache at once; a stale lock (dead pid) is taken over.
+// Note: rm16-T4 cross-process capture lock through lib/lock.cjs: owner record {pid, token}, stale = owner dead, one reaper, release removes only the own lock.
 exports.lock = async (key, log) => {
   const d = exports.dir(key), f = path.join(d, 'capture.lock');
   fs.mkdirSync(d, { recursive: true });
-  for (let i = 0; ; i++) {
-    try { fs.writeFileSync(f, String(process.pid), { flag: 'wx' }); return () => { try { fs.unlinkSync(f); } catch (e) { /* Note: already gone. */ } }; } catch (e) { /* Note: lock held. */ }
-    let pid = 0; try { pid = +fs.readFileSync(f, 'utf8'); } catch (e) { continue; }
-    let alive = false; try { process.kill(pid, 0); alive = true; } catch (e) { alive = false; }
-    if (!alive) { try { fs.unlinkSync(f); } catch (e) { /* Note: raced. */ } continue; }
-    if (i % 20 === 0) log('fixture capture in progress by pid ' + pid + '; waiting');
-    if (i > 1200) throw new Error('fixture capture lock timed out');
-    await new Promise((r) => setTimeout(r, 500));
-  }
+  return require('./lock.cjs').acquire(f, { waitMs: 600000, pollMs: 500, onWait: (o) => log('fixture capture in progress by pid ' + (o && o.pid) + '; waiting') });
 };

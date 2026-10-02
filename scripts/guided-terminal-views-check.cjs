@@ -1,11 +1,8 @@
 'use strict';
 // Note: G20 view checks without a browser: Work chain order, Controls scope and Readings hierarchy rendered through the DOM stub (A62, A64, TM-1, TM-3a).
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const { createRenderer } = require('./lib/render-smoke.cjs');
-const JS = path.resolve(__dirname, '../public/endurance/js');
+const { withMutantDir, runMutant } = require('./lib/mutate.cjs');
 const MUT = process.env.TV_MUTANT || '';
 const pass = [];
 const ok = (cond, label, detail) => { assert.ok(cond, label + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail).slice(0, 400))); pass.push(label); };
@@ -18,22 +15,15 @@ const MUTANTS = {
   'readings-inverted': ['87-ops-ui.js', "D.layout(cl.nodes, cl.edges, order) :", "D.layout(cl.nodes, cl.edges, order).reverse() :"],
   'readings-empty-rows': ['87-ops-ui.js', "if (d && !readable(d) && !M.hasEdge.has(r.id)) { hidden++; return false; }", "if (false) { hidden++; return false; }"],
   'readings-expanded': ['87-ops-ui.js', "isOpen = !!open[gk] || !!sel.rdAll;", "isOpen = true;"],
+  'controls-no-beside': ['87-ops-ui.js', "else if (h.beside) beside.push(item); else if", "else if (false) beside.push(item); else if"],
+  'controls-beside-uncounted': ['87-ops-ui.js', "${grp.beside.length ? `; ${grp.beside.length} more stand", "${false ? `; ${grp.beside.length} more stand"],
+  'controls-beside-no-anchor': ['87-ops-ui.js', "beside: !!anchor && anchor === termId,", "beside: false,"],
+  'controls-no-beside-panel': ['87-ops-ui.js', "if (beside.length) panels.push(G.panel('Beside this terminal'", "if (false) panels.push(G.panel('Beside this terminal'"],
   'controls-no-hint': ['87-ops-ui.js', "const starts = bs.length ? 'starts ' +", "const starts = bs.length ? '' +"],
 };
-function sourceDir() {
-  if (!MUT) return undefined;
-  const m = MUTANTS[MUT];
-  assert.ok(m, 'unknown mutant ' + MUT);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-mut-'));
-  for (const f of fs.readdirSync(JS)) fs.copyFileSync(path.join(JS, f), path.join(dir, f));
-  const txt = fs.readFileSync(path.join(dir, m[0]), 'utf8');
-  assert.ok(txt.includes(m[1]), 'mutant anchor missing: ' + MUT);
-  fs.writeFileSync(path.join(dir, m[0]), txt.replace(m[1], m[2]));
-  return dir;
-}
 const leads = (root) => root.querySelectorAll('.og-row').map((r) => (r.children[0] ? r.children[0].textContent : ''));
-(async () => {
-  const R = await createRenderer({ directory: sourceDir() });
+async function run(directory) {
+  const R = await createRenderer({ directory });
   try {
     // ---- Work chain: trigger, run, work order, effect from top to bottom (A64, G20.2).
     await R.w.jump(301);
@@ -111,6 +101,44 @@ const leads = (root) => root.querySelectorAll('.og-row').map((r) => (r.children[
     ok(edgeChecks > 100, 'dependency order was verified on real edges', edgeChecks);
     // ---- no empty panels anywhere in the views rendered above (A62).
     for (const [n, root] of [['work', work], ['controls', ctl]]) ok(root.querySelectorAll('.og-pn').every((p) => p.querySelectorAll('.og-row').length >= 2 || p.querySelectorAll('[data-item]').length || p.children.length > 1), 'no empty panel in ' + n);
-    console.log(`guided-terminal-views-check OK: ${pass.length} assertions${MUT ? ' (mutant ' + MUT + ' NOT detected)' : ''}`);
+    // ---- Controls beside a terminal are listed and counted at that terminal, held or not (RC16-stillsjudge-7, A64, G20.4).
+    // Note: data rule over every terminal with a Controls view: a control anchored at the terminal is never counted as zero or left in the collapsed reference.
+    let besideChecks = 0, besideOnly = 0;
+    // Note: one registry read for all terminals (controlRecord is slow).
+    const reg = R.ev(`const K = H.ops.consoles; return K.controls().map((c) => { const r = K.controlRecord(c.id); const i = H.ops.progui.controlInfo(c.id); return { id: c.id, progTerms: r ? r.progTerms : [], anchor: i && i.anchor }; });`);
+    for (const t of R.terminals()) {
+      if (!R.views(t.id).includes('controls')) continue;
+      const anch0 = reg.map((x) => ({ id: x.id, held: x.progTerms.includes(t.id), anchor: x.anchor }));
+      const heldAll = anch0.filter((x) => x.held).length;
+      const anch = anch0.filter((x) => x.anchor === t.id);
+      // Note: rendering is slow, so only the first three terminals with beside-only controls are rendered (ops.main, ops.alt, computers).
+      if (!anch.some((x) => !x.held) || besideOnly >= 3) continue;
+      const root = R.render(t.id, 'controls');
+      const scope = root.querySelectorAll('.og-row.full').map((n) => n.textContent).find((x) => /held at this terminal/.test(x)) || '';
+      const nHeld = heldAll, nBeside = anch.filter((x) => !x.held).length;
+      const m = /^(\d+) controls? start programs held at this terminal/.exec(scope);
+      ok(m && Number(m[1]) === nHeld, 'scope note counts the controls held at ' + t.id, [scope, nHeld]);
+      if (nBeside) {
+        besideOnly++;
+        const mb = /(\d+) (?:more )?(?:controls? )?stands? beside this terminal/.exec(scope);
+        ok(mb && Number(mb[1]) === nBeside, 'scope note counts the controls standing beside ' + t.id, [scope, nBeside]);
+        const pn = root.querySelectorAll('.og-pn').find((p) => p.children[0] && p.children[0].textContent === 'Beside this terminal');
+        ok(pn, 'a Beside this terminal group exists at ' + t.id);
+        const ids = new Set(pn.querySelectorAll('[data-item]').map((e) => (e.getAttribute('data-k') || '').replace(/^ctl:/, '')));
+        for (const x of anch.filter((y) => !y.held)) { besideChecks++; ok(ids.has(x.id), 'control ' + x.id + ' stands in the Beside group of ' + t.id, [...ids].slice(0, 6)); }
+      }
+    }
+    ok(besideOnly >= 2 && besideChecks >= 8, 'beside-only controls were verified on real terminals (ops.main among them)', [besideOnly, besideChecks]);
+    console.log(`guided-terminal-views-check OK: ${pass.length} assertions`);
   } finally { R.close(); }
-})().then(() => process.exit(0), (e) => { console.error('guided-terminal-views-check FAILED' + (MUT ? ' [mutant ' + MUT + ']' : '') + '\n - ' + (e && e.message || e)); process.exit(1); });
+}
+(async () => {
+  if (MUT) {
+    await runMutant(MUT, Object.keys(MUTANTS), async () => {
+      try { await withMutantDir({ edits: [MUTANTS[MUT]], prefix: 'tv-mut' }, run); } catch (e) { if (e && e.code === 'ERR_ASSERTION') return { failed: 1, detail: e.message }; throw e; }
+      return { failed: 0 };
+    });
+    return;
+  }
+  await run();
+})().then(() => process.exit(0), (e) => { console.error('guided-terminal-views-check FAILED\n - ' + (e && e.message || e)); process.exit(1); });

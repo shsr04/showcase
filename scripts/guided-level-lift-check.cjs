@@ -3,13 +3,14 @@
 // Evidence class: Simulation verified (Node, candidate worker files via scripts/lib/simulation.cjs; the plant is driven through its own API and the installed programs).
 // Run: node scripts/guided-level-lift-check.cjs            (suite on the candidate files, then the mutants must FAIL)
 //      node scripts/guided-level-lift-check.cjs --no-mutants
+//      node scripts/guided-level-lift-check.cjs --mutant <name text>   (only the ride mutants whose name contains the text, no candidate suite)
 //      node scripts/guided-level-lift-check.cjs --baseline-only   (fast: former-lift baseline vs commit BASE_COMMIT plus its two mutants)
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const cp = require('node:child_process');
 const { createSimulation } = require('./lib/simulation.cjs');
+const { mutantDir, withMutantDir, MutantAnchorError } = require('./lib/mutate.cjs');
 
 const REAL = path.resolve(__dirname, '../public/endurance/js');
 const ROWS = [
@@ -256,7 +257,7 @@ async function suite(dir, label, quiet, opts = {}) {
       // Note: an older save knows only the first eight machines; it must load and leave the level lifts at their defaults.
       let threw = null;
       try { ev(`H.opsBind.lift.load({ v: 2, machines: ${JSON.stringify(snap.slice(0, 8).map((q) => Object.assign({}, q, { cmd: q.cmd })))}, pending: [] })`); } catch (e) { threw = String(e); }
-      ok('old save (eight machines, no level lifts) loads without error; level lifts keep their state', threw === null && ev('H.opsBind.lifts.length') === 13, threw);
+      ok('old save (eight machines, no level lifts): the lift part alone loads without error and level lifts keep their state (the real restore with the programs is guided-legacy-restore-check.cjs, RC16-save-4)', threw === null && ev('H.opsBind.lifts.length') === 13, threw);
     }
     return S.results;
   } finally { for (const s of sims) s.close(); }
@@ -288,31 +289,35 @@ function namespaceDiff(nsOld, dir) {
   return nsOld.values.filter(([k, v]) => JSON.stringify(H.C[k]) !== JSON.stringify(v)).map(([k, v]) => k + ': old ' + JSON.stringify(v) + ' tree ' + JSON.stringify(H.C[k]));
 }
 
+// Note: rm16-W2 every git call is bounded; a hung git is a FAIL of the baseline, not a hang.
+const gitOut = (args) => cp.execFileSync('git', args, { maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 });
+
 // Note: baseline equivalence: spoke, central and pod programs, equipment and controls must be byte-identical to the pre-level-lift commit BASE_COMMIT.
 // Note: a failed git lookup or a baseline that already contains the level lifts is a FAIL, never a skip.
 async function baseline(dirNew, quiet, baseRef = BASE_COMMIT) {
   const R = [];
   const ok = (name, cond, detail) => { R.push({ name, pass: !!cond, detail }); if (!quiet) console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); };
-  let dirOld = null, nsOld = null;
+  let base = null, dirOld = null, nsOld = null;
   try {
-    dirOld = fs.mkdtempSync(path.join(os.tmpdir(), 'level-lift-base-'));
-    fs.cpSync(REAL, dirOld, { recursive: true });
+    // Note: rm16-D1/D2 the old-tree copy comes from lib/mutate.cjs (no edits) and is removed in every path.
+    base = mutantDir({ prefix: 'level-lift-base' });
+    dirOld = base.dir;
     const repo = path.resolve(__dirname, '..');
-    const top = cp.execFileSync('git', ['-C', repo, 'rev-parse', '--show-toplevel']).toString().trim();
+    const top = gitOut(['-C', repo, 'rev-parse', '--show-toplevel']).toString().trim();
     const texts = {};
     // Note: only 89-ops-bind.js is taken from the old commit; the old 00-namespace.js lacks C.BELT (86-ops-content reads it at load), so the current namespace stays.
     for (const f of ['89-ops-bind.js']) {
       const rel = path.relative(top, path.join(REAL, f));
-      texts[f] = cp.execFileSync('git', ['-C', repo, 'show', baseRef + ':' + rel], { maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] });
+      texts[f] = gitOut(['-C', repo, 'show', baseRef + ':' + rel]);
       fs.writeFileSync(path.join(dirOld, f), texts[f]);
     }
     const old = texts['89-ops-bind.js'].toString(), cur = fs.readFileSync(path.join(REAL, '89-ops-bind.js'), 'utf8');
     ok(`baseline source (${baseRef}) predates the level lifts and differs from the tree`, !LEVEL_KIND.test(old) && old !== cur, { hasLevel: LEVEL_KIND.test(old), same: old === cur });
-    const nsText = cp.execFileSync('git', ['-C', repo, 'show', baseRef + ':' + path.relative(top, path.join(REAL, '00-namespace.js'))], { maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+    const nsText = gitOut(['-C', repo, 'show', baseRef + ':' + path.relative(top, path.join(REAL, '00-namespace.js'))]).toString();
     nsOld = formerLiftConstants(nsText);
     ok(`baseline namespace (${baseRef}) predates C.LEVEL_LIFTS and yields the former lift constants (${nsOld.names.length} keys, need >= 12)`, nsOld.names.length >= 12 && !/\bLEVEL_LIFTS\b/.test(nsText), nsOld.names);
-  } catch (e) { ok(`baseline source ${baseRef} available from git (git show failed: ${String(e.message || e).split('\n')[0]})`, false, null); if (dirOld) fs.rmSync(dirOld, { recursive: true, force: true }); return R; }
-  if (R.some((r) => !r.pass)) { fs.rmSync(dirOld, { recursive: true, force: true }); return R; }
+  } catch (e) { ok(`baseline source ${baseRef} available from git (git show failed: ${String(e.message || e).split('\n')[0]})`, false, null); if (base) base.cleanup(); return R; }
+  if (R.some((r) => !r.pass)) { base.cleanup(); return R; }
   const dump = async (dir) => {
     const sim = createSimulation({ seed: 731, directory: dir });
     try {
@@ -338,7 +343,7 @@ async function baseline(dirNew, quiet, baseRef = BASE_COMMIT) {
     const diff = namespaceDiff(nsOld, dirNew);
     ok(`baseline: ${nsOld.values.length} namespace constants of the former lifts (CLIFT_*, SPOKE_LIFT, CAB_*, GARDEN_RHO0) equal the old commit's text`, !diff.length, diff);
     ok(`baseline: C.LEVEL_LIFTS rows are additive (${b.levelRows.length} rows, none among the former lift constants)`, b.levelRows.length === 5 && !nsOld.names.some((k) => /LEVEL/.test(k)), b.levelRows);
-  } finally { fs.rmSync(dirOld, { recursive: true, force: true }); }
+  } finally { base.cleanup(); }
   return R;
 }
 
@@ -350,17 +355,8 @@ const MUTANTS = [
   { name: 'controls: cab.button_level not registered', file: '89-ops-bind.js', edits: [["add('cab.button_level',", "void ('cab.button_level',"]] },
   { name: 'programs: level motion program keeps the garden target (wrong far stop)', file: '89-ops-bind.js', edits: [["far = pod ? 'cupola' : level ? 'level' : 'garden';", "far = pod ? 'cupola' : 'garden';"]] },
 ];
-function mutantDir(mu) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'level-lift-mutant-'));
-  fs.cpSync(REAL, dir, { recursive: true });
-  let text = fs.readFileSync(path.join(dir, mu.file), 'utf8');
-  for (const [from, to] of mu.edits) {
-    if (!text.includes(from)) throw new Error('mutant edit not found: ' + from);
-    text = text.replace(from, to);
-  }
-  fs.writeFileSync(path.join(dir, mu.file), text);
-  return dir;
-}
+// Note: rm16-D1 one unique-anchor edit list per mutant, applied by lib/mutate.cjs (a stale or duplicate anchor throws before a directory exists).
+const mutDirOpts = (mu) => ({ prefix: 'level-lift-mutant', edits: mu.edits.map(([from, to]) => [mu.file, from, to]) });
 
 // Note: baseline mutants: HEAD (already contains the level lifts, i.e. a tree-versus-tree baseline) and an unreachable commit must both FAIL the baseline.
 async function baselineMutants() {
@@ -370,19 +366,14 @@ async function baselineMutants() {
     console.log((f.length ? 'PASS ' : 'FAIL ') + `mutant killed: ${name} (${f.length} check(s) failed${f[0] ? ', e.g. "' + f[0].name + '"' : ''})`);
     if (!f.length) bad++;
   }
-  const nsOldMut = formerLiftConstants(cp.execFileSync('git', ['-C', path.resolve(__dirname, '..'), 'show', BASE_COMMIT + ':public/endurance/js/00-namespace.js'], { maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] }).toString());
+  const nsOldMut = formerLiftConstants(gitOut(['-C', path.resolve(__dirname, '..'), 'show', BASE_COMMIT + ':public/endurance/js/00-namespace.js']).toString());
   // Note: namespace mutants: one changed former-lift constant in the tree must fail the namespace comparison itself (not only a derived check).
   for (const [name, from, to] of [['SPOKE_LIFT.vmax 20 -> 21', 'SPOKE_LIFT: { vmax: 20,', 'SPOKE_LIFT: { vmax: 21,'], ['CLIFT_RIDE.vmax 8 -> 9', 'CLIFT_RIDE: { vmax: 8,', 'CLIFT_RIDE: { vmax: 9,'], ['CLIFT_OFFSET 16 -> 17 (derived chord moves)', 'CLIFT_OFFSET: 16,', 'CLIFT_OFFSET: 17,'], ['C.CLIFT_HALF derivation changed', 'C.CLIFT_HALF = Math.sqrt(', 'C.CLIFT_HALF = 1 + Math.sqrt(']]) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'level-lift-nsmut-'));
     try {
-      fs.cpSync(REAL, dir, { recursive: true });
-      const nsFile = path.join(dir, '00-namespace.js'), t = fs.readFileSync(nsFile, 'utf8');
-      if (!t.includes(from)) throw new Error('namespace mutant edit not found: ' + from);
-      fs.writeFileSync(nsFile, t.replace(from, to));
-      const diff = namespaceDiff(nsOldMut, dir);
+      const diff = await withMutantDir({ prefix: 'level-lift-nsmut', edits: [['00-namespace.js', from, to]] }, (dir) => namespaceDiff(nsOldMut, dir));
       console.log((diff.length ? 'PASS ' : 'FAIL ') + `mutant killed: namespace ${name} (${diff.length ? 'namespace comparison reports ' + diff[0] : 'namespace comparison did not fail'})`);
       if (!diff.length) bad++;
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    } catch (e) { console.log('FAIL namespace mutant ' + name + ' is broken, not killed: ' + String(e.message).split('\n')[0]); bad++; }
   }
   return bad;
 }
@@ -395,7 +386,8 @@ async function main() {
     return;
   }
   const t0 = Date.now();
-  const res = (await suite(REAL, 'candidate', false)).concat(await baseline(REAL, false));
+  const targeted = process.argv.includes('--mutant'); // Note: targeted mutant run: no candidate suite.
+  const res = targeted ? [] : (await suite(REAL, 'candidate', false)).concat(await baseline(REAL, false));
   const fails = res.filter((r) => !r.pass);
   console.log(`candidate: ${res.length - fails.length}/${res.length} pass (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
   const sections = {};
@@ -403,17 +395,22 @@ async function main() {
   console.log('checks by section: ' + JSON.stringify(sections));
   let bad = fails.length;
   if (withMutants) {
-    for (const mu of MUTANTS) {
-      const dir = mutantDir(mu);
+    // Note: --mutant <text> runs only the ride mutants whose name contains the text (targeted RED/GREEN); no match is a FAIL.
+    const only = process.argv.includes('--mutant') ? process.argv[process.argv.indexOf('--mutant') + 1] : null;
+    const picked = MUTANTS.filter((mu) => !only || mu.name.includes(only));
+    if (!picked.length) { console.log('FAIL --mutant ' + only + ' matches no mutant'); bad++; }
+    for (const mu of picked) {
       try {
-        const r = await suite(dir, mu.name, true).catch((e) => [{ name: e.killedBy || 'suite threw: ' + String(e).split('\n')[0], pass: false }]);
-        const f = r.filter((x) => !x.pass);
+        // Note: only a failed check (killedBy) is a kill; an anchor error or a crash of the suite is a broken mutant, counted as FAIL.
+        const f = await withMutantDir(mutDirOpts(mu), async (dir) => {
+          try { return (await suite(dir, mu.name, true)).filter((x) => !x.pass); } catch (e) { if (e.killedBy) return [{ name: e.killedBy, pass: false }]; throw e; }
+        });
         console.log((f.length ? 'PASS ' : 'FAIL ') + `mutant killed: ${mu.name} (${f.length} check(s) failed, e.g. "${f[0] ? f[0].name : '-'}")`);
         if (!f.length) bad++;
-      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      } catch (e) { console.log('FAIL mutant is broken, not killed: ' + mu.name + ' :: ' + String(e instanceof MutantAnchorError ? e.message : e.stack).split('\n').slice(0, 2).join(' | ')); bad++; }
     }
   }
-  if (withMutants) bad += await baselineMutants();
+  if (withMutants && !process.argv.includes('--mutant')) bad += await baselineMutants();
   if (bad) { console.error(bad + ' problem(s)'); process.exitCode = 1; } else console.log('level lift checks passed' + (withMutants ? ' (all mutants killed)' : ''));
 }
 main().catch((e) => { console.error(e.stack); process.exitCode = 1; });

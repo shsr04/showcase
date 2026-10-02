@@ -8,9 +8,11 @@
 //   --fast  run only the entries marked `fast: true` in the manifest (the explicit quick set, no long simulations; never chosen by a cost threshold)
 //   --only  run only the listed ids (comma separated, implies the opt-in ones if named)
 //   --stop  stop at the first failure
-//   --lock DIR  take the directory lock DIR (mkdir) around every single run and release it between runs, so several agents can share one machine
+//   --lock FILE  take the owner-record lock FILE (scripts/lib/lock.cjs) around every single run and release it between runs, so several agents can share one machine
 // Note: an entry with expect 'fail' is a mutant run: it passes only on exit status exactly 1 (checks exit 1 on a failed assertion, 2 on a crash); a signal, spawn error, timeout, other status or crash text in the output is FAIL.
-// Note: every run has a timeout (entry `timeout` or 4 x cost, at least 60 s; GUIDED_ALL_TIMEOUT_SCALE multiplies it); a stale lock directory (older than 15 min) is taken over, a lock wait over 45 min fails the entry.
+// Note: every run has a timeout (entry `timeout`, or the larger of 60 s, 4 x cost and budget + 30 s; GUIDED_ALL_TIMEOUT_SCALE multiplies it); at the timeout the whole process group gets SIGTERM, 5 s later SIGKILL.
+// Note: the child gets GUIDED_DEADLINE_S = timeout - 10 s; a script with its own wall-time budget (manifest `budget`) must stop and exit 3 with a message before that deadline (rm16-W1), never be killed silently.
+// Note: a lock is stale only when its owner pid is dead (a live long run is never taken over); a lock wait over 45 min fails the entry.
 // Note: costs live in this manifest; the README timing column must equal them (checked by guided-docs-check.cjs F-docs-7).
 // Note: a guided-*.cjs file that is neither in the manifest nor in EXCLUDED fails the run, so a new check cannot be forgotten.
 // Note: logs of each run go to $GUIDED_ALL_LOG_DIR (default os.tmpdir()/guided-all-checks), never into scripts/.
@@ -23,6 +25,8 @@ const DIR = __dirname;
 // Note: cost = seconds of one measured wall-clock run (WSL2, shared machine; the only cost source); null = never measured. fast = member of the quick set. env = extra environment of the run.
 const MANIFEST = [
   { id: 'exploration', file: 'guided-exploration-check.cjs', cost: 0.3, cls: 'static/source', fast: true },
+  { id: 'exploration-mutant-inline-script', file: 'guided-exploration-check.cjs', args: ['--mutate=inline-script'], expect: 'fail', cost: 0.3, cls: 'static/source (mutant: inline-script)' },
+  { id: 'exploration-mutant-manifest-order', file: 'guided-exploration-check.cjs', args: ['--mutate=manifest-order'], expect: 'fail', cost: 0.3, cls: 'static/source (mutant: manifest-order)' },
   { id: 'change-selection', file: 'guided-change-selection-check.cjs', cost: 0.5, cls: 'static/source', fast: true },
   { id: 'change-selection-mutant-drop', file: 'guided-change-selection-check.cjs', args: ['--mutate=drop'], expect: 'fail', cost: 1, cls: 'static/source (mutant: drop)' },
   { id: 'change-selection-mutant-empty', file: 'guided-change-selection-check.cjs', args: ['--mutate=empty'], expect: 'fail', cost: 1, cls: 'static/source (mutant: empty)' },
@@ -38,23 +42,43 @@ const MANIFEST = [
   { id: 'typography-mutant-italic', file: 'guided-typography-check.cjs', args: ['--mutate=italic'], expect: 'fail', cost: 1, cls: 'static/source (mutant)', fast: true },
   { id: 'typography-mutant-uppercase', file: 'guided-typography-check.cjs', args: ['--mutate=uppercase'], expect: 'fail', cost: 1, cls: 'static/source (mutant)', fast: true },
   { id: 'typography-mutant-override', file: 'guided-typography-check.cjs', args: ['--mutate=override'], expect: 'fail', cost: 1, cls: 'static/source (mutant)', fast: true },
-  { id: 'terminal-views', file: 'guided-terminal-views-check.cjs', cost: 8, cls: 'candidate-simulation (stub DOM render)' },
+  { id: 'typography-mutant-tablet-family', file: 'guided-typography-check.cjs', args: ['--mutate=tablet-family'], expect: 'fail', cost: 1, cls: 'static/source (mutant)' },
+  { id: 'typography-mutant-tablet-size', file: 'guided-typography-check.cjs', args: ['--mutate=tablet-size'], expect: 'fail', cost: 1, cls: 'static/source (mutant)' },
+  { id: 'terminal-views', file: 'guided-terminal-views-check.cjs', cost: 20, cls: 'candidate-simulation (stub DOM render)' },
   { id: 'terminal-views-mutant-work-effect-first', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'work-effect-first' }, expect: 'fail', cost: 8, cls: 'candidate-simulation (mutant)' },
   { id: 'terminal-views-mutant-controls-no-scope', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'controls-no-scope' }, expect: 'fail', cost: 8, cls: 'candidate-simulation (mutant)' },
   { id: 'terminal-views-mutant-controls-expanded', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'controls-expanded' }, expect: 'fail', cost: 8, cls: 'candidate-simulation (mutant)' },
+  { id: 'terminal-views-mutant-controls-no-beside', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'controls-no-beside' }, expect: 'fail', cost: 20, cls: 'candidate-simulation (mutant)' },
+  { id: 'terminal-views-mutant-controls-beside-uncounted', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'controls-beside-uncounted' }, expect: 'fail', cost: 20, cls: 'candidate-simulation (mutant)' },
+  { id: 'terminal-views-mutant-controls-beside-no-anchor', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'controls-beside-no-anchor' }, expect: 'fail', cost: 20, cls: 'candidate-simulation (mutant)' },
+  { id: 'terminal-views-mutant-controls-no-beside-panel', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'controls-no-beside-panel' }, expect: 'fail', cost: 20, cls: 'candidate-simulation (mutant)' },
   { id: 'terminal-views-mutant-controls-no-hint', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'controls-no-hint' }, expect: 'fail', cost: 8, cls: 'candidate-simulation (mutant)' },
   { id: 'terminal-views-mutant-readings-flat', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'readings-flat' }, expect: 'fail', cost: 8, cls: 'candidate-simulation (mutant)' },
   { id: 'terminal-views-mutant-readings-inverted', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'readings-inverted' }, expect: 'fail', cost: 8, cls: 'candidate-simulation (mutant)' },
   { id: 'terminal-views-mutant-readings-empty-rows', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'readings-empty-rows' }, expect: 'fail', cost: 8, cls: 'candidate-simulation (mutant)' },
   { id: 'terminal-views-mutant-readings-expanded', file: 'guided-terminal-views-check.cjs', env: { TV_MUTANT: 'readings-expanded' }, expect: 'fail', cost: 8, cls: 'candidate-simulation (mutant)' },
+  { id: 'render-rate', file: 'guided-render-rate-check.cjs', cost: 12, cls: 'candidate-simulation (stub DOM, fake worker)' },
+  { id: 'render-rate-mutant-ungated-completion', file: 'guided-render-rate-check.cjs', env: { RR_MUTANT: 'ungated-completion' }, expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
+  { id: 'render-rate-mutant-full-completion', file: 'guided-render-rate-check.cjs', env: { RR_MUTANT: 'full-completion' }, expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
+  { id: 'render-rate-mutant-never-render', file: 'guided-render-rate-check.cjs', env: { RR_MUTANT: 'never-render' }, expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
   { id: 'programs-grid', file: 'guided-programs-grid-check.cjs', cost: 19, cls: 'candidate-simulation (stub DOM render)' },
   { id: 'programs-grid-mutant-chain', file: 'guided-programs-grid-check.cjs', env: { PGGRID_MUTANT: 'chain' }, expect: 'fail', cost: 19, cls: 'candidate-simulation (mutant)' },
   { id: 'programs-grid-mutant-saveabove', file: 'guided-programs-grid-check.cjs', env: { PGGRID_MUTANT: 'saveabove' }, expect: 'fail', cost: 19, cls: 'candidate-simulation (mutant)' },
   { id: 'programs-grid-mutant-table', file: 'guided-programs-grid-check.cjs', env: { PGGRID_MUTANT: 'table' }, expect: 'fail', cost: 19, cls: 'candidate-simulation (mutant)' },
+  { id: 'grid-layout', file: 'guided-grid-layout-check.cjs', cost: 12, cls: 'candidate-simulation (stub DOM render, grid CSS model)' },
+  { id: 'grid-layout-mutant-state-narrow', file: 'guided-grid-layout-check.cjs', args: ['--mutate=state-narrow'], expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
+  { id: 'grid-layout-mutant-lead-reserved', file: 'guided-grid-layout-check.cjs', args: ['--mutate=lead-reserved'], expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
+  { id: 'grid-layout-mutant-lead-shown', file: 'guided-grid-layout-check.cjs', args: ['--mutate=lead-shown'], expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
+  { id: 'grid-layout-mutant-blank-space', file: 'guided-grid-layout-check.cjs', args: ['--mutate=blank-space'], expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
+  { id: 'grid-layout-mutant-plural', file: 'guided-grid-layout-check.cjs', args: ['--mutate=plural'], expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
+  { id: 'grid-layout-mutant-hyphen-break', file: 'guided-grid-layout-check.cjs', args: ['--mutate=hyphen-break'], expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
+  { id: 'grid-layout-mutant-legend-arrow', file: 'guided-grid-layout-check.cjs', args: ['--mutate=legend-arrow'], expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
+  { id: 'grid-layout-mutant-tablet-lead', file: 'guided-grid-layout-check.cjs', args: ['--mutate=tablet-lead'], expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
+  { id: 'grid-layout-mutant-tablet-plural', file: 'guided-grid-layout-check.cjs', args: ['--mutate=tablet-plural'], expect: 'fail', cost: 12, cls: 'candidate-simulation (mutant)' },
   { id: 'docs-grid', file: 'guided-docs-grid-check.cjs', cost: 3, cls: 'candidate-simulation (stub DOM render)', fast: true },
-  { id: 'docs-grid-mutant-inline', file: 'guided-docs-grid-check.cjs', env: { DOCGRID_MUTANT: 'inline' }, expect: 'fail', cost: 3, cls: 'candidate-simulation (mutant)' },
-  { id: 'docs-grid-mutant-empty', file: 'guided-docs-grid-check.cjs', env: { DOCGRID_MUTANT: 'empty' }, expect: 'fail', cost: 3, cls: 'candidate-simulation (mutant)' },
-  { id: 'docs-grid-mutant-expanded', file: 'guided-docs-grid-check.cjs', env: { DOCGRID_MUTANT: 'expanded' }, expect: 'fail', cost: 3, cls: 'candidate-simulation (mutant)' },
+  { id: 'docs-grid-mutant-inline', file: 'guided-docs-grid-check.cjs', env: { DOCGRID_MUTANT: 'inline' }, expect: 'fail', cost: 3, cls: 'candidate-simulation (mutant)', fast: true },
+  { id: 'docs-grid-mutant-empty', file: 'guided-docs-grid-check.cjs', env: { DOCGRID_MUTANT: 'empty' }, expect: 'fail', cost: 3, cls: 'candidate-simulation (mutant)', fast: true },
+  { id: 'docs-grid-mutant-expanded', file: 'guided-docs-grid-check.cjs', env: { DOCGRID_MUTANT: 'expanded' }, expect: 'fail', cost: 3, cls: 'candidate-simulation (mutant)', fast: true },
   { id: 'deps', file: 'guided-deps-check.cjs', cost: 1, cls: 'candidate-simulation', fast: true },
   { id: 'deps-mutant-shortest', file: 'guided-deps-check.cjs', env: { DEPS_MUTANT: 'shortest' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)', fast: true },
   { id: 'deps-mutant-idsort', file: 'guided-deps-check.cjs', env: { DEPS_MUTANT: 'idsort' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)', fast: true },
@@ -66,30 +90,56 @@ const MANIFEST = [
   { id: 'opening', file: 'guided-opening-check.cjs', cost: 3, cls: 'candidate-simulation', fast: true },
   { id: 'control-feedback', file: 'guided-control-feedback-check.cjs', cost: 3, cls: 'candidate-simulation', fast: true },
   { id: 'tablet', file: 'guided-tablet-check.cjs', cost: 4, cls: 'candidate-simulation (C-034 tablet model and UI smoke)', fast: true },
-  { id: 'tablet-mutants', file: 'guided-tablet-check.cjs', args: ['--mutate=all'], cost: 13, cls: 'candidate-simulation (24 mutants, one per guard; exit 0 only when every one is killed)' },
+  { id: 'tablet-mutants', file: 'guided-tablet-check.cjs', args: ['--mutate=all'], cost: 13, cls: 'candidate-simulation (27 mutants, one per guard; exit 0 only when every one is killed)' },
   { id: 'docs', file: 'guided-docs-check.cjs', cost: 0.5, cls: 'candidate-simulation', fast: true },
-  { id: 'worker-views', file: 'guided-worker-views-check.cjs', cost: 16, cls: 'candidate-simulation', fast: true },
+  { id: 'worker-views', file: 'guided-worker-views-check.cjs', cost: 8, cls: 'candidate-simulation', fast: true },
+  { id: 'worker-views-push-rates', file: 'guided-worker-views-check.cjs', args: ['--push-rates'], cost: 2, cls: 'candidate-simulation (E-033 gate push rates, measured 2 s)' },
   { id: 'programming-ui', file: 'guided-programming-ui-check.cjs', cost: 10, cls: 'candidate-simulation' },
-  { id: 'lang-scale', file: 'guided-lang-scale-check.cjs', cost: 1, cls: 'candidate-simulation' },
-  { id: 'lang-scale-mutant-lang', file: 'guided-lang-scale-check.cjs', env: { LANGSCALE_MUTANT: 'lang' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)' },
-  { id: 'lang-scale-mutant-bus', file: 'guided-lang-scale-check.cjs', env: { LANGSCALE_MUTANT: 'bus' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)' },
-  { id: 'lang-scale-mutant-all', file: 'guided-lang-scale-check.cjs', env: { LANGSCALE_MUTANT: '1' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)' },
+  { id: 'lang-scale', file: 'guided-lang-scale-check.cjs', cost: 1, cls: 'candidate-simulation', fast: true },
+  { id: 'lang-scale-mutant-lang', file: 'guided-lang-scale-check.cjs', env: { LANGSCALE_MUTANT: 'lang' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)', fast: true },
+  { id: 'lang-scale-mutant-bus', file: 'guided-lang-scale-check.cjs', env: { LANGSCALE_MUTANT: 'bus' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)', fast: true },
+  { id: 'lang-scale-mutant-all', file: 'guided-lang-scale-check.cjs', env: { LANGSCALE_MUTANT: '1' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)', fast: true },
   { id: 'stores', file: 'guided-stores-check.cjs', cost: 4, cls: 'candidate-simulation', fast: true },
-  { id: 'thermal', file: 'guided-thermal-check.cjs', cost: 12, cls: 'candidate-simulation', fast: true },
-  { id: 'work', file: 'guided-work-check.cjs', cost: 11, cls: 'candidate-simulation', fast: true },
+  { id: 'entry-proof', file: 'guided-entry-proof-check.cjs', cost: 60, cls: 'candidate-simulation' },
+  { id: 'entry-proof-mutant-kit-check-off', file: 'guided-entry-proof-check.cjs', args: ['--mutate=kit-check-off'], expect: 'fail', cost: 60, cls: 'candidate-simulation (mutant)' },
+  { id: 'entry-proof-mutant-free-ignores-reservations', file: 'guided-entry-proof-check.cjs', args: ['--mutate=free-ignores-reservations'], expect: 'fail', cost: 60, cls: 'candidate-simulation (mutant)' },
+  { id: 'entry-proof-mutant-settle-proof-off', file: 'guided-entry-proof-check.cjs', args: ['--mutate=settle-proof-off'], expect: 'fail', cost: 60, cls: 'candidate-simulation (mutant)' },
+  { id: 'entry-proof-mutant-copy-proof-weak', file: 'guided-entry-proof-check.cjs', args: ['--mutate=copy-proof-weak'], expect: 'fail', cost: 60, cls: 'candidate-simulation (mutant)' },
+  { id: 'entry-proof-mutant-fab-proof-weak', file: 'guided-entry-proof-check.cjs', args: ['--mutate=fab-proof-weak'], expect: 'fail', cost: 60, cls: 'candidate-simulation (mutant)' },
+  { id: 'thermal', file: 'guided-thermal-check.cjs', cost: 18, cls: 'candidate-simulation', fast: true },
+  { id: 'work', file: 'guided-work-check.cjs', cost: 14.5, cls: 'candidate-simulation', fast: true },
+  { id: 'work-mutant-copy-refused', file: 'guided-work-check.cjs', env: { WORK_MUTANT: 'copy-refused', WORK_ONLY: 'categories' }, expect: 'fail', cost: 6, cls: 'candidate-simulation (mutant)' },
+  { id: 'work-mutant-chain-condition', file: 'guided-work-check.cjs', env: { WORK_MUTANT: 'chain-condition', WORK_ONLY: 'categories' }, expect: 'fail', cost: 6, cls: 'candidate-simulation (mutant)' },
+  { id: 'deps-mutant-waterlink', file: 'guided-deps-check.cjs', env: { DEPS_MUTANT: 'waterlink' }, expect: 'fail', cost: 1, cls: 'candidate-simulation (mutant)' },
+  { id: 'thermal-mutant-save-dispatch', file: 'guided-thermal-check.cjs', env: { THERMAL_MUTANT: 'save-dispatch' }, expect: 'fail', cost: 30, cls: 'candidate-simulation (mutant)' },
+  { id: 'thermal-mutant-restore-redispatch', file: 'guided-thermal-check.cjs', env: { THERMAL_MUTANT: 'restore-redispatch' }, expect: 'fail', cost: 30, cls: 'candidate-simulation (mutant)' },
+  { id: 'thermal-mutant-restore-stock', file: 'guided-thermal-check.cjs', env: { THERMAL_MUTANT: 'restore-stock' }, expect: 'fail', cost: 30, cls: 'candidate-simulation (mutant)' },
+  { id: 'thermal-mutant-timing-shift', file: 'guided-thermal-check.cjs', env: { THERMAL_MUTANT: 'timing-shift' }, expect: 'fail', cost: 30, cls: 'candidate-simulation (mutant)' },
+  { id: 'thermal-mutant-a-link-exposed', file: 'guided-thermal-check.cjs', env: { THERMAL_MUTANT: 'a-link-exposed' }, expect: 'fail', cost: 30, cls: 'candidate-simulation (mutant)' },
   { id: 'supply-cause', file: 'guided-supply-cause-check.cjs', cost: 3, cls: 'candidate-simulation', fast: true },
   { id: 'level-lift-views', file: 'guided-level-lift-views-check.cjs', cost: 1, cls: 'candidate-simulation', fast: true },
   { id: 'level-lift', file: 'guided-level-lift-check.cjs', cost: 61, cls: 'candidate-simulation' },
   { id: 'level-lift-baseline', file: 'guided-level-lift-check.cjs', args: ['--baseline-only'], cost: 2, cls: 'candidate-simulation (C-033 baseline equivalence, with its mutants)', fast: true },
-  { id: 'level-lift-walk', file: 'guided-level-lift-walk-check.cjs', cost: 39, cls: 'geometry/grid proof' },
-  { id: 'level-lift-walk-mutant-hole', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=hole'], expect: 'fail', cost: 22, cls: 'geometry/grid proof (mutant)' },
-  { id: 'level-lift-walk-mutant-opendoor', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=opendoor'], expect: 'fail', cost: 9, cls: 'geometry/grid proof (mutant)' },
-  { id: 'level-lift-walk-mutant-norestore', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=norestore'], expect: 'fail', cost: 30, cls: 'geometry/grid proof (mutant)' },
-  { id: 'level-lift-walk-mutant-nocall', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=nocall'], expect: 'fail', cost: 18, cls: 'geometry/grid proof (mutant)' },
-  { id: 'level-lift-walk-mutant-nolabels', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=nolabels'], expect: 'fail', cost: 8, cls: 'geometry/grid proof (mutant)' },
-  { id: 'level-lift-walk-mutant-oldground', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=oldground'], expect: 'fail', cost: 38, cls: 'geometry/grid proof (mutant)' },
+  { id: 'legacy-restore', file: 'guided-legacy-restore-check.cjs', cost: 30, cls: 'candidate-simulation (C-025/C-031/C-033 older save restored through the real boot path, class pass over every installer)' },
+  { id: 'legacy-restore-mutant-noreinstall', file: 'guided-legacy-restore-check.cjs', args: ['--mutant=noreinstall'], expect: 'fail', cost: 30, cls: 'candidate-simulation (mutant: no reinstall on restore)' },
+  { id: 'legacy-restore-mutant-overwrite', file: 'guided-legacy-restore-check.cjs', args: ['--mutant=overwrite'], expect: 'fail', cost: 30, cls: 'candidate-simulation (mutant: reinstall replaces the player revision)' },
+  { id: 'legacy-restore-mutant-latelost', file: 'guided-legacy-restore-check.cjs', args: ['--mutant=latelost'], expect: 'fail', cost: 30, cls: 'candidate-simulation (mutant: reinstalled belt programs not late)' },
+  { id: 'legacy-restore-mutant-nocarry', file: 'guided-legacy-restore-check.cjs', args: ['--mutant=nocarry'], expect: 'fail', cost: 30, cls: 'candidate-simulation (mutant: late flag not carried over on restore)' },
+  { id: 'level-lift-walk', file: 'guided-level-lift-walk-check.cjs', cost: 39, budget: 170, cls: 'geometry/grid proof' },
+  { id: 'level-lift-walk-mutant-hole', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=hole'], expect: 'fail', cost: 22, budget: 90, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk-mutant-opendoor', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=opendoor'], expect: 'fail', cost: 9, budget: 90, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk-mutant-norestore', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=norestore'], expect: 'fail', cost: 30, budget: 90, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk-mutant-nocall', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=nocall'], expect: 'fail', cost: 18, budget: 90, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk-mutant-nolabels', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=nolabels'], expect: 'fail', cost: 8, budget: 90, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk-mutant-oldground', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=oldground'], expect: 'fail', cost: 38, budget: 90, cls: 'geometry/grid proof (mutant)' },
+  { id: 'level-lift-walk-mutant-polishleaf', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=polishleaf'], expect: 'fail', cost: 15, budget: 90, cls: 'geometry/grid proof (mutant, A9 render data)' },
+  { id: 'level-lift-walk-mutant-flatliner', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=flatliner'], expect: 'fail', cost: 15, budget: 90, cls: 'geometry/grid proof (mutant, A9 render data)' },
+  { id: 'level-lift-walk-mutant-buffer', file: 'guided-level-lift-walk-check.cjs', args: ['--mutate=buffer'], expect: 'fail', cost: 15, budget: 90, cls: 'geometry/grid proof (mutant, A9 render data)' },
+  { id: 'lift-restore', file: 'guided-lift-restore-check.cjs', cost: 57, cls: 'candidate-simulation (C-033 spoke A and central lift mid-ride save/restore, RC16-shaders-6)' },
+  { id: 'lift-restore-mutant-detach', file: 'guided-lift-restore-check.cjs', args: ['--mutate=detach'], expect: 'fail', cost: 50, cls: 'candidate-simulation (mutant)' },
+  { id: 'lift-restore-mutant-nopose', file: 'guided-lift-restore-check.cjs', args: ['--mutate=nopose'], expect: 'fail', cost: 50, cls: 'candidate-simulation (mutant)' },
   { id: 'breaker-links', file: 'guided-breaker-links-check.cjs', cost: 340, cls: 'candidate-simulation (E-025, with mutant)' },
-  { id: 'wall-label', file: 'guided-wall-label-check.cjs', args: ['--all'], cost: 76, cls: 'source/geometry (G18/H15/A59 audit, all mounts: wall, board, beam, post)' },
+  { id: 'wall-label', file: 'guided-wall-label-check.cjs', args: ['--all'], cost: 85, cls: 'source/geometry (G18/H15/A59 audit, all mounts: wall, board, beam, post)' },
   { id: 'wall-label-mutant-resolver-off', file: 'guided-wall-label-check.cjs', args: ['--mutant=resolver-off'], expect: 'fail', cost: 30, cls: 'source/geometry (mutant: A59 wall resolver off)' },
   { id: 'wall-label-mutant-hidden-blind', file: 'guided-wall-label-check.cjs', args: ['--mutant=hidden-blind'], expect: 'fail', cost: 45, cls: 'source/geometry (mutant: hidden-channel rays blind; rm-F5 self test)' },
   { id: 'wall-label-mutant-near-all', file: 'guided-wall-label-check.cjs', args: ['--mutant=near-all'], expect: 'fail', cost: 45, cls: 'source/geometry (mutant: near eyes for every plate class; E-032 rule test)' },
@@ -100,7 +150,16 @@ const MANIFEST = [
   { id: 'route-lines', file: 'guided-route-lines-check.cjs', cost: 90, cls: 'geometry (headless ring; route lines beside belts, decals, hall lines, gate capsule)' },
   { id: 'hall-sync', file: 'guided-hall-sync-check.cjs', cost: 33, cls: 'geometry (headless ship)' },
   { id: 'label-overlap', file: 'guided-label-overlap-check.cjs', cost: 32, cls: 'source/geometry' },
-  { id: 'arch-walk', file: 'guided-arch-walk-check.cjs', cost: 30, cls: 'geometry/grid proof' },
+  { id: 'facade-plate', file: 'guided-facade-plate-check.cjs', cost: 20, cls: 'source/geometry (facade board vs canopy sight lines)' },
+  { id: 'facade-plate-mutant-wall', file: 'guided-facade-plate-check.cjs', args: ['--mutate=wall'], expect: 'fail', cost: 20, cls: 'source/geometry (mutant: board back on the wall)' },
+  { id: 'facade-plate-mutant-behind', file: 'guided-facade-plate-check.cjs', args: ['--mutate=behind'], expect: 'fail', cost: 20, cls: 'source/geometry (mutant: board pulled back onto the canopy roof)' },
+  { id: 'facade-plate-mutant-nocanopy', file: 'guided-facade-plate-check.cjs', args: ['--mutate=nocanopy'], expect: 'fail', cost: 20, cls: 'source/geometry (mutant: canopy not registered)' },
+  { id: 'arch-walk', file: 'guided-arch-walk-check.cjs', cost: 45, cls: 'geometry/grid proof (A30 rib/archway style, gate.jam)' },
+  { id: 'arch-walk-mutant-jam-open', file: 'guided-arch-walk-check.cjs', args: ['--mutate=jam-open'], expect: 'fail', cost: 45, cls: 'geometry/grid proof (mutant: jammed leaf reads open whatever its position)' },
+  { id: 'arch-walk-mutant-rib-step', file: 'guided-arch-walk-check.cjs', args: ['--mutate=rib-step'], expect: 'fail', cost: 45, cls: 'geometry/grid proof (mutant: rib spacing 5 m instead of 6 m)' },
+  { id: 'arch-walk-mutant-rib-drop', file: 'guided-arch-walk-check.cjs', args: ['--mutate=rib-drop'], expect: 'fail', cost: 45, cls: 'geometry/grid proof (mutant: one hall rib missing per wing without door or stair)' },
+  { id: 'arch-walk-mutant-rib-offgrid', file: 'guided-arch-walk-check.cjs', args: ['--mutate=rib-offgrid'], expect: 'fail', cost: 45, cls: 'geometry/grid proof (mutant: ribs off the 6 m grid)' },
+  { id: 'arch-walk-mutant-arch-narrow', file: 'guided-arch-walk-check.cjs', args: ['--mutate=arch-narrow'], expect: 'fail', cost: 45, cls: 'geometry/grid proof (mutant: archway narrowed to 1.2 m of opening)' },
   { id: 'service-groups', file: 'guided-service-groups-check.cjs', cost: 35, cls: 'geometry/grid proof' },
   { id: 'regress', file: 'guided-regress-check.cjs', cost: 60, cls: 'candidate-simulation (one seed)' },
   { id: 'regress-2seeds', file: 'guided-regress-check.cjs', args: ['--seeds', '731,4242'], cost: 82, cls: 'candidate-simulation (two seeds)', optIn: true },
@@ -111,9 +170,13 @@ const MANIFEST = [
   { id: 'routes-negative', file: 'guided-routes-check.cjs', args: ['negative'], cost: 23, cls: 'geometry/grid proof' },
   { id: 'routes-register', file: 'guided-routes-check.cjs', args: ['register'], cost: 1, cls: 'candidate-simulation', fast: true },
   { id: 'routes-persist', file: 'guided-routes-check.cjs', args: ['persist'], cost: 2, cls: 'candidate-simulation', fast: true },
-  { id: 'routes-release', file: 'guided-routes-check.cjs', args: ['release'], cost: 18, cls: 'geometry/grid proof (gate release)' },
+  { id: 'routes-release', file: 'guided-routes-check.cjs', args: ['release'], cost: 66, cls: 'geometry/grid proof (gate release)' },
   { id: 'routes-release-semantics', file: 'guided-routes-check.cjs', args: ['release', 'semantics'], cost: 4, cls: 'candidate-simulation (E-026 release semantics)', fast: true },
   { id: 'routes-release-semantics-mutants', file: 'guided-routes-check.cjs', args: ['release', 'semantics', 'mutants'], cost: 17, cls: 'candidate-simulation (E-026 mutants, each must be caught)' },
+  { id: 'routes-release-guards-mutants', file: 'guided-routes-check.cjs', args: ['release', 'guards', 'mutants'], cost: 30, cls: 'candidate-simulation (E-026 enclosed-cell guard mutants handler, powered, panel-guard; exit 0 = all caught)' },
+  { id: 'routes-homecore-mutant-instant-car', file: 'guided-routes-check.cjs', args: ['homecore', 'lift', 'mutant:instant-car'], expect: 'fail', cost: 11, cls: 'geometry/grid proof (mutant: Home Core lift car arrives instantly)' },
+  { id: 'routes-homecore-mutant-landing-door', file: 'guided-routes-check.cjs', args: ['homecore', 'lift', 'mutant:landing-door'], expect: 'fail', cost: 11, cls: 'geometry/grid proof (mutant: Home Core lift landing door ignored)' },
+  { id: 'routes-homecore-mutant-noclose', file: 'guided-routes-check.cjs', args: ['homecore', 'trip', 'mutant:noclose'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (mutant: breaker CLOSE pushbutton dropped, no fixture reset)' },
   { id: 'routes-mutant-ack-isolation', file: 'guided-routes-check.cjs', args: ['J02', 'mutant:ack-isolation'], expect: 'fail', cost: 8, cls: 'geometry/grid proof (mutant: gates sealed after the ACK, J02 must fail)' },
   { id: 'routes-mutant-wrong-turn-seal', file: 'guided-routes-check.cjs', args: ['J03', 'mutant:wrong-turn-seal'], expect: 'fail', cost: 34, cls: 'geometry/grid proof (mutant: gates sealed after the wrong turn, J03 back leg must fail)' },
   { id: 'routes-mutant-margin-floor', file: 'guided-routes-check.cjs', args: ['speed'], env: { GUIDED_MARGIN_FLOOR: '0.5' }, expect: 'fail', cost: 40, cls: 'geometry/grid proof (mutant: margin floor lowered below 1.5 m must fail)' },
@@ -121,6 +184,16 @@ const MANIFEST = [
   { id: 'routes-speed22', file: 'guided-routes-check.cjs', args: ['speed22'], cost: 28, cls: 'geometry/grid proof (22 m/s = sprint on a powered belt, asserted: zero collisions, margin floor)' },
   { id: 'routes-speed22-mutant-reach-literal', file: 'guided-routes-check.cjs', args: ['speed22', 'mutant:reach-literal'], expect: 'fail', cost: 28, cls: 'geometry/grid proof (mutant: gate reach back to a literal)' },
   { id: 'routes-speed22-mutant-no-belt-drive', file: 'guided-routes-check.cjs', args: ['speed22', 'mutant:no-belt-drive'], expect: 'fail', cost: 28, cls: 'geometry/grid proof (mutant: floor drive removed)' },
+  { id: 'routes-speed22-interlock', file: 'guided-routes-check.cjs', args: ['speed22', 'interlock'], cost: 45, cls: 'geometry/grid proof (A49 at 22 m/s: healthy control, no power, membrane, jam, pressure; real plant state, real belt units)' },
+  { id: 'routes-speed22-interlock-mutant-no-power', file: 'guided-routes-check.cjs', args: ['speed22', 'interlock', 'variant:power', 'mutant:il-no-power'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (A49 mutant: bndPowered always true)' },
+  { id: 'routes-speed22-interlock-mutant-jam', file: 'guided-routes-check.cjs', args: ['speed22', 'interlock', 'variant:jam', 'mutant:il-jam'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (A49 mutant: jammed leaf moves)' },
+  { id: 'routes-speed22-interlock-mutant-membrane', file: 'guided-routes-check.cjs', args: ['speed22', 'interlock', 'variant:membrane', 'mutant:il-membrane'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (A49 mutant: collider ignores the membrane)' },
+  { id: 'routes-speed22-interlock-mutant-pressure', file: 'guided-routes-check.cjs', args: ['speed22', 'interlock', 'variant:pressure', 'mutant:il-pressure'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (A49 mutant: pressure refusal layers dropped)' },
+  { id: 'routes-speed22-interlock-mutant-leak-cause', file: 'guided-routes-check.cjs', args: ['speed22', 'interlock', 'variant:pressure', 'mutant:il-leak-cause'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (A49 mutant: leak hold cause line lost)' },
+  { id: 'routes-speed22-interlock-mutant-belt-leak-no-halt', file: 'guided-routes-check.cjs', args: ['speed22', 'interlock', 'variant:pressure', 'mutant:il-belt-leak-no-halt'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (A49 mutant: belts ignore the leak hold)' },
+  { id: 'routes-speed22-interlock-mutant-follows-request', file: 'guided-routes-check.cjs', args: ['speed22', 'interlock', 'variant:jam', 'mutant:il-follows-request'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (A49 mutant: collider follows the request)' },
+  { id: 'routes-speed22-interlock-mutant-no-cue', file: 'guided-routes-check.cjs', args: ['speed22', 'interlock', 'variant:jam', 'mutant:il-no-cue'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (A49 mutant: door-blocked cue off)' },
+  { id: 'routes-speed22-interlock-mutant-belt-no-halt', file: 'guided-routes-check.cjs', args: ['speed22', 'interlock', 'variant:jam', 'mutant:il-belt-no-halt'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (A49 mutant: belts never halt before a refusing gate)' },
   { id: 'belt-physics', file: 'guided-belt-physics-check.cjs', cost: 12, cls: 'geometry/grid proof (belt floor drive and gate coupling)' },
   { id: 'belt-physics-mutant-speed-own', file: 'guided-belt-physics-check.cjs', args: ['--mutate=speed-own'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (mutant)' },
   { id: 'belt-physics-mutant-teleport-keeps-drift', file: 'guided-belt-physics-check.cjs', args: ['--mutate=teleport-keeps-drift'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (mutant)' },
@@ -138,7 +211,7 @@ const MANIFEST = [
   { id: 'belt-physics-mutant-no-gate-halt', file: 'guided-belt-physics-check.cjs', args: ['--mutate=no-gate-halt'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (mutant)' },
   { id: 'belt-physics-mutant-halt-on-closed', file: 'guided-belt-physics-check.cjs', args: ['--mutate=halt-on-closed'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (mutant)' },
   { id: 'belt-physics-mutant-no-door-blocked', file: 'guided-belt-physics-check.cjs', args: ['--mutate=no-door-blocked'], expect: 'fail', cost: 12, cls: 'geometry/grid proof (mutant)' },
-  { id: 'origins', file: 'guided-origins-check.cjs', cost: 10, cls: 'candidate-simulation (A32 origin enumeration, data-only fixtures)', fast: true },
+  { id: 'origins', file: 'guided-origins-check.cjs', cost: 5, cls: 'candidate-simulation (A32 origin enumeration, data-only fixtures)', fast: true },
   { id: 'origins-mutant-assoc', file: 'guided-origins-check.cjs', args: ['--mutate=assoc'], expect: 'fail', cost: 10, cls: 'candidate-simulation (mutant: assoc)' },
   { id: 'origins-mutant-slot-controller', file: 'guided-origins-check.cjs', args: ['--mutate=slot-controller'], expect: 'fail', cost: 10, cls: 'candidate-simulation (mutant: slot-controller)' },
   { id: 'origins-mutant-whitelist', file: 'guided-origins-check.cjs', args: ['--mutate=whitelist'], expect: 'fail', cost: 10, cls: 'candidate-simulation (mutant: whitelist)' },
@@ -148,14 +221,28 @@ const MANIFEST = [
   { id: 'origins-mutant-work-drop', file: 'guided-origins-check.cjs', args: ['--mutate=work-drop'], expect: 'fail', cost: 10, cls: 'candidate-simulation (mutant: work-drop)' },
   { id: 'origins-mutant-literal', file: 'guided-origins-check.cjs', args: ['--mutate=literal'], expect: 'fail', cost: 10, cls: 'candidate-simulation (mutant: literal)' },
   { id: 'origins-mutant-fixture-incomplete', file: 'guided-origins-check.cjs', args: ['--mutate=fixture-incomplete'], expect: 'fail', cost: 10, cls: 'candidate-simulation (mutant: fixture-incomplete)' },
+  { id: 'origins-mutant-new-view-file', file: 'guided-origins-check.cjs', args: ['--mutate=new-view-file'], expect: 'fail', cost: 10, cls: 'candidate-simulation (mutant: new-view-file)' },
   { id: 'matrix', file: 'guided-matrix-check.cjs', cost: 1, cls: 'static/source (A68 evidence matrix)', fast: true },
   { id: 'matrix-mutant-unknown-check', file: 'guided-matrix-check.cjs', args: ['--mutate=unknown-check'], expect: 'fail', cost: 1, cls: 'static/source (mutant: unknown-check)', fast: true },
   { id: 'matrix-mutant-missing-id', file: 'guided-matrix-check.cjs', args: ['--mutate=missing-id'], expect: 'fail', cost: 1, cls: 'static/source (mutant: missing-id)', fast: true },
   { id: 'matrix-mutant-silent-gap', file: 'guided-matrix-check.cjs', args: ['--mutate=silent-gap'], expect: 'fail', cost: 1, cls: 'static/source (mutant: silent-gap)', fast: true },
   { id: 'matrix-mutant-bad-class', file: 'guided-matrix-check.cjs', args: ['--mutate=bad-class'], expect: 'fail', cost: 1, cls: 'static/source (mutant: bad-class)', fast: true },
   { id: 'matrix-mutant-missing-journal', file: 'guided-matrix-check.cjs', args: ['--mutate=missing-journal'], expect: 'fail', cost: 1, cls: 'static/source (mutant: missing-journal)', fast: true },
+  { id: 'shader-lint', file: 'guided-shader-lint-check.cjs', cost: 2, cls: 'static/source (RC16-shaders-2: ANGLE/D3D11 shader rules over all GLSL templates)', fast: true },
+  { id: 'shader-lint-selftest', file: 'guided-shader-lint-check.cjs', args: ['--self-test'], cost: 2, cls: 'static/source (healthy tree plus all 8 mutants in one run)' },
+  { id: 'shader-lint-mutant-vs-shadow-direct', file: 'guided-shader-lint-check.cjs', args: ['--mutate=vs-shadow-direct'], expect: 'fail', cost: 2, cls: 'static/source (mutant: vs-shadow-direct)' },
+  { id: 'shader-lint-mutant-vs-shadow-call', file: 'guided-shader-lint-check.cjs', args: ['--mutate=vs-shadow-call'], expect: 'fail', cost: 2, cls: 'static/source (mutant: vs-shadow-call)' },
+  { id: 'shader-lint-mutant-vs-shadow-wrapper', file: 'guided-shader-lint-check.cjs', args: ['--mutate=vs-shadow-wrapper'], expect: 'fail', cost: 2, cls: 'static/source (mutant: vs-shadow-wrapper)' },
+  { id: 'shader-lint-mutant-loop-zero-missing', file: 'guided-shader-lint-check.cjs', args: ['--mutate=loop-zero-missing'], expect: 'fail', cost: 2, cls: 'static/source (mutant: loop-zero-missing)' },
+  { id: 'shader-lint-mutant-loop-start-variable', file: 'guided-shader-lint-check.cjs', args: ['--mutate=loop-start-variable'], expect: 'fail', cost: 2, cls: 'static/source (mutant: loop-start-variable)' },
+  { id: 'shader-lint-mutant-index-runtime', file: 'guided-shader-lint-check.cjs', args: ['--mutate=index-runtime'], expect: 'fail', cost: 2, cls: 'static/source (mutant: index-runtime)' },
+  { id: 'shader-lint-mutant-index-loop-zero', file: 'guided-shader-lint-check.cjs', args: ['--mutate=index-loop-zero'], expect: 'fail', cost: 2, cls: 'static/source (mutant: index-loop-zero)' },
+  { id: 'shader-lint-mutant-index-new-allowlisted-array', file: 'guided-shader-lint-check.cjs', args: ['--mutate=index-new-allowlisted-array'], expect: 'fail', cost: 2, cls: 'static/source (mutant: index-new-allowlisted-array)' },
   { id: 'opening-baseline', file: 'guided-opening-baseline-check.cjs', cost: 91, cls: 'candidate-simulation (C-001 AC3 state vs 98bc6f1 reference)' },
-  { id: 'first-cycle-stagger', file: 'guided-first-cycle-stagger-check.cjs', cost: 15, cls: 'candidate-simulation (C-001 AC3 fast guard: late equipment moves no sample time; 3 mutants)', fast: true },
+  { id: 'opening-baseline-mutant-stamp', file: 'guided-opening-baseline-check.cjs', args: ['--mutate=stamp'], expect: 'fail', cost: 7, cls: 'candidate-simulation (mutant: stamp)' },
+  { id: 'opening-baseline-mutant-protected', file: 'guided-opening-baseline-check.cjs', args: ['--mutate=protected'], expect: 'fail', cost: 7, cls: 'candidate-simulation (mutant: protected)' },
+  { id: 'first-cycle-stagger', file: 'guided-first-cycle-stagger-check.cjs', args: ['--no-mutants'], cost: 2, cls: 'candidate-simulation (C-001 AC3 fast guard: late equipment moves no sample time; 4 checks)', fast: true },
+  { id: 'first-cycle-stagger-mutants', file: 'guided-first-cycle-stagger-check.cjs', args: ['--mutants-only'], cost: 8, cls: 'candidate-simulation (5 mutants, each must be caught)' },
   { id: 'opening-legs', file: 'guided-opening-legs-check.cjs', cost: 14, cls: 'candidate-simulation (J01-J03 simulation side, F-routes-2)', fast: true },
   { id: 'opening-legs-mutant-ack-clears', file: 'guided-opening-legs-check.cjs', args: ['--mutate=ack-clears'], expect: 'fail', cost: 14, cls: 'candidate-simulation (mutant: ack-clears)' },
   { id: 'opening-legs-mutant-resume-advances', file: 'guided-opening-legs-check.cjs', args: ['--mutate=resume-advances'], expect: 'fail', cost: 14, cls: 'candidate-simulation (mutant: resume-advances)' },
@@ -163,17 +250,26 @@ const MANIFEST = [
   { id: 'opening-legs-mutant-story-no-advance', file: 'guided-opening-legs-check.cjs', args: ['--mutate=story-no-advance'], expect: 'fail', cost: 14, cls: 'candidate-simulation (mutant: story-no-advance)' },
   { id: 'first-frame', file: 'guided-first-frame-check.cjs', cost: 2, cls: 'candidate-simulation (C-012 first mirrored frame)', fast: true },
   { id: 'first-frame-mutant', file: 'guided-first-frame-check.cjs', args: ['--mutate=ready-on-pending'], expect: 'fail', cost: 2, cls: 'candidate-simulation (mutant: ready-on-pending)', fast: true },
-  { id: 'belt-units', file: 'guided-belt-units-check.cjs', cost: 67, cls: 'geometry/grid proof (A46/A53 derived units vs real ring, with 5 mutants)' },
+  { id: 'belt-units', file: 'guided-belt-units-check.cjs', cost: 80, cls: 'geometry/grid proof (A46/A53 derived units vs real ring, with 5 mutants; obstacle/door sweep of the belt band and 24 exit runs)' },
+  { id: 'belt-units-mutant-inject', file: 'guided-belt-units-check.cjs', args: ['--mutate=inject'], expect: 'fail', cost: 80, cls: 'geometry/grid proof (mutant: prop in one unit and one exit run)' },
+  { id: 'belt-units-mutant-weak', file: 'guided-belt-units-check.cjs', args: ['--mutate=weak'], expect: 'fail', cost: 80, cls: 'geometry/grid proof (mutant: 1.0 m cells, 1.5 m band)' },
   { id: 'belt-sim', file: 'guided-belt-sim-check.cjs', args: ['--no-mutants'], cost: 5, cls: 'candidate-simulation (A50-A52 belt equipment, worker files)', fast: true },
   { id: 'belt-sim-mutants', file: 'guided-belt-sim-check.cjs', args: ['--mutants-only'], cost: 37, cls: 'candidate-simulation (7 mutants, each must be caught)' },
   { id: 'belt-stations', file: 'guided-belt-sim-check.cjs', args: ['--stations'], cost: 121, cls: 'geometry/grid proof (placed belt stations, with mutant)' },
   { id: 'belts-join', file: 'guided-belts-join-check.cjs', args: ['--no-mutants'], cost: 10, cls: 'candidate-simulation (worker -> host mirror -> lane skin and floor drive)' },
   { id: 'belts-join-mutants', file: 'guided-belts-join-check.cjs', args: ['--mutants-only'], cost: 30, cls: 'candidate-simulation (5 mutants, each must be caught)' },
+  { id: 'belt-times', file: 'guided-belt-times-check.cjs', cost: 59, cls: 'geometry/grid proof (A54 leg times, belts powered vs unpowered, real capsule and floor drive)' },
+  { id: 'belt-times-mutant-feed-zero', file: 'guided-belt-times-check.cjs', args: ['--mutate=feed-zero'], expect: 'fail', cost: 29, cls: 'geometry/grid proof (mutant)' },
+  { id: 'belt-times-mutant-feed-reverse', file: 'guided-belt-times-check.cjs', args: ['--mutate=feed-reverse'], expect: 'fail', cost: 32, cls: 'geometry/grid proof (mutant)' },
+  { id: 'belt-times-mutant-no-drive', file: 'guided-belt-times-check.cjs', args: ['--mutate=no-drive'], expect: 'fail', cost: 37, cls: 'geometry/grid proof (mutant)' },
+  { id: 'belt-times-mutant-unpowered-moves', file: 'guided-belt-times-check.cjs', args: ['--mutate=unpowered-moves'], expect: 'fail', cost: 40, cls: 'geometry/grid proof (mutant)' },
+  { id: 'belt-times-mutant-gate-leaf-blocks', file: 'guided-belt-times-check.cjs', args: ['--mutate=gate-leaf-blocks'], expect: 'fail', cost: 28, cls: 'geometry/grid proof (mutant)' },
+  { id: 'belt-times-mutant-feed-half', file: 'guided-belt-times-check.cjs', args: ['--mutate=feed-half'], expect: 'fail', cost: 30, cls: 'geometry/grid proof (mutant)' },
 ];
 // Note: guided-*.cjs files that are deliberately not checks of this runner (CLI tools, servers, daemons).
 const EXCLUDED = new Set(['guided-all-checks.cjs', 'guided-run.cjs', 'guided-simulation.cjs', 'guided-static-server.cjs']);
-const FAST_BUDGET_S = 160; // Note: self-test ceiling for the summed cost of the --fast set, so one stale or added entry cannot silently double the quick run.
-const LOCK_STALE_MS = 15 * 60 * 1000, LOCK_WAIT_MS = 45 * 60 * 1000;
+const FAST_BUDGET_S = 150; // Note: self-test ceiling for the summed cost of the --fast set, so one stale or added entry cannot silently double the quick run.
+const LOCK_WAIT_MS = 45 * 60 * 1000, KILL_GRACE_MS = 5000, DEADLINE_MARGIN_S = 10;
 const isProbe = (f) => /\.fast\.cjs$|-probe\.cjs$/.test(f);
 const KNOWN_FLAGS = new Set(['--list', '--all', '--fast', '--only', '--stop', '--lock', '--json']);
 
@@ -188,25 +284,41 @@ const pick = (manifest, o) => manifest.filter((m) => (o.only ? o.only.includes(m
 const CRASH_TEXT = /mutant anchor missing|check crashed|^ERR |\b(TypeError|ReferenceError|SyntaxError|RangeError): /m;
 const crashed = (r) => !!(r.error || r.signal || r.status === null || (r.status !== 0 && r.status !== 1) || CRASH_TEXT.test((r.stdout || '') + '\n' + (r.stderr || '')));
 // Note: pure helper: did this run satisfy its entry? A plain entry needs exit 0 and no spawn error or signal; a mutant entry (expect 'fail') needs exit exactly 1, so a crash, kill, timeout or ENOBUFS never counts as "mutant killed".
+const KILL_MARKER = /^MUTANT-KILLED /m;
+// Attention: scripts still on the old text-blacklist kill test (rm16-M2); each converted script is deleted from this list (one file per line), and the list must end empty.
+const LEGACY_KILL = new Set([
+  'guided-change-selection-check.cjs',
+  'guided-deps-check.cjs',
+  'guided-matrix-check.cjs',
+  'guided-origins-check.cjs',
+  'guided-programs-grid-check.cjs',
+  'guided-typography-check.cjs',
+  'guided-wall-label-check.cjs',
+]);
+// Note: a mutant entry (expect 'fail') needs exit 1 and, unless its script is still legacy, a MUTANT-KILLED marker line (rm16-M2): the kill reason is stated by the script, not guessed from a crash-text blacklist.
+const killProven = (entry, r) => LEGACY_KILL.has(entry.file) || KILL_MARKER.test((r.stdout || '') + '\n' + (r.stderr || ''));
 const passed = (entry, r) => {
   if (!r || r.error || r.signal || r.status === null || r.status === undefined) return false;
-  return entry.expect === 'fail' ? r.status === 1 && !crashed(r) : r.status === 0;
+  return entry.expect === 'fail' ? r.status === 1 && !crashed(r) && killProven(entry, r) : r.status === 0;
 };
-const timeoutMs = (m, scale) => Math.round((m.timeout || Math.max(60, 4 * (m.cost || 0))) * 1000 * (scale || 1));
-// Note: pure helper: is a lock directory of this age stale?
-const lockStale = (ageMs) => ageMs > LOCK_STALE_MS;
+const timeoutMs = (m, scale) => Math.round((m.timeout || Math.max(60, 4 * (m.cost || 0), m.budget ? m.budget + 30 : 0)) * 1000 * (scale || 1));
+// Note: pure helper: seconds a script may use before it must stop itself (GUIDED_DEADLINE_S).
+const deadlineS = (m, scale) => Math.max(5, Math.floor(timeoutMs(m, scale) / 1000) - DEADLINE_MARGIN_S);
 function selfTest() {
   const bad = [];
   if (unlisted(['guided-new-check.cjs'], MANIFEST, EXCLUDED).length !== 1) bad.push('a new unlisted check is not reported');
   if (unlisted(['guided-run.cjs', 'guided-x.fast.cjs', 'guided-y-probe.cjs', 'README.md'], MANIFEST, EXCLUDED).length !== 0) bad.push('excluded files are reported');
   if (unlisted([MANIFEST[0].file], MANIFEST, EXCLUDED).length !== 0) bad.push('a listed file is reported');
   const R = (status, extra) => Object.assign({ status, signal: null, error: null, stdout: '', stderr: '' }, extra);
-  const MUT = { expect: 'fail' };
+  const MUT = { expect: 'fail', file: 'guided-selftest-x.cjs' };
   if (!passed({}, R(0)) || passed({}, R(1)) || passed({}, R(null)) || passed({}, R(0, { signal: 'SIGTERM' })) || passed({}, R(0, { error: new Error('x') }))) bad.push('plain entry verdict');
-  if (passed(MUT, R(0)) || !passed(MUT, R(1, { stdout: 'FAIL some assertion' }))) bad.push('mutant entry verdict');
+  if (passed(MUT, R(0)) || !passed(MUT, R(1, { stdout: 'MUTANT-KILLED m: FAIL some assertion' }))) bad.push('mutant entry verdict');
+  // Note: rm16-M2 a converted script needs the MUTANT-KILLED marker; exit 1 with other text (plain Error, wrong reason) is no kill, exit 2/3 never is.
+  if (passed(MUT, R(1, { stdout: 'FAIL some assertion' })) || passed(MUT, R(1, { stderr: 'Error: Cannot find module x' })) || passed(MUT, R(2, { stdout: 'MUTANT-KILLED m' })) || passed(MUT, R(3, { stdout: 'MUTANT-SURVIVED m' }))) bad.push('mutant marker contract');
+  if ([...LEGACY_KILL].some((f) => !MANIFEST.some((m) => m.file === f && m.expect === 'fail'))) bad.push('LEGACY_KILL names a script without a mutant entry (delete the line)');
   // Note: rm-F1 a killed, timed-out, crashed or spawn-failed mutant run is no "mutant killed".
   if (passed(MUT, R(null)) || passed(MUT, R(null, { signal: 'SIGKILL' })) || passed(MUT, R(1, { signal: 'SIGTERM' })) || passed(MUT, R(null, { error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) })) || passed(MUT, R(1, { error: new Error('ENOBUFS') }))) bad.push('mutant entry accepts a killed, timed-out or spawn-failed run');
-  if (passed(MUT, R(2)) || passed(MUT, R(127)) || passed(MUT, R(1, { stderr: 'Error: mutant anchor missing in 30-ring.js' })) || passed(MUT, R(1, { stdout: 'ERR TypeError: x is not a function' }))) bad.push('mutant entry accepts a crash');
+  if (passed(MUT, R(2)) || passed(MUT, R(127)) || passed(MUT, R(1, { stdout: 'MUTANT-KILLED m', stderr: 'Error: mutant anchor missing in 30-ring.js' })) || passed(MUT, R(1, { stdout: 'MUTANT-KILLED m\nERR TypeError: x is not a function' }))) bad.push('mutant entry accepts a crash');
   if (new Set(MANIFEST.map((m) => m.id)).size !== MANIFEST.length) bad.push('duplicate ids');
   // Note: rm-C5 selection: default run excludes opt-in, --all includes it, --only names it, --fast is the explicit set and never opt-in.
   const FM = [{ id: 'a', fast: true }, { id: 'b' }, { id: 'c', optIn: true }, { id: 'd', fast: true, optIn: true }];
@@ -216,16 +328,62 @@ function selfTest() {
   if (!fast.length || fast.some((m) => m.optIn) || fast.reduce((a, m) => a + (m.cost || 0), 0) > FAST_BUDGET_S) bad.push('--fast set empty, opt-in or over its ' + FAST_BUDGET_S + ' s budget');
   if (MANIFEST.some((m) => m.cost === null || typeof m.cost !== 'number')) bad.push('unmeasured manifest cost');
   if (timeoutMs({ cost: 0.1 }) !== 60000 || timeoutMs({ cost: 77 }) !== 308000 || timeoutMs({ cost: 5, timeout: 10 }) !== 10000 || timeoutMs({ cost: 1 }, 2) !== 120000) bad.push('timeout rule');
-  if (lockStale(1000) || !lockStale(LOCK_STALE_MS + 1)) bad.push('stale lock rule');
+  // Note: rm16-G1/G2 every `mutant:<name>` the routes check accepts and every release-guard mutant is reachable from some manifest entry (a mutant nobody runs rots unseen).
+  const routesSrc = fs.readFileSync(path.join(DIR, 'guided-routes-check.cjs'), 'utf8');
+  for (const n of new Set([...routesSrc.matchAll(/mutant:([a-z][a-z0-9-]+)/g)].map((x) => x[1]))) if (!MANIFEST.some((m) => (m.args || []).includes('mutant:' + n))) bad.push('routes mutant "' + n + '" has no manifest entry');
+  if (/'handler', 'powered', 'panel-guard'/.test(fs.readFileSync(path.join(DIR, 'lib/release-check.cjs'), 'utf8')) && !MANIFEST.some((m) => m.file === 'guided-routes-check.cjs' && (m.args || []).includes('guards') && (m.args || []).includes('mutants'))) bad.push('release guard mutants (handler, powered, panel-guard) have no manifest entry');
+  // Note: rm16-W1 every entry with its own wall-time budget gets a runner deadline above that budget, so the script's exit 3 is reachable.
+  for (const m of MANIFEST) if (m.budget && deadlineS(m) < m.budget) bad.push('deadline of ' + m.id + ' (' + deadlineS(m) + ' s) is below its own budget ' + m.budget + ' s');
+  if (deadlineS({ cost: 0.1 }) !== 50 || deadlineS({ cost: 1, budget: 170 }) !== 190 || deadlineS({ cost: 1 }, 2) !== 110) bad.push('deadline rule');
   return bad;
 }
+// Note: lock self-test (rm16-T4): a dead owner is taken over, a live owner never, release removes only the own lock.
+async function lockSelfTest() {
+  const bad = [];
+  const lock = require('./lib/lock.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guided-lock-selftest-'));
+  const f = path.join(dir, 'x.lock');
+  try {
+    fs.writeFileSync(f, JSON.stringify({ pid: 2 ** 22 + 12345, token: 'dead' }));
+    const rel = await lock.acquire(f, { waitMs: 3000, pollMs: 5 });
+    if (lock.readOwner(f).pid !== process.pid) bad.push('dead owner not taken over');
+    let waited = false; try { await lock.acquire(f, { waitMs: 60, pollMs: 5 }); } catch (e) { waited = /timeout/.test(e.message); }
+    if (!waited) bad.push('live owner lock was taken over');
+    fs.writeFileSync(f, JSON.stringify({ pid: process.pid, token: 'someone-else' }));
+    rel();
+    if (!fs.existsSync(f)) bad.push('release removed a lock it does not own');
+  } catch (e) { bad.push('lock self-test crashed: ' + e.message); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  return bad;
+}
+// Note: async run of one entry in its own process group (detached): SIGTERM to the group at the timeout, SIGKILL after KILL_GRACE_MS, and a final group kill after exit so no orphan survives (rm16-T2/T3).
+function runOne(m, env, scale) {
+  return new Promise((resolve) => {
+    const to = timeoutMs(m, scale);
+    const child = cp.spawn(process.execPath, [path.join(DIR, m.file), ...(m.args || [])], { cwd: path.join(DIR, '..'), detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: Object.assign({}, process.env, env, { GUIDED_DEADLINE_S: String(deadlineS(m, scale)) }, m.env || {}) });
+    runOne.current = child;
+    let stdout = '', stderr = '', timedOut = false, over = false, spawnErr = null, killTimer = null;
+    const group = (sig) => { try { process.kill(-child.pid, sig); } catch (e) { /* group already gone */ } };
+    const cap = 1 << 28;
+    child.stdout.on('data', (d) => { stdout += d; if (stdout.length > cap && !over) { over = true; group('SIGKILL'); } });
+    child.stderr.on('data', (d) => { stderr += d; });
+    const timer = setTimeout(() => { timedOut = true; group('SIGTERM'); killTimer = setTimeout(() => group('SIGKILL'), KILL_GRACE_MS); }, to);
+    child.on('error', (e) => { spawnErr = e; });
+    child.on('close', (status, signal) => {
+      clearTimeout(timer); if (killTimer) clearTimeout(killTimer);
+      group('SIGKILL');
+      runOne.current = null;
+      const error = spawnErr || (timedOut ? Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) : over ? Object.assign(new Error('ENOBUFS'), { code: 'ENOBUFS' }) : null);
+      resolve({ status, signal, error, stdout, stderr });
+    });
+  });
+}
 
-function main() {
+async function main() {
   const argv = process.argv.slice(2);
   const flag = (n) => argv.includes(n);
   const onlyIx = argv.indexOf('--only');
   const only = onlyIx >= 0 ? String(argv[onlyIx + 1] || '').split(',').filter(Boolean) : null;
-  const st = selfTest();
+  const st = selfTest().concat(await lockSelfTest());
   if (st.length) { console.log('FAIL runner self-test: ' + st.join('; ')); process.exit(1); }
   // Note: a mistyped flag must not silently run the default set.
   const badFlags = argv.filter((a, i) => a.startsWith('--') && !KNOWN_FLAGS.has(a));
@@ -243,36 +401,34 @@ function main() {
     console.log(`${MANIFEST.length} entries, ${pick(MANIFEST, {}).length} in the default run (about ${sum(pick(MANIFEST, {}))} s), ${pick(MANIFEST, { fast: true }).length} in --fast (about ${sum(pick(MANIFEST, { fast: true }))} s), ${pick(MANIFEST, { all: true }).length} with --all (about ${sum(pick(MANIFEST, { all: true }))} s)`);
     process.exit(problems ? 1 : 0);
   }
-  const lockIx = argv.indexOf('--lock'), lockDir = lockIx >= 0 ? argv[lockIx + 1] : null;
+  const lockIx = argv.indexOf('--lock'), lockFile = lockIx >= 0 ? argv[lockIx + 1] : null;
   const logDir = process.env.GUIDED_ALL_LOG_DIR || path.join(os.tmpdir(), 'guided-all-checks');
   fs.mkdirSync(logDir, { recursive: true });
   const rows = [];
   const t0 = Date.now();
+  let release = null;
+  // Note: a signal to the runner stops the running group and gives the lock back, so Ctrl+C or a kill leaves no orphan and no lock.
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { if (runOne.current) { try { process.kill(-runOne.current.pid, 'SIGKILL'); } catch (e) { /* gone */ } } if (release) release(); process.exit(130); });
+  const scale = Number(process.env.GUIDED_ALL_TIMEOUT_SCALE || 1);
   for (const m of picked) {
     let lockTimedOut = false;
-    if (lockDir) { // Note: wait for the shared heavy-run lock, one run at a time; a lock directory older than LOCK_STALE_MS is a dead holder's and is taken over.
-      const w0 = Date.now();
-      while (true) {
-        try { fs.mkdirSync(lockDir); break; } catch (e) {
-          if (e.code !== 'EEXIST') throw e;
-          try { if (lockStale(Date.now() - fs.statSync(lockDir).mtimeMs)) { fs.rmdirSync(lockDir); console.log(`NOTE stale lock ${lockDir} taken over`); continue; } } catch (e2) { /* holder released meanwhile */ }
-          if (Date.now() - w0 > LOCK_WAIT_MS) { lockTimedOut = true; break; }
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
-        }
-      }
+    if (lockFile) { // Note: wait for the shared heavy-run lock, one run at a time; a lock whose owner pid is dead is taken over by one reaper.
+      try { release = await require('./lib/lock.cjs').acquire(lockFile, { waitMs: LOCK_WAIT_MS, onReap: (o) => console.log(`NOTE stale lock ${lockFile} (dead owner ${o.pid || 'legacy'}) taken over`) }); } catch (e) { if (!/lock wait timeout/.test(e.message)) throw e; lockTimedOut = true; }
     }
     const t = Date.now();
     let r = { status: null, signal: null, error: lockTimedOut ? new Error('lock wait timeout') : null, stdout: '', stderr: '' };
     if (!lockTimedOut) {
-      try { r = cp.spawnSync(process.execPath, [path.join(DIR, m.file), ...(m.args || [])], { cwd: path.join(DIR, '..'), encoding: 'utf8', maxBuffer: 1 << 28, timeout: timeoutMs(m, Number(process.env.GUIDED_ALL_TIMEOUT_SCALE || 1)), killSignal: 'SIGKILL', env: Object.assign({}, process.env, { ROUTES_LOG_DIR: logDir }, m.env || {}) }); } finally { if (lockDir) { try { fs.rmdirSync(lockDir); } catch (e) { /* lock already gone */ } } }
+      try { r = await runOne(m, { ROUTES_LOG_DIR: logDir }, scale); } finally { if (release) { release(); release = null; } }
     }
     const sec = (Date.now() - t) / 1000;
     const log = path.join(logDir, m.id + '.log');
-    fs.writeFileSync(log, (r.stdout || '') + (r.stderr ? '\n--- stderr ---\n' + r.stderr : ''));
+    const tag = (txt) => (m.expect === 'fail' ? String(txt).replace(/^/gm, '[mutant] ') : txt);
+    fs.writeFileSync(log, tag(r.stdout || '') + (r.stderr ? '\n--- stderr ---\n' + tag(r.stderr) : ''));
     const ok = passed(m, r);
+    const killLine = (((r.stdout || '') + '\n' + (r.stderr || '')).match(/^MUTANT-KILLED .{0,60}/m) || [])[0];
     const why = r.error ? ' (' + (r.error.code || r.error.message) + ')' : r.signal ? ' (signal ' + r.signal + ')' : '';
     rows.push({ id: m.id, ok, status: r.status, signal: r.signal || null, sec: +sec.toFixed(1), cost: m.cost, mutant: m.expect === 'fail', log });
-    console.log(`${ok ? 'PASS' : 'FAIL'} ${m.id.padEnd(40)} exit ${String(r.status === null ? (r.signal || 'none') : r.status).padEnd(4)} ${sec.toFixed(1).padStart(6)} s (expected ${m.cost === null ? 'unmeasured' : '~' + m.cost + ' s'})${m.expect === 'fail' ? ' [mutant: must exit 1]' : ''}${ok ? '' : why + '  log ' + log}`);
+    console.log(`${ok ? 'PASS' : 'FAIL'} ${m.id.padEnd(40)} exit ${String(r.status === null ? (r.signal || 'none') : r.status).padEnd(4)} ${sec.toFixed(1).padStart(6)} s (expected ${m.cost === null ? 'unmeasured' : '~' + m.cost + ' s'})${m.expect === 'fail' ? ' [mutant: ' + (ok ? killLine || 'killed, exit 1 (legacy script)' : 'must exit 1 with MUTANT-KILLED') + ']' : ''}${ok ? '' : why + '  log ' + log}`);
     if (!ok) problems++;
     if (!ok && flag('--stop')) break;
   }
@@ -282,4 +438,4 @@ function main() {
   process.exit(problems ? 1 : 0);
 }
 
-main();
+main().catch((e) => { console.log('FAIL runner crashed: ' + (e && e.stack || e)); process.exit(2); });

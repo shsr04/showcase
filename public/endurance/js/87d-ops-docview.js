@@ -16,7 +16,8 @@ window.__halcyonFile = "87d-ops-docview.js";
       const txt = (s) => refNodes(String(s == null ? '' : s));
       const plain = (v) => (v && typeof v === 'object' && v.q && OPS.qtyFormat ? OPS.qtyFormat(v) : fmtVal(v));
       // Note: G20 grid pieces built with ctx.el (the docs check renders with a minimal fake DOM); class names match OPS.grid in 87c.
-      const cell = (c, v) => el('div', { class: c }, v === null || v === undefined || v === false ? '' : v);
+      // Note: same cell rule as OPS.grid: a blank cell has no child (its grid column collapses) and an identifier token gets the 'id' class.
+      const cell = (c, v) => (v === null || v === undefined || v === false || (typeof v === 'string' && !v.trim()) ? el('div', { class: c }) : el('div', { class: c + (OPS.grid && OPS.grid.idClass ? OPS.grid.idClass(v) : '') }, v));
       const row = (lead, body, trail, o) => el('div', { class: 'og-row' + (o && o.cls ? ' ' + o.cls : '') + (o && o.bold ? ' bold' : '') }, cell('lead', lead), cell('body', body), cell('trail', trail));
       const note = (text, o) => el('div', { class: 'og-row full muted' + (o && o.bold ? ' bold' : '') + (o && o.cls ? ' ' + o.cls : '') }, text);
       const page = (cls, attrs) => el('section', Object.assign({ class: 'og-pn doc-page' + (cls ? ' ' + cls : '') }, attrs || {}));

@@ -5,6 +5,10 @@ const { createSimulation } = require('./lib/simulation.cjs');
 const pass = [];
 const ok = (cond, label, detail) => { assert.ok(cond, label + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail).slice(0, 400))); pass.push(label); };
 const STALE = 'stores.locker_a.link_03', SPARE = 'stores.service_link_module_b';
+const MUTANT = process.env.WORK_MUTANT || '';
+// Note: the opening fixture's chain: automatic link recovery, link slot, controller reachability, receiver, contact reception.
+const LINK_CHAIN = /link_recovery|reception|receiver|service_connection|connection-controller|CTL_LINK/i;
+const chainText = (row, fu) => JSON.stringify({ label: row.label, status: row.statusLabel, binding: row.bindingId, program: row.programId, started: fu.started.map((x) => x.program), waiting: fu.waiting.map((x) => x.program), conds: fu.conditions.map((c) => c.id + ' ' + c.label), actions: fu.actions.map((a) => a.id + ' ' + a.label) });
 const MAIN = 'comms.receiver_b.repair_button', BACK = 'comms.receiver_b.repair_backup_button', TERM = 'term.robotics.prog';
 async function settle(w, O) {
   const auto = () => O.op.list((o) => o.device === 'robots.service_unit_a' && o.member === 'replace_module')[0];
@@ -68,10 +72,20 @@ async function scenarioClosed() {
     ok(evAgain.delivered.some((d) => d.error), 'repeat press refused as busy');
     rows = O.work.list({ terminal: TERM });
     const busy = rows.find((r) => r.kind === 'event' && r.eventId === evAgain.id);
-    ok(busy && busy.busy && busy.existingOperationId === mainOp.id && /Already running/.test(busy.statusLabel), 'repeat press shows Already running with the existing order', busy && [busy.statusLabel, busy.existingOperationId]);
+    ok(busy && busy.busy && busy.existingOperationId === mainOp.id && busy.statusLabel === 'Already running \u2014 ' + mainOp.id, 'repeat press shows exactly Already running - [existing job] (G3), no Not started', busy && [busy.statusLabel, busy.existingOperationId]);
+    ok(!/Not started/.test(busy.statusLabel), 'busy press is not labelled Not started', busy.statusLabel);
     ok(orders(O, 'replace_module').length === before + 2, 'repeat press created no duplicate order');
     // Note: after two minutes the caller times out; the order keeps its identity and continues.
-    await w.jump(150);
+    // Note: sample every 5 s; the phase labels of the G3 table must be seen on the live row while the job runs.
+    const seen = { collecting: null, travelling: null, returning: null };
+    const sample = () => {
+      const f = O.work.list({ terminal: TERM }).find((r) => r.operationId === mainOp.id);
+      if (!f) return;
+      if (f.phaseKind === 'collecting' && !seen.collecting) seen.collecting = f.phase;
+      if (f.phaseKind === 'travelling' && !seen.travelling) seen.travelling = f.phase;
+      if (f.returning && !seen.returning) seen.returning = f.statusLabel;
+    };
+    for (let t = 0; t < 150; t += 5) { await w.jump(5); sample(); }
     rows = O.work.list({ terminal: TERM });
     const m2 = rows.find((r) => r.operationId === mainOp.id);
     ok(m2.callerTimedOut && m2.callerStatus === 'failed', 'caller timeout is recorded separately', [m2.callerStatus, m2.callerTimedOut]);
@@ -107,12 +121,17 @@ async function scenarioClosed() {
     const at = find();
     ok(at.phaseKind === 'airlock' && /Waiting for passage at .*airlock cycling/.test(at.phase) && at.boundary === 'bnd.hull_door_4', 'airlock cycle wait is named with its boundary', [at.phase, at.boundary]);
     ok(at.callerTimedOut && /^Caller timed out/.test(at.statusLabel), 'status keeps caller timeout beside the airlock wait', at.statusLabel);
-    for (let t = 0; t < 1500 && find().state !== 'completed'; t += 20) await w.jump(20);
+    for (let t = 0; t < 1500 && find().state !== 'completed'; t += 5) { await w.jump(5); sample(); }
     const fin = find();
-    ok(fin.state === 'completed' && /Completed at/.test(fin.statusLabel) && /Check.* passed|passed/.test(fin.statusLabel), 'completed order keeps result and link-check note', fin.statusLabel);
+    ok(fin.state === 'completed' && /Completed at/.test(fin.statusLabel) && /Link check passed/.test(fin.statusLabel), 'completed order keeps result and Link check passed note', fin.statusLabel);
+    ok(seen.collecting && /^Collecting spare/.test(seen.collecting), 'collecting phase label shown', seen);
+    ok(seen.travelling && /^Travelling/.test(seen.travelling), 'travelling phase label shown', seen);
+    ok(seen.returning && / returning$/.test(seen.returning) && /Link check passed \u00b7 robot returning/.test(seen.returning), 'returning label reads Link check passed - robot returning (spec row)', seen);
     const fu = O.work.followUps(mainOp.id, { terminal: TERM });
     ok(fu && fu.completed && Array.isArray(fu.started), 'follow-up relationships are derived from DONE subscriptions', fu && [fu.started.length, fu.waiting.length]);
     ok(fu.started.length >= 1 && fu.started.every((x) => x.runId), 'completion event started an installed follow-up run (derived from event delivery)', fu);
+    // Note: positive control: the link-chain detector recognises the opening replace order, so a negative result elsewhere is not vacuous.
+    ok(LINK_CHAIN.test(chainText(fin, fu)), 'detector recognises the replace-order link chain (positive control)', chainText(fin, fu));
     ok(fin.conditions.some((c) => c.id === 'connection-controller' && ['met', 'unmet', 'unknown'].includes(c.state)), 'replaced slot yields an independent controller-reachability condition', fin.conditions);
     return { O, w };
   } catch (e) { w.close(); throw e; }
@@ -165,24 +184,42 @@ async function scenarioCategories() {
     O.net.remove('term.ops.main~net.sector.1');
     const cut = O.work.list({ terminal: 'term.ops.main' }).find((r) => r.operationId === fab.op.id);
     ok(cut && cut.stale === true && /Unknown/.test(cut.statusLabel) && /Last sample|last sample/.test(cut.statusLabel), 'unreachable executor shows Unknown / last sample', cut && cut.statusLabel);
+    // Note: the copy case is mandatory; a missing record/store or a refused copy fails the check (RC16-g1-3), never skips it.
     const rec = O.records.list((r) => r.type !== 'RX_PACKAGE' && r.copies && r.copies.length)[0];
     const stores = O.equip.list((e) => e.interfaces.some((i) => i.code === 'REC_STORE')).map((e) => e.id);
-    if (rec && stores.length > 1) {
-      const src = rec.copies[0].store, dst = stores.find((s) => s !== src);
-      const cp = O.dispatch.call(src, 'copy_record', { record: rec.id, destination: dst }, { terminal: 'term.computers.prog' });
-      if (cp.ok) {
-        await w.jump(5);
-        const crow = O.work.list({ terminal: 'term.computers.prog' }).find((r) => r.operationId === cp.op.id);
-        ok(crow && crow.category === 'transfer' && crow.executorKind === 'transfer service', 'record copy order uses the same model', crow && [crow.category, crow.state]);
-      }
-    }
+    ok(!!rec && stores.length > 1, 'a stored record and a second record store exist for the copy case', [!!rec, stores.length]);
+    const real = rec.copies[0].store, dst = stores.find((s) => s !== real), src = MUTANT === 'copy-refused' ? 'store.no_such_source' : real;
+    const CP = 'term.computers.prog';
+    const cp = O.dispatch.call(src, 'copy_record', { record: rec.id, destination: dst }, { terminal: CP });
+    ok(cp.ok && cp.op, 'record copy call is accepted by the registry', cp);
+    await w.jump(5);
+    const crow = O.work.list({ terminal: CP }).find((r) => r.operationId === cp.op.id);
+    ok(crow && crow.category === 'transfer' && crow.executorKind === 'transfer service', 'record copy order uses the same model', crow && [crow.category, crow.state]);
+    // Note: a registered condition that names a link or receiver must show up in the follow-up view; the copy check below has to notice it.
+    if (MUTANT === 'chain-condition') O.work.addCondition({ id: 'connection-controller-mutant', applies: (r) => r.category === 'transfer', evaluate: () => ({ label: 'Controller reachable - receiver B', state: 'unmet', detail: 'mutant' }) });
+    for (let t = 0; t < 600 && !O.work.followUps(cp.op.id, { terminal: CP }).completed; t += 10) await w.jump(10);
+    const fuc = O.work.followUps(cp.op.id, { terminal: CP });
+    ok(fuc && fuc.completed, 'record copy order completes', fuc);
+    // Note: AC7/A44: a copy's follow-ups come from its own registered relations; no link-to-reception chain.
+    ok(fuc.started.length === 0 && fuc.conditions.length === 0 && fuc.actions.length === 0 && !LINK_CHAIN.test(chainText(crow, fuc)), 'copy job shows no link-to-reception follow-up, condition or action', chainText(crow, fuc));
+    // Note: water-controller repair: lose its supply with the real OPEN handle, restore it with the real CLOSE handle; no row may carry the link chain.
+    const WCB = 'power.cb.s5.water';
+    ok(O.net.reachable('net.core', 'water.controller') === true, 'water controller reachable before the fault');
+    O.controls.press(WCB + '.open_button', { by: 'test' }, { hold: false });
+    await w.jump(10);
+    ok(O.net.reachable('net.core', 'water.controller') === false && O.power.breaker(WCB).state === 'open', 'water controller lost with its supply breaker open', O.power.breaker(WCB).state);
+    O.controls.press(WCB + '.close_button', { by: 'test' }, { hold: false });
+    await w.jump(30);
+    ok(O.net.reachable('net.core', 'water.controller') === true && O.power.breaker(WCB).state === 'closed', 'water controller repaired by the real CLOSE handle', O.power.breaker(WCB).state);
+    const wrows = O.work.list({ terminal: 'term.ops.main', recent: 50 }).filter((r) => /s5\.water/.test(r.eventId ? (r.bindingId || '') + r.label : ''));
+    ok(wrows.length >= 2, 'water-controller open and close work rows exist', wrows.map((r) => r.label));
+    ok(wrows.every((r) => !LINK_CHAIN.test(chainText(r, r.operationId ? O.work.followUps(r.operationId, { terminal: 'term.ops.main' }) : { started: [], waiting: [], conditions: [], actions: [] }))), 'water-controller repair rows show no link-to-reception chain', wrows.map((r) => chainText(r, { started: [], waiting: [], conditions: [], actions: [] })));
   } finally { w.close(); }
 }
 (async () => {
-  const a = await scenarioClosed();
-  a.w.close();
-  await scenarioTripped();
+  // Note: WORK_ONLY=categories runs the category/copy/water scenario alone (targeted RED/GREEN); the default runs all three.
+  if (process.env.WORK_ONLY !== 'categories') { const a = await scenarioClosed(); a.w.close(); await scenarioTripped(); }
   await scenarioCategories();
   console.log(pass.map((p) => 'PASS ' + p).join('\n'));
-  console.log('work checks passed: ' + pass.length);
-})().catch((e) => { console.error(pass.map((p) => 'PASS ' + p).join('\n')); console.error('FAIL ' + (e.stack || e)); process.exitCode = 1; });
+  console.log('work checks passed: ' + pass.length + (MUTANT ? ' [mutant ' + MUTANT + ' NOT detected]' : ''));
+})().catch((e) => { console.error(pass.map((p) => 'PASS ' + p).join('\n')); console.error('FAIL ' + (e.stack || e)); if (MUTANT) console.error('MUTANT-KILLED work ' + MUTANT + ': ' + String(e.message || e).slice(0, 160)); process.exitCode = 1; });

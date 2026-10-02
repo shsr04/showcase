@@ -9,7 +9,7 @@ window.__halcyonFile = "87c-ops-grid.js";
   if (!OPS) { H.error('87c-ops-grid: H.ops core missing'); return; }
   // Note: tokens: two families (--font, --mono), two sizes (--fs 16, --fs-sm 13), weights 400/700, ink/muted/paper/line plus one accent bar.
   const CSS = `
-  .og-root, #ops-ws { --fs: 16px; --fs-sm: 13px; --lh: 24px; --lh-sm: 20px; --ink: #1b2127; --muted: #5d666e; --paper: #fff; --line: rgba(27,33,39,0.14); --accent: #ff7a1a; --c1: 144px; --c3: 128px; }
+  .og-root, #ops-ws { --fs: 16px; --fs-sm: 13px; --lh: 24px; --lh-sm: 20px; --ink: #1b2127; --muted: #5d666e; --paper: #fff; --line: rgba(27,33,39,0.14); --accent: #ff7a1a; --c1: 144px; --c3: 176px; }
   .og-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .og-pn { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 12px; background: var(--paper); border: 1px solid var(--line); }
   .og-pn.acc { border-left: 3px solid var(--accent); }
@@ -17,8 +17,14 @@ window.__halcyonFile = "87c-ops-grid.js";
   .og-row.full { grid-template-columns: minmax(0, 1fr); }
   .og-row > * { min-width: 0; }
   .og-row .lead, .og-row .trail, .og-row.muted, .og-row .muted { color: var(--muted); }
-  .og-row .trail { text-align: right; }
-  .og-row.wide > .body { grid-column: 2 / 4; } .og-row.wide > .trail { display: none; }
+  .og-row .trail { text-align: right; overflow-wrap: break-word; }
+  .og-row .id { word-break: break-all; }
+  .og-row.wide { grid-template-columns: var(--c1) minmax(0, 1fr); } .og-row.wide > .trail { display: none; }
+  .og-row > .lead:empty, .og-row > .trail:empty { display: none; }
+  .og-row:has(> .lead:empty) { grid-template-columns: minmax(0, 1fr) var(--c3); }
+  .og-row:has(> .trail:empty) { grid-template-columns: var(--c1) minmax(0, 1fr); }
+  .og-row:has(> .lead:empty):has(> .trail:empty) { grid-template-columns: minmax(0, 1fr); }
+  .og-row.wide:has(> .lead:empty) { grid-template-columns: minmax(0, 1fr); }
   .og-row.bold, .og-row .bold, .og-row b { font-weight: 700; }
   .og-row[data-item] { cursor: pointer; }
   .og-row[data-item]:hover { background: var(--line); }
@@ -47,10 +53,19 @@ window.__halcyonFile = "87c-ops-grid.js";
     for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.appendChild(typeof k === 'string' || typeof k === 'number' ? document.createTextNode(String(k)) : k);
     return e;
   };
-  const cell = (cls, v) => el('div', { class: cls }, v === undefined || v === null || v === false ? '' : v);
+  // Note: a single token with a hyphen, dot or underscore is an identifier: it breaks anywhere, never at a lone hyphen.
+  const ID_RE = /^[A-Za-z0-9][\w.:\/-]{3,}$/;
+  const idClass = (v) => (typeof v === 'string' && /[-._]/.test(v) && ID_RE.test(v) ? ' id' : '');
+  // Note: an empty or blank text cell has no child at all, so :empty collapses its grid column.
+  const cell = (cls, v) => { const blank = v === undefined || v === null || v === false || (typeof v === 'string' && !v.trim()); return blank ? el('div', { class: cls }) : el('div', { class: cls + idClass(v) }, v); };
   const G = (OPS.grid = {});
   G.css = CSS;
   G.el = el;
+  G.idClass = idClass;
+  // Note: the one plural helper: plural(1, 'control') is '1 control', plural(2, 'control') is '2 controls', plural(2, 'entry', 'entries') is '2 entries'.
+  // Note: legend lines join with sep; a line that starts with an arrow continues the previous one ('SPOKE A → GARDEN', not 'SPOKE A / → GARDEN').
+  G.legend = (lines, sep = ' / ') => (lines || []).filter((x) => x && String(x).trim()).reduce((acc, x, i) => acc + (i ? (/^\s*[→←↑↓⇒]/.test(x) ? ' ' : sep) : '') + String(x).trim(), '');
+  G.plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
   // Note: injects the token and grid rules once per document.
   G.install = () => { if (document.getElementById('og-css')) return; const s = document.createElement('style'); s.id = 'og-css'; s.textContent = CSS; document.head.appendChild(s); };
   // Note: row(lead, body, trail, o): lead and trail are muted; o.bold = 'lead'|'body'|'trail'|true toggles bold; o.wide lets the body span the trail column; o.item = focus key makes it a roving list item; o.indent 1-3.

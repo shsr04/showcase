@@ -1,28 +1,43 @@
 #!/usr/bin/env node
 'use strict';
-// Note: no-browser walk proof for the physical below-deck level lifts (61-level-lifts.js). Usage: node scripts/guided-level-lift-walk-check.cjs [--json] [--mutate=hole|opendoor|norestore|nocall|nolabels|oldground [--full]]. Exit 0 = all PASS, 1 = any FAIL (a mutant: killed in its target groups), 3 = time budget exceeded or mutant not killed in its target groups, 2 = bad usage/crash.
+// Note: no-browser walk proof for the physical below-deck level lifts (61-level-lifts.js). Usage: node scripts/guided-level-lift-walk-check.cjs [--json] [--mutate=hole|opendoor|norestore|nocall|nolabels|oldground|polishleaf|flatliner|buffer [--full]]. Exit 0 = all PASS, 1 = any FAIL (a mutant: killed in its target groups), 3 = time budget exceeded or mutant not killed in its target groups, 2 = bad usage/crash.
 // Note: the real geometry, ops plant and 08-physics capsule run headless (scripts/lib/walkgrid.cjs); cars are posed from the real lift machine, which this check sets directly (hold()) for deterministic stops.
 // Warning: evidence class is simulation + geometric; no render, no browser. The ride (A5) uses the real controller via the cab button.
-// Attention: --mutate=hole removes the 'level-lift-cars' ground and must FAIL; --mutate=opendoor forces the level door collider open and must FAIL A3; --mutate=norestore drops the car re-pose on load and must FAIL A7; --mutate=nocall drops the docked-landing call memory and must FAIL A8; --mutate=nolabels drops the cab stencil text and must FAIL A9; --mutate=oldground restores the old teleport (no attach id, the ring deck wins near the shaft) and must FAIL A7 within the first and last 0.6 m.
+// Attention: --mutate=hole removes the 'level-lift-cars' ground and must FAIL; --mutate=opendoor forces the level door collider open and must FAIL A3; --mutate=norestore drops the car re-pose on load and must FAIL A7; --mutate=nocall drops the docked-landing call memory and must FAIL A8; --mutate=nolabels drops the cab stencil text and must FAIL A9; --mutate=oldground restores the old teleport (no attach id, the ring deck wins near the shaft) and must FAIL A7 within the first and last 0.6 m; --mutate=polishleaf|flatliner|buffer feed the A9 render-data assertions the old values (polished door leaf, one flat bright liner colour, pit buffer through the cab floor) and must FAIL A9.
 const { boot } = require('./lib/walkgrid.cjs');
+const mut = require('./lib/mutate.cjs');
 
 const JSON_OUT = process.argv.includes('--json');
 const MUTATE = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
 // Note: an unknown mutant name must not run unmutated and pass (F-routes-9).
-if (MUTATE && !['hole', 'opendoor', 'norestore', 'nocall', 'nolabels', 'oldground'].includes(MUTATE)) { console.error('unknown --mutate=' + MUTATE); process.exit(2); }
+// Note: rm16-M2/F1 mutant contract of lib/mutate.cjs: killed = exit 1 + MUTANT-KILLED line, survived or wrong group = exit 3, unknown name or crash = exit 2.
+const KNOWN = ['hole', 'opendoor', 'norestore', 'nocall', 'nolabels', 'oldground', 'polishleaf', 'flatliner', 'buffer'];
+if (process.argv.some((a) => a === '--mutate' || (a.startsWith('--mutate') && !a.startsWith('--mutate=')))) mut.broken('(none)', 'use --mutate=<name>');
+if (process.argv.some((a) => a === '--mutate=') ) mut.unknown('', KNOWN);
+if (MUTATE && !KNOWN.includes(MUTATE)) mut.unknown(MUTATE, KNOWN);
 // Note: a mutant runs only the assertion groups it must kill (target groups), and must fail in one of them: hole (no ground) A2 grid + A4 level landing + A5 ride; the others as named in the Attention line. --full runs every group under the mutant (about as long as the plain run).
-const TARGET = { hole: ['A2', 'A4', 'A5'], opendoor: ['A3'], norestore: ['A7'], nocall: ['A8'], nolabels: ['A9'], oldground: ['A7'] };
+const TARGET = { hole: ['A2', 'A4', 'A5'], opendoor: ['A3'], norestore: ['A7'], nocall: ['A8'], nolabels: ['A9'], oldground: ['A7'], polishleaf: ['A9'], flatliner: ['A9'], buffer: ['A9'] };
 const FULL = process.argv.includes('--full');
 const on = (g) => !MUTATE || FULL || TARGET[MUTATE].includes(g);
-// Note: wall-time budget (WALK_BUDGET_S, default 170 s plain or 90 s mutant); an overrun exits 3 with a message, never a silent runner kill.
-const BUDGET_MS = (Number(process.env.WALK_BUDGET_S) || (MUTATE && !FULL ? 90 : 170)) * 1000;
+// Note: wall-time budget = min(WALK_BUDGET_S or 170 s plain / 90 s mutant, GUIDED_DEADLINE_S set by the runner to its kill time minus 10 s); an overrun exits 3 with a message, never a silent runner kill.
+const DEADLINE_S = Number(process.env.GUIDED_DEADLINE_S);
+const BUDGET_MS = Math.min(Number(process.env.WALK_BUDGET_S) || (MUTATE && !FULL ? 90 : 170), DEADLINE_S > 0 ? DEADLINE_S : Infinity) * 1000;
 const T0 = Date.now();
+let lastId = 'boot';
+// Note: rm16-W1 the budget is checked at frames, at every plan call and by a 1 s watchdog timer (boot and other await points), so a stall before the first frame still ends with this message.
+function budgetStop(where) {
+  if (Date.now() - T0 <= BUDGET_MS) return;
+  console.log('BUDGET exceeded: ' + ((Date.now() - T0) / 1000).toFixed(0) + ' s > ' + BUDGET_MS / 1000 + ' s at ' + where + ' after ' + lastId + (MUTATE ? ' (mutant ' + MUTATE + ' did not finish its target groups ' + TARGET[MUTATE].join(',') + ')' : '') + '; not a verdict');
+  process.exit(3);
+}
+setInterval(() => budgetStop('watchdog'), 1000).unref();
 const results = [];
-const record = (id, title, pass, detail = []) => results.push({ id, title, pass: !!pass, detail });
+const record = (id, title, pass, detail = []) => { lastId = id; results.push({ id, title, pass: !!pass, detail }); };
 const f2 = (v) => (+v).toFixed(2);
 
 async function main() {
   const W = await boot({ extra: ['61-level-lifts.js'] });
+  budgetStop('boot');
   const H = W.H, O = W.O, P = H.player, C = H.C, R = C.R_FLOOR, D = C.LEVEL_RIDE_D, RL = R + D;
   const bootErr = H.errors.slice(0, 5).map(String);
   const rows = C.LEVEL_LIFTS.map((row) => ({ row, key: 'level_' + row.id, sh: H.ring.shafts[row.ringKey] }));
@@ -39,9 +54,11 @@ async function main() {
   let hold = null;
   const origFrame = W.frame.bind(W);
   W.frame = (dt, fwd) => {
-    if (Date.now() - T0 > BUDGET_MS) { console.log('BUDGET exceeded: ' + ((Date.now() - T0) / 1000).toFixed(0) + ' s > ' + BUDGET_MS / 1000 + ' s after ' + (results.length ? results[results.length - 1].id : 'boot') + (MUTATE ? ' (mutant ' + MUTATE + ' did not finish its target groups ' + TARGET[MUTATE].join(',') + ')' : '') + '; not a verdict'); process.exit(3); }
+    budgetStop('frame');
     if (hold) hold(); origFrame(dt, fwd);
   };
+  const origPlan = W.plan.bind(W);
+  W.plan = (...a) => { budgetStop('plan'); return origPlan(...a); };
   const mach = (k) => H.opsBind.lift.get(k);
   // Note: car parked at 'deck'|'level'; landing doors per-end open flags; car door open flag.
   function park(k, at, o = {}) {
@@ -309,8 +326,9 @@ async function main() {
       constructor() { this.m = null; this.c = 0; }
       setColor(c) { this.c = c; return this; }
       setMat(metal, emis, pat, flags) { this.m = { c: this.c, metal, emis, pat, flags }; return this; }
-      box() { seen.boxes.push(this.m); }
+      box(c, h) { seen.boxes.push(this.m && Object.assign({}, this.m, { ctr: c, half: h })); }
       quad() { seen.quads.push(this.m); }
+      tube() {}
       pushTransform() {} popTransform() {}
       upload() { return {}; }
     }
@@ -318,9 +336,30 @@ async function main() {
     H.ringKit.text = (mb, str, ...rest) => { seen.texts.push(str); return kept.call(H.ringKit, mb, str, ...rest); };
     H.levelLifts.buildCabWith(Rec);
     H.ringKit.text = kept;
-    const lamp = seen.boxes.filter((m) => m && m.emis >= 0.9 && m.pat === 0);
+    // ---- RC16-stillsjudge-9: render data of the door leaf, the liner contrast and the pit buffer
+    const lum = (c) => (0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 255) + 0.0722 * (c & 255)) / 255;
+    const cabBoxes = seen.boxes.slice();
+    seen.boxes = []; H.levelLifts.leafWith(Rec);
+    const leafBoxes = seen.boxes; seen.boxes = [];
+    const leaf = leafBoxes[0];
+    if (MUTATE === 'polishleaf' && leaf) leaf.metal = 0.85;
+    if (!leaf || !(leaf.metal <= 0.5)) bad.push('door leaf panel metal ' + (leaf && leaf.metal) + ' (> 0.5 renders near black in the unlit shaft)');
+    const lit = cabBoxes.filter((m) => m && m.pat === 0 && m.metal <= 0.2 && m.emis >= 0.4 && m.emis < 0.9);
+    if (MUTATE === 'flatliner') for (const m of lit) m.c = 0xe9e4d8;
+    const colours = new Set(lit.map((m) => m.c));
+    if (colours.size < 2) bad.push('lit liner has ' + colours.size + ' colour(s): a single flat colour reads as a bright void (need wall + trim)');
+    const wall = lit.length ? lit.reduce((a, m) => (lum(m.c) > lum(a.c) ? m : a)) : null;
+    if (wall && lum(wall.c) > 0.8) bad.push('brightest liner colour ' + wall.c.toString(16) + ' luminance ' + lum(wall.c).toFixed(2) + ' > 0.80 (washes out)');
+    {
+      H.levelLifts.shaftWith(Rec);
+      const pit = seen.boxes.filter((m) => m && m.c === 0xe0b000);
+      if (MUTATE === 'buffer') for (const m of pit) m.ctr = [m.ctr[0], 0.12, m.ctr[2]];
+      if (!pit.length) bad.push('no pit buffer boxes in the shaft fittings');
+      for (const m of pit) if (m.ctr[1] + m.half[1] > 0.02) bad.push('pit buffer top at ' + (m.ctr[1] + m.half[1]).toFixed(2) + ' m above the level floor line (must stay below the cab floor, 0.02)');
+    }
+    const lamp = cabBoxes.filter((m) => m && m.emis >= 0.9 && m.pat === 0);
     if (!lamp.length) bad.push('no always-on lamp material (emissive >= 0.9, flat) in the cab mesh');
-    const liner = seen.boxes.filter((m) => m && m.pat === 0 && m.metal <= 0.2 && m.emis >= 0.4);
+    const liner = cabBoxes.filter((m) => m && m.pat === 0 && m.metal <= 0.2 && m.emis >= 0.4);
     if (liner.length < 7) bad.push('lit matt liner boxes: ' + liner.length + ' (need back, two sides, front pieces, ceiling-facing set >= 7)');
     const want = ['deck', 'level', 'deck', 'level'];
     if (JSON.stringify(seen.texts.slice().sort()) !== JSON.stringify(want.slice().sort())) bad.push('cab labels ' + JSON.stringify(seen.texts) + ' vs wanted one per landing for the car panel and for the indicator rows ' + JSON.stringify(want));
@@ -343,6 +382,7 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- report
+  budgetStop('report');
   if (!MUTATE || FULL) record('A0.errors', 'no runtime errors during the walks', H.errors.length <= W.errorsBefore, H.errors.slice(W.errorsBefore, W.errorsBefore + 5).map(String));
   const failed = results.filter((r) => !r.pass);
   // Note: a mutant is killed only by a failure inside its target groups; anything else is a wrong-reason or no kill (exit 3), never exit 1.
@@ -358,8 +398,11 @@ async function main() {
     }
     console.log('\n' + (failed.length ? 'FAILED ' + failed.length + ' of ' + results.length + ' assertions' : 'ALL ' + results.length + ' assertions passed') + ' in ' + ((Date.now() - T0) / 1000).toFixed(1) + ' s');
   }
-  if (MUTATE && !killedRight) { console.log('MUTANT NOT KILLED in its target groups ' + TARGET[MUTATE].join(',') + ' (' + failed.length + ' other failure(s))'); process.exit(3); }
+  if (MUTATE) {
+    if (killedRight && failed.length) mut.killed(MUTATE, failed[0].id + ' ' + failed[0].title);
+    mut.survived(MUTATE, 'not killed in its target groups ' + TARGET[MUTATE].join(',') + ' (' + failed.length + ' other failure(s))');
+  }
   process.exit(failed.length ? 1 : 0);
 }
 
-main().catch((e) => { console.error('level lift walk check crashed: ' + (e && e.stack || e)); process.exit(2); });
+main().catch((e) => { console.error('level lift walk check crashed: ' + (e && e.stack || e)); if (MUTATE) mut.broken(MUTATE, e); process.exit(2); });

@@ -4,7 +4,7 @@
 // Note: evidence class Simulation verified (Node, candidate worker files) plus source inspection of the shared view files; not a route walk and not a fresh-player result.
 // Usage: node scripts/guided-origins-check.cjs [--no-fixture] [--mutate=NAME]
 //   --no-fixture   skip the data-only fixtures (baseline enumeration of the shipped registries)
-//   --mutate=NAME  inject one defect, the run must FAIL: assoc | slot-controller | whitelist | honesty | robot-shape | control-assoc | work-drop | literal | fixture-incomplete
+//   --mutate=NAME  inject one defect, the run must FAIL: assoc | slot-controller | whitelist | honesty | robot-shape | control-assoc | work-drop | literal | fixture-incomplete | new-view-file
 // Note: origins come from registries (equipment interfaces, SLOTS, robots, work categories, controls); no shipped ID appears in this file, only the fixture names it registers itself.
 // Note: path states are driven through the network registry (temporary edge = healthy, cut edges = unreachable, healthy then cut = stale); expectations come from raw equip.observe and the check's own history, never from the views.
 const fs = require('node:fs');
@@ -15,13 +15,18 @@ const argv = process.argv.slice(2);
 const MUTATE = (argv.find((x) => x.startsWith('--mutate=')) || '').slice(9) || null;
 const FIXTURE = !argv.includes('--no-fixture');
 const JS_DIR = path.join(__dirname, '../public/endurance/js');
-const MUTANTS = ['assoc', 'slot-controller', 'whitelist', 'honesty', 'robot-shape', 'control-assoc', 'work-drop', 'literal', 'fixture-incomplete'];
+const MUTANTS = ['assoc', 'slot-controller', 'whitelist', 'honesty', 'robot-shape', 'control-assoc', 'work-drop', 'literal', 'fixture-incomplete', 'new-view-file'];
 if (MUTATE && !MUTANTS.includes(MUTATE)) { console.error('unknown mutant ' + MUTATE + '; known: ' + MUTANTS.join(', ')); process.exit(2); }
 // Note: shared view and adapter files whose code must hold no registry ID of any enumerated origin.
 // Note: ratchet for the one file that carries panel-terminal table data; the baseline is the count at thread 015 start and may only fall.
-const UI_SHELL = ['87-ops-ui.js'];
-const SHELL_BASELINE = 10;
-const VIEW_FILES = ['87-ops-ui.js', '87a-ops-progui.js', '87b-ops-faults.js', '87d-ops-docview.js', '87t-ops-thermal-view.js', '87w-ops-work.js'];
+// Note: RC16-g6-8: per-file ratchets; 87h holds three dependency-rule literals (net.core root, ctl.docking host x2) that belong in the registries, see report open item.
+const DATA_TABLE_BASELINE = { '87-ops-ui.js': 10, '87h-ops-deps.js': 3 };
+const UI_SHELL = Object.keys(DATA_TABLE_BASELINE);
+// Note: RC16-g6-8: the view files are derived by rule (every 87*.js of a directory), so the next 87x view file is scanned without an edit here.
+const viewFilesOf = (dir) => fs.readdirSync(dir).filter((f) => /^87[\w-]*\.js$/.test(f)).sort();
+const VIEW_DIR = MUTATE === 'new-view-file' ? fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'origins-view-')) : JS_DIR;
+if (MUTATE === 'new-view-file') for (const f of viewFilesOf(JS_DIR)) fs.copyFileSync(path.join(JS_DIR, f), path.join(VIEW_DIR, f));
+const VIEW_FILES = viewFilesOf(VIEW_DIR);
 
 // ---------------------------------------------------------------- reporting
 const violations = [];
@@ -472,17 +477,24 @@ async function main() {
     // ------------------------------------------------------------ source scan: no registry ID inside the shared view files
     const ids = [].concat(L.map((l) => l.id), C, S, B.map((b) => b.id), rList().map((r) => r.id), WO.map((x) => x.device), K, S.flatMap((s) => modsOfSlot(s)));
     const sources = {};
-    for (const f of VIEW_FILES) sources[f] = fs.readFileSync(path.join(JS_DIR, f), 'utf8');
+    check('source', '(view files)', 'view files are derived by rule and include the dependency, grid and tablet views (' + VIEW_FILES.length + ' files)', ['87h-ops-deps.js', '87e-ops-tablet-ui.js', '87c-ops-grid.js', '87-ops-ui.js'].every((f) => VIEW_FILES.includes(f)), VIEW_FILES);
+    // Note: new-view-file mutant: a not-yet-listed 87z view file with a shipped ID literal is only caught if the list comes from the rule.
+    if (MUTATE === 'new-view-file') fs.writeFileSync(path.join(VIEW_DIR, '87z-ops-new-view.js'), "'use strict';\nconst only = ['" + C.filter((x) => !/^fixture\./.test(x))[0] + "'];\n");
+    const viewNow = MUTATE === 'new-view-file' ? viewFilesOf(VIEW_DIR) : VIEW_FILES;
+    for (const f of viewNow) sources[f] = fs.readFileSync(path.join(VIEW_DIR, f), 'utf8');
     if (MUTATE === 'literal') sources['87w-ops-work.js'] += "\nconst only = ['" + C.filter((x) => !/^fixture\./.test(x))[0] + "'];\n";
     const real = ids.filter((x) => !/^fixture\./.test(x));
     const strict = {}, shell = {};
-    for (const f of VIEW_FILES) (UI_SHELL.includes(f) ? shell : strict)[f] = sources[f];
+    for (const f of viewNow) (UI_SHELL.includes(f) ? shell : strict)[f] = sources[f];
     const hits = scanLiterals(strict, real), shellHits = scanLiterals(shell, real);
     check('source', '(view files)', 'no registry ID literal in the shared adapter and view code (' + Object.keys(strict).length + ' files, ' + new Set(ids).size + ' ids)', hits.length === 0, hits.slice(0, 60));
-    // Note: the UI shell holds a data table of panel terminals and acknowledge controls (known literals); the ratchet lets the count only fall.
-    check('source', UI_SHELL.join(), 'ID literals in the UI shell do not grow beyond the known table baseline (' + shellHits.length + ' now, ' + SHELL_BASELINE + ' allowed)', shellHits.length <= SHELL_BASELINE, shellHits.slice(0, 30));
-    if (shellHits.length) console.log('INFO ' + UI_SHELL.join() + ': ' + shellHits.length + ' ID literal(s) in table data: ' + shellHits.map((h) => h.replace(/^[^:]*: /, '')).join(' '));
-  } finally { w.close(); }
+    // Note: files holding a data table of known literals; each ratchet lets its own count only fall, a file not in the table must hold none.
+    for (const f of UI_SHELL) {
+      const mine = shellHits.filter((h) => h.startsWith(f + ': '));
+      check('source', f, 'ID literals in ' + f + ' do not grow beyond the known table baseline (' + mine.length + ' now, ' + DATA_TABLE_BASELINE[f] + ' allowed)', mine.length <= DATA_TABLE_BASELINE[f], mine.slice(0, 30));
+      if (mine.length) console.log('INFO ' + f + ': ' + mine.length + ' ID literal(s) in table data: ' + mine.map((h) => h.replace(/^[^:]*: /, '')).join(' '));
+    }
+  } finally { w.close(); if (MUTATE === 'new-view-file') fs.rmSync(VIEW_DIR, { recursive: true, force: true }); }
 }
 
 main().then(() => {

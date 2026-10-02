@@ -13,16 +13,21 @@ const TERMINALS = [
   { id: 'term.stores', tabs: 'all' },
 ];
 const MUTANTS = {
-  family: { cat: 'family', css: '#ops-ws, #ops-ws * { font-family: Georgia, serif !important; }' },
-  color: { cat: 'color', css: '#ops-ws, #ops-ws * { color: #123456 !important; }' },
-  weight: { cat: 'weight', css: '#ops-ws, #ops-ws * { font-weight: 300 !important; }' },
-  size: { cat: 'size', css: '#ops-ws, #ops-ws * { font-size: 15px !important; }' },
+  family: { cat: 'family', css: '#ops-ws, #ops-ws *, #ops-tablet, #ops-tablet * { font-family: Georgia, serif !important; }' },
+  color: { cat: 'color', css: '#ops-ws, #ops-ws *, #ops-tablet, #ops-tablet * { color: #123456 !important; }' },
+  weight: { cat: 'weight', css: '#ops-ws, #ops-ws *, #ops-tablet, #ops-tablet * { font-weight: 300 !important; }' },
+  size: { cat: 'size', css: '#ops-ws, #ops-ws *, #ops-tablet, #ops-tablet * { font-size: 15px !important; }' },
+  // Note: tablet-only mutants prove the tablet is measured on its own (a console-only measurement would miss them).
+  'tablet-family': { cat: 'family', css: '#ops-tablet, #ops-tablet * { font-family: Georgia, serif !important; }' },
+  'tablet-size': { cat: 'size', css: '#ops-tablet, #ops-tablet * { font-size: 15px !important; }' },
 };
+// Note: the Ops tablet (C-034, G19) is measured like a terminal: three tabs at both viewports through OPS.tabletUi.
+const TABLET_TABS = ['near', 'all', 'rec'];
 const CATS = ['family', 'size', 'weight', 'color'];
 
-// Note: runs in the page: measures the open console's current tab.
-function measure() {
-  const root = document.getElementById('ops-ws');
+// Note: runs in the page: measures the current tab of the open console (rootId 'ops-ws') or of the raised tablet ('ops-tablet').
+function measure(rootId) {
+  const root = document.getElementById(rootId || 'ops-ws');
   if (!root) return { missing: true };
   const vw = window.innerWidth;
   const resolve = (prop, value) => { const s = document.createElement('span'); s.style.setProperty(prop, value); root.appendChild(s); const v = getComputedStyle(s)[prop === 'font-family' ? 'fontFamily' : 'color']; s.remove(); return v; };
@@ -99,7 +104,7 @@ probe({ file: __filename, log: (argv) => 'guided-typography-probe' + ((argv.find
       for (const view of want) {
         await page.evaluate((v) => H.ops.ui.setView(v), view);
         await h.step(page, 10);
-        const m = await page.evaluate(measure);
+        const m = await page.evaluate(measure, 'ops-ws');
         const at = `${tag} ${term.id} ${view}`;
         if (m.missing) { h.check(`${at}: console workspace present`, false); continue; }
         h.quiet(`# ${at}: ${m.texts} text elements, ${m.panels} panels; ${m.combos.join('; ')}`);
@@ -112,6 +117,28 @@ probe({ file: __filename, log: (argv) => 'guided-typography-probe' + ((argv.find
         h.check(`${at}: no panel is only a title`, !m.empty.length, m.empty.length ? m.empty.slice(0, 5) : undefined);
       }
       await page.evaluate(() => H.ops.ui.close());
+      await h.step(page, 5);
+    }
+    // Note: the tablet needs walk mode and no console; the probe page starts there, so a false open is a failed check, not a skip.
+    const opened = await page.evaluate(() => !!(H.ops.tabletUi && (H.ops.tabletUi.isOpen() || H.ops.tabletUi.open())));
+    if (!opened) { if (!mutant) h.check(`${tag} tablet: raised through OPS.tabletUi`, false); }
+    else {
+      for (const tab of TABLET_TABS) {
+        await page.evaluate((k) => H.ops.tabletUi.setTab(k), tab);
+        await h.step(page, 10);
+        const m = await page.evaluate(measure, 'ops-tablet');
+        const at = `${tag} tablet ${tab}`;
+        if (m.missing) { h.check(`${at}: tablet present`, false); continue; }
+        h.quiet(`# ${at}: ${m.texts} text elements, ${m.panels} panels; ${m.combos.join('; ')}`);
+        for (const c of CATS) tally[c] += m.bad[c].length;
+        if (mutant) continue;
+        h.check(`${at}: renders text`, m.texts > 0, { texts: m.texts });
+        for (const c of CATS) h.check(`${at}: ${c} inside the token set`, !m.bad[c].length, m.bad[c].length ? { count: m.bad[c].length, samples: m.bad[c].slice(0, 5) } : undefined);
+        h.check(`${at}: no horizontal overflow`, !m.overflowCount, m.overflowCount ? { count: m.overflowCount, samples: m.overflow } : undefined);
+        h.check(`${at}: panel rows share <= 3 column offsets per indent level`, !m.align.length, m.align.length ? m.align.slice(0, 5) : undefined);
+        h.check(`${at}: no panel is only a title`, !m.empty.length, m.empty.length ? m.empty.slice(0, 5) : undefined);
+      }
+      await page.evaluate(() => H.ops.tabletUi.close());
       await h.step(page, 5);
     }
   }

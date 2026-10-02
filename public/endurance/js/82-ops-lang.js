@@ -1788,10 +1788,20 @@ window.__halcyonFile = "82-ops-lang.js";
     p.state = out;
     p.stateTypes = types;
   }
+  // Note: installers are the equipment modules' own "install my programs" functions; they run once at module load and again after every restore, when P.install skips every id the store already holds.
+  const installers = [];
+  let skipExisting = false;
+  P.installer = (fn) => { if (typeof fn !== 'function') return; installers.push(fn); fn(); };
+  P.reinstallMissing = () => {
+    skipExisting = true;
+    try { for (const fn of installers) { try { fn(); } catch (e) { H.warn('ops-lang: installer failed after restore: ' + (e && e.message)); } } } finally { skipExisting = false; }
+  };
   P.install = (d) => {
     if (!d || !d.name || typeof d.text !== 'string') return { ok: false, diags: [vd('V-SYN-0005', { msg: 'install needs name and text' })] };
-    const pr = parseSource(d.text);
     const id = d.id || d.name;
+    // Note: an installed revision, including the player's, is never replaced by a restore-time reinstall.
+    if (skipExisting && progs.has(id)) return { ok: true, id, skipped: true, diags: [] };
+    const pr = parseSource(d.text);
     let prefix = d.runPrefix || null;
     let seq = null;
     if (typeof d.runId0 === 'string') { const m = /^(.*?)-?(\d+)$/.exec(d.runId0); if (m) { prefix = prefix || m[1] || null; seq = +m[2]; } }
@@ -1806,7 +1816,7 @@ window.__halcyonFile = "82-ops-lang.js";
     };
     if (pr.ast.kind) initState(p, pr.ast, false);
     if (p.kind === 'rule') { p.rule = blankRule(); if (pr.ok) scheduleRule(p, pr.ast); }
-    progs.set(id, p); nameAll = null;
+    progs.set(id, p);
     nameIx = nameAll = null;
     entryCache.delete(id);
     ctlDirty = true;
@@ -1887,7 +1897,7 @@ window.__halcyonFile = "82-ops-lang.js";
     for (let k = 2; progs.has(id); k++) id = nm + '_' + k;
     nameIx = nameAll = null;
     const p = { id, name: nm, kind: 'procedure', host: pickHost(sub, t), subsystem: sub, terminals: [], routine: false, runPrefix: null, runSeq: 1, revisions: [], activeRev: null, draft: { text: opts.kind === 'binding' ? `BINDING ${nm}\n  ON      control.id PRESSED\n  RUN     procedure_name\n  REPEAT  BUSY\nEND` : opts.kind === 'controller' ? `CONTROLLER ${nm}\n  RATE 1 Hz\n\nSETTINGS\n\nSTEPS\n  010  LOG "${nm}"\nEND` : `PROCEDURE ${nm}\n\nSETTINGS\n\nSTEPS\n  010  LOG "${nm}"\nEND`, savedAt: O.clock.t, by: terminal }, state: {}, stateTypes: {}, rule: null, log: [], installed: false, createdBy: terminal };
-    progs.set(id, p); nameAll = null;
+    progs.set(id, p); nameIx = nameAll = null;
     plog(p, 'created at ' + (t.label || terminal));
     emit('program', id);
     save('program created');
@@ -3103,7 +3113,7 @@ window.__halcyonFile = "82-ops-lang.js";
   function rebuildCtl() {
     ctlDirty = false;
     ctlProgs = [...progs.values()].filter((p) => p.kind === 'controller' && p.activeRev !== null);
-    // Note: first-cycle stagger uses the rank in this order, so late-installed controllers go last and displace no earlier one.
+    // Note: this order is the execution order of every tick and the first-cycle stagger rank, so late-installed controllers run after all original ones and displace none.
     ctlProgs.sort((a, b) => ((a.late ? 1 : 0) - (b.late ? 1 : 0)) || (a.id < b.id ? -1 : 1));
     // Note: rule candidates in program insertion order (same order the full scan had).
     ruleProgs = [...progs.values()].filter((p) => p.kind === 'rule');
@@ -3721,7 +3731,8 @@ window.__halcyonFile = "82-ops-lang.js";
       if (!d || !Array.isArray(d.programs)) return;
       const boot = new Map(progs);
       progs.clear();
-      for (const p of d.programs) progs.set(p.id, p);
+      // Note: late is a boot-install property (sort order of equipment added after the reference plant), not player state; a save written before the flag existed takes it from the boot program.
+      for (const p of d.programs) { const bp = boot.get(p.id); if (bp && bp.late && p.late === undefined) p.late = true; progs.set(p.id, p); }
       nameAll = null;
       runs.clear();
       for (const r of d.runs || []) runs.set(r.id, r);
@@ -3753,6 +3764,8 @@ window.__halcyonFile = "82-ops-lang.js";
       O.onTick('control', ctlTick, 44, 'ops-lang-ctl');
       O.onTick('command', runsTick, 40, 'ops-lang-runs');
       H.events.on('ops-op', onOpEvent);
+      // Note: a save made by an older build lacks the programs added since; reinstall exactly the missing ones once every part is restored.
+      H.events.on('ops-restored', () => P.reinstallMissing());
       if (O.native && typeof O.native.declare === 'function') {
         O.native.declare('control:ops-lang-hosts', 'interpreter', 'Observes host controllers starting after a loss of operation and fires their STARTUP event; no decisions.', 'lang');
         O.native.declare('control:ops-lang-rules', 'interpreter', 'Evaluates installed RULE triggers (WHEN/EDGE/LEVEL/REARM/EVERY/AT) and starts their installed STEPS; the policy is the rule source.', 'lang');

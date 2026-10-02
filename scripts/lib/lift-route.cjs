@@ -158,7 +158,6 @@ async function homeLift(ctx, opts = {}) {
   for (const c of cab.slice(0, 30)) { rb = ctx.plan(W, W.cur(), c, 0.4); if (rb.ok) { inCab = c; break; } }
   check(T + ': grid path from the call point through the open landing door into the car', !!inCab, inCab ? { m: +rb.length.toFixed(1) } : rb && rb.reason);
   if (!inCab) { watch.detach(); return res; }
-  const door0 = watch.snap();
   const w2 = W.walk(rb.points, { maxSec: 60, tol: 0.4 });
   const rideOffer = its.ride.test(eye(W.cur()));
   const doorAtBoard = watch.snap();
@@ -170,22 +169,21 @@ async function homeLift(ctx, opts = {}) {
   const rho0 = W.cur().rho, restore = { done: false };
   let tripped = null, restoredAt = null, sawRescue = false, rescueCruise = 0;
   const sb = supplyBreaker(O, L.id);
-  const T_OP = 'term.power.prog';
   its.ride.activate();
   const tp = watch.f;
-  // Note: restore: first the ordinary path (breaker CLOSE pushbutton through the ops model, then 10 s); if the breaker is still tripped (transport breakers have no control link, E-LINK-0217) the fixture resets the breaker state in the plant, logged as a reset.
+  // Note: restore only through the ordinary path (the breaker's hardwired CLOSE pushbutton through the ops model, then 10 s; every breaker has a control link, E-025/E-029); there is no fixture reset, a failed CLOSE fails the check.
   const restoreBreaker = (el) => {
-    O.controls.press(sb.breaker + '.close_button', { by: 'player' }, { hold: false });
+    // Note: mutant 'noclose' drops the CLOSE press: the trip leg must then fail (no fixture reset left to hide it).
+    if (mutant !== 'noclose') O.controls.press(sb.breaker + '.close_button', { by: 'player' }, { hold: false });
     for (let i = 0; i < 600; i++) { W.frame(DT, false); }
     const ordinary = O.power.breaker(sb.breaker).state === 'closed';
-    if (!ordinary) { O.plant.S.breakers[sb.breaker].state = 'closed'; for (let i = 0; i < 30; i++) W.frame(DT, false); }
-    return { t: el, ok: O.power.breaker(sb.breaker).state === 'closed', ordinary, x: +L.m.x.toFixed(2), at: B.at(L) };
+    return { t: el, ok: ordinary, ordinary, x: +L.m.x.toFixed(2), at: B.at(L) };
   };
   const each = () => {
     const el = watch.f * DT, m = L.m;
     if (watch.ev.release !== undefined && mutant === 'landing-door' && el - watch.ev.release > 3 && !res.mutated) { res.mutated = true; m.ring = 1; }
     if (trip && !tripped && watch.ev.release !== undefined && el - watch.ev.release >= opts.trip && Math.abs(m.v) > 0.2) {
-      // Note: a protective trip: a fault on the lift's load clears through its feeder breaker (power model fault path); the transport breakers have no control link (E-LINK-0217), so a commanded OPEN is not possible.
+      // Note: a protective trip: a fault on the lift's load clears through its feeder breaker (power model fault path); the fault path is used because it is the real protective trip; the breaker is then closed by its CLOSE pushbutton (E-025/E-029).
       const rr = O.power.fault(L.id, { kind: 'short' });
       tripped = { t: el, x: +m.x.toFixed(2), v: +m.v.toFixed(2), ok: /tripped/.test(String(rr && rr.effect)) && O.power.breaker(sb.breaker).state === 'tripped', effect: rr && rr.effect, rho: W.cur().rho };
     }
@@ -216,7 +214,7 @@ async function homeLift(ctx, opts = {}) {
     log('  trip: breaker ' + sb.breaker + ' (circuit ' + sb.circuit + ') opened ' + (tripped ? tripped.t.toFixed(1) + ' s into the phase at x ' + tripped.x + ' m, ' + tripped.v + ' m/s' : '-') + '; restored ' + (restoredAt ? 'at ' + restoredAt.t.toFixed(1) + ' s (' + restoredAt.at + ', x ' + restoredAt.x + ' m, ordinary pushbutton path worked: ' + restoredAt.ordinary + ')' : 'not needed/never'));
     watch.until(() => L.m.supply === true && B.state(L) === 'docked', 30);
     const after = watch.snap();
-    check(T + ': breaker restored (ordinary CLOSE pushbutton if it works, else logged fixture reset); supply returns, car docked, no stuck request', !!restoredAt && restoredAt.ok && after.supply === true && after.state === 'docked' && H.opsBind.pending.filter((p) => p.lift === L.id).length === 0, { restoredAt, after });
+    check(T + ': breaker restored by the ordinary CLOSE pushbutton (restoredAt.ordinary === true, no fixture reset); supply returns, car docked, no stuck request', !!restoredAt && restoredAt.ok && restoredAt.ordinary === true && after.supply === true && after.state === 'docked' && H.opsBind.pending.filter((p) => p.lift === L.id).length === 0, { restoredAt, after });
     check(T + ': the car ends docked at a landing with its doors open (the rider can get out) ', arrived && openAfter() && Math.abs(L.m.v) < 0.01, sn);
   }
   // ---- 5. exit
@@ -241,4 +239,4 @@ async function homeLift(ctx, opts = {}) {
   return res;
 }
 
-module.exports = { LiftWatch, findInteractions, levelRow, standPoints, supplyBreaker, homeLift, DT, r1 };
+module.exports = { homeLift };

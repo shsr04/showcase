@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 // Note: hall-table sync (Thread 013): 30-ring.js DECKB/wings vs 83-ops-plant.js zones (HALL_ADD) vs 92-ops-damage.js DECK/PEN.halls must agree, plus RC-1 ray probe on the ECLSS-A hall glazing.
-// Note: RR-5/RR-6 add hall-glazing extents, deck-room zone rects and the scripts/lib/route.cjs Ops anchors, each with in-process mutants that must fail the suite (~12 s total).
-// Note: evidence class Simulation verified (Node, loadShip headless, ~10 s); no browser. Usage: node scripts/guided-hall-sync-check.cjs. Exit 0 = all PASS.
+// Note: RR-5/RR-6 add hall-glazing extents, deck-room zone rects and the scripts/lib/route.cjs Ops anchors, each with in-process mutants that must fail the suite.
+// Note: evidence class Simulation verified (Node, loadShip headless); no browser. Usage: node scripts/guided-hall-sync-check.cjs. Exit 0 = all PASS.
 const { loadShip } = require('./lib/ship-headless.cjs');
 const route = require('./lib/route.cjs');
 

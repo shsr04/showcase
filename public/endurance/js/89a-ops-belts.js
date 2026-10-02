@@ -288,7 +288,7 @@ window.__halcyonFile = "89a-ops-belts.js";
       // Note: a closed leaf reads sealed in the boundary view, so sealed is no refusal; a deployed membrane cassette is one (the gate collider closes with it).
       let mem = null;
       if (b && row.gateDown) { try { mem = O.atmo.boundary(row.gateDown.replace('_door_' + B.gateLeaf, '_membrane')); } catch (e) { mem = null; } }
-      m.blocked = !!(b && (b.blocked || b.powered === false || b.jammed || b.interlockHeld || b.mode === 'closed' || (mem && mem.position < 0.98)));
+      m.blocked = !!(b && (b.blocked || b.powered === false || b.jammed || b.interlockHeld || b.autoClosed || b.mode === 'closed' || (mem && mem.position < 0.98)));
       if (!m.supply && m.v > 0 && !U.raised.supply) { U.raised.supply = true; O.diag.raise({ code: 'E-BLT-0104', device: U.id, detail: 'drive supply lost at ' + m.v.toFixed(1) + ' m/s' }); }
       if (m.supply) U.raised.supply = false;
       if (m.jam && !U.raised.trip) { U.raised.trip = true; O.diag.raise({ code: 'E-BLT-0101', device: U.id, detail: 'belt jammed, condition ' + (100 * m.cond).toFixed(0) + ' %' }); }
@@ -488,7 +488,7 @@ window.__halcyonFile = "89a-ops-belts.js";
 
   defineCatalogue();
   registerUnits();
-  installPrograms();
+  O.prog.installer(installPrograms);
 
   H.addModule({
     name: 'ops-belts',

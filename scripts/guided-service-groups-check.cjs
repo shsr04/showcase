@@ -1,7 +1,7 @@
 'use strict';
 // Note: F4 audit (service-group placement) without a browser: boots the real placement code headless (lib/ship-headless.cjs) and measures geometry.
 // Note: evidence class: Source/geometry (2-D (s,y) ray and grid checks on the real H.phys obstacles); not a walkthrough, not a fresh-player result.
-// Usage: node scripts/guided-service-groups-check.cjs [--json]   (exit 1 on any FAIL, about 25 s)
+// Usage: node scripts/guided-service-groups-check.cjs [--json]   (exit 1 on any FAIL)
 const { loadShip } = require('./lib/ship-headless.cjs');
 
 const JSON_OUT = process.argv.includes('--json');

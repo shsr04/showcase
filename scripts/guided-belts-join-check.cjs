@@ -16,7 +16,7 @@ const MUTANTS = {
   'skin-wrong-field': { patch: [['30-ring.js', 'return { v: Math.max(0, +m.v || 0), on: true };', 'return { v: Math.max(0, +m.a || 0), on: true };']], expect: ['skin', 'speed'] },
   'skin-gates-on-flags': { patch: [['30-ring.js', 'return { v: Math.max(0, +m.v || 0), on: true };', 'return { v: Math.max(0, +m.v || 0), on: m.supply !== false && !m.jam && !m.estop && !m.trips };']], expect: ['skin'] },
   'drive-stale-row': { patch: [['62-belt-drive.js', 'const U = H.opsBelts && H.opsBelts.units ? H.opsBelts.units[n] : null;', 'const U = H.opsBelts && H.opsBelts.units ? (api.old || (api.old = H.opsBelts.units.map((u) => ({ nominal: u.nominal, m: Object.assign({}, u.m) }))))[n] : null;']], expect: ['speed', 'drive'] },
-  'shader-index-off-by-one': { patch: [['30-ring.js', 'float bph = ring_pick(uBeltPh[bu >> 2], bu & 3);', 'float bph = ring_pick(uBeltPh[(bu + 1) >> 2], (bu + 1) & 3);']], expect: ['lookup'] },
+  'shader-index-off-by-one': { patch: [['30-ring.js', "float bph = ring_pick(${beltSel('uBeltPh')}, bu & 3);", "float bph = ring_pick(${beltSel('uBeltPh')}, (bu + 1) & 3);"]], expect: ['lookup'] },
   'drive-index-off-by-one': { patch: [['62-belt-drive.js', 'return list[i].n;', 'return list[i].n + 1;']], expect: ['lookup', 'drive'] },
   'alias-missing': { patch: [['89a-ops-belts.js', 'if (H.opsBind) H.opsBind.belt = {', 'if (false) H.opsBind.belt = {']], expect: ['alias', 'skin'] },
 };
@@ -222,6 +222,19 @@ async function playback(S, opts, log) {
   T('lookup', 'generated GLSL unit index equals the C.BELTS row for all ' + N + ' units, evaluated from the shader text', bad.gl.length === 0, bad.gl.slice(0, 3));
   T('lookup', 'shader phase and amount pick (uBeltPh/uBeltAmt packed 4 per vec4) reads the slot of the unit n for all ' + N + ' units', bad.pick.length === 0, bad.pick.slice(0, 3));
   T('lookup', 'player drive lookup H.beltDrive.at returns the C.BELTS row for all ' + N + ' units', bad.drive.length === 0, bad.drive.slice(0, 3));
+  // RC16-shaders-1: the unrolled select (constant slot index, ANGLE/D3D11) equals the former runtime index uBeltPh[bu >> 2] for every pixel input; the generated text has no runtime index.
+  const mkGl = (g) => new Function('sa', 'ms', 'y', 'RING_SPK', 'step', 'clampf', 'ring_pick', 'uBeltPh', 'uBeltAmt', g.split('\n').filter((l) => /^\s*(int bspan|int bu|float bin|float bph|float bam)/.test(l)).join('\n').replace(/\bint (\w+) =/g, 'const $1 =').replace(/\bfloat (\w+) =/g, 'const $1 =').replace(/\bint\(/g, 'Math.trunc(').replace(/\bfloor\(/g, 'Math.floor(').replace(/\bclamp\(/g, 'clampf(') + '; return { bu, bin, bph, bam };');
+  const oldGlsl = glsl.split('\n').map((l) => /^\s*float bph =/.test(l) ? '  float bph = ring_pick(uBeltPh[bu >> 2], bu & 3);' : /^\s*float bam =/.test(l) ? '  float bam = ring_pick(uBeltAmt[bu >> 2], bu & 3) * bin;' : l).join('\n');
+  const glOld = mkGl(oldGlsl), glNew = mkGl(glsl), stepF = (e, x) => (x < e ? 0 : 1), clampF = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), P4 = q4(phSyn), A4 = q4(amSyn);
+  const eqBad = []; let eqN = 0;
+  for (let sa = -0.37; sa < 6 * SPK + 1; sa += 1.13) for (let yy = -4; yy <= 4.001; yy += 0.5) {
+    eqN++;
+    const a = glOld(sa, mod(sa, SPK), yy, SPK, stepF, clampF, ring_pick, P4, A4), b = glNew(sa, mod(sa, SPK), yy, SPK, stepF, clampF, ring_pick, P4, A4);
+    if (a.bu !== b.bu || a.bin !== b.bin || !Object.is(a.bph, b.bph) || !Object.is(a.bam, b.bam)) { if (eqBad.length < 3) eqBad.push([sa, yy, a, b]); }
+  }
+  const nq2 = Math.ceil(N / 4);
+  const idxAll = [...glsl.matchAll(/uBelt(?:Ph|Amt)\s*\[([^\]]*)\]/g)].map((m) => m[1].trim());
+  T('lookup', 'unrolled slot select equals the former runtime index for ' + eqN + ' (arc, lateral) samples over every spoke and unit, and the generated text indexes uBeltPh/uBeltAmt only by literals 0..' + (nq2 - 1) + ' (' + idxAll.length + ' reads)', eqBad.length === 0 && idxAll.length === 2 * nq2 && idxAll.every((x) => /^\d+$/.test(x) && +x < nq2) && new Set(idxAll).size === nq2 && !/uBelt\w*\s*\[[^\]]*[a-z]/.test(glsl), { eqBad, idxAll });
   const src = fs.readFileSync(path.join(JS, '30-ring.js'), 'utf8');
   T('lookup', 'shader pattern uses the looked-up phase and amount (bph in the chevron arc, bam in the skin)', /float a = mod\(sa - bph, 30\.0\) - 15\.0/.test(lane.pattern) && /float bsk = bam \*/.test(lane.pattern), null);
   // UBO packing: flat Float32Array index n is slot (n >> 2, n & 3) of the vec4 array

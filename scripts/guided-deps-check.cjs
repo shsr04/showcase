@@ -1,5 +1,5 @@
 // Note: targeted check for the OPS.deps dependency registry of the Readings hierarchy (G20.3, TM-1, Q84). No browser: real sim, seed 731.
-// Note: DEPS_MUTANT=shortest|idsort|nodir|noscc|nowater|dangling must make this check fail; DEPS_JS_DIR points the sim at another JS tree (RED runs).
+// Note: DEPS_MUTANT=shortest|idsort|nodir|noscc|nowater|dangling|waterlink must make this check fail; DEPS_JS_DIR points the sim at another JS tree (RED runs).
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { createSimulation } = require('./lib/simulation.cjs');
@@ -56,6 +56,9 @@ function checkLayout(g, rows) {
     if (MODULE_MUTANTS.includes(MUTANT)) ev(`H.ops.deps._mutant = ${JSON.stringify(MUTANT)}; return 0;`);
     if (MUTANT === 'dangling') ev(`const d = H.ops.deps.DECL.water; d.push({ from: { group: 'water.pumps' }, to: { tpl: 'water.no_such_tank' }, via: 'mutant' }); H.ops.deps.declare('water', d); return 0;`);
 
+    // Note: waterlink = a water controller edge into the link/receiver chain (the opening fixture's chain leaking into water guidance).
+    if (MUTANT === 'waterlink') ev(`const d = H.ops.deps.DECL.water; d.push({ from: { id: /^water\\.controller$/ }, to: { id: /^comms\\.receiver_b$/ }, via: 'mutant' }); H.ops.deps.declare('water', d); return 0;`);
+
     // ---- (a) pure layout properties
     const G = graphs();
     for (const g of G) checkLayout(g, ev(`return H.ops.deps.layout(${JSON.stringify(g.nodes)}, ${JSON.stringify(g.edges)});`));
@@ -94,6 +97,22 @@ function checkLayout(g, rows) {
     }
     assert.deepEqual(missing, [], 'every listed subsystem has dependencies or a NO_DEPS reason');
 
+    // ---- (b2) AC7/A44: water and record-copy guidance derives from their own graph; the opening link-to-reception chain stays out of it
+    // Note: link chain = link slots/modules, thermal controllers' receivers, link recovery or reception nodes.
+    const LINK_NODE = /^(comms\.service_connection_|mod\.link_|comms\.receiver_)|link_recovery|reception/;
+    const scopeIds = ev(`return H.ops.equip.list((e) => e.subsystem === 'water' || e.interfaces.some((i) => i.code === 'REC_STORE')).map((e) => e.id);`);
+    assert.ok(scopeIds.includes('water.controller') && scopeIds.length > 10, 'AC7 scope holds the water controller and the record stores: ' + scopeIds.length);
+    const leaks = [];
+    for (const id of scopeIds) {
+      const c = ev(`const c = H.ops.deps.closure([${JSON.stringify(id)}], 4); return { nodes: c.nodes, edges: c.edges.map((e) => [e.from, e.to]) };`);
+      for (const n of c.nodes) if (LINK_NODE.test(n)) leaks.push(id + ' reaches ' + n);
+      for (const [f, t] of c.edges) if (LINK_NODE.test(f) || LINK_NODE.test(t)) leaks.push(id + ' edge ' + f + '>' + t);
+    }
+    assert.deepEqual(leaks, [], 'water/record-store dependency closure contains no link-to-reception node: ' + leaks.slice(0, 4).join('; '));
+    // Note: positive control: the same detector sees the chain from the thermal controller, so the empty result above is not vacuous.
+    const thermalHits = ev(`const c = H.ops.deps.closure(['thermal.controller_b'], 4); return c.nodes.filter((n) => /^comms\\.service_connection_/.test(n));`);
+    assert.ok(thermalHits.length >= 1 && thermalHits.every((n) => LINK_NODE.test(n)), 'detector sees the link slots from thermal.controller_b: ' + JSON.stringify(thermalHits));
+
     // ---- (c) counts
     const byKind = {}, bySub = {};
     for (const e of E) { byKind[e.kind] = (byKind[e.kind] || 0) + 1; if (e.kind === 'declared') bySub[e.subsystem] = (bySub[e.subsystem] || 0) + 1; }
@@ -105,6 +124,7 @@ function checkLayout(g, rows) {
     process.exit(0);
   } catch (e) {
     console.error('deps check: FAIL' + (MUTANT ? ' [mutant ' + MUTANT + ']' : '') + '\n' + (e && e.message || e));
+    if (MUTANT) console.error('MUTANT-KILLED deps ' + MUTANT + ': ' + String(e && e.message || e).split('\n')[0].slice(0, 160));
     w.close();
     process.exit(1);
   }

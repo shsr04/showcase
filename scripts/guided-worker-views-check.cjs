@@ -7,7 +7,14 @@ const path = require('node:path');
 const { createSimulation } = require('./lib/simulation.cjs');
 let failed = 0;
 const ok = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); if (!cond) failed++; };
+// Note: --push-rates runs only the slow E-033 push-rate measurement (own manifest entry, not --fast); the default run skips it.
+const PUSH_RATES_ONLY = process.argv.includes('--push-rates');
 async function main() {
+  if (PUSH_RATES_ONLY) {
+    await gatePushRates();
+    if (failed) { console.error(failed + ' check(s) failed'); process.exitCode = 1; } else console.log('worker views push-rate checks passed');
+    return;
+  }
   const w = createSimulation({ seed: 731 });
   const ev = (code) => vm.runInContext(code, w.sandbox);
   try {
@@ -37,7 +44,12 @@ async function main() {
     ok('re-send rate <= 2 Hz (+1 for the first sample)', sent <= Math.ceil(seconds * 2) + 1 && sent >= 1, { sent, seconds, n });
     // Note: Main-thread mirror wiring (source level): view registered and interval table present.
     const host = fs.readFileSync(path.join(__dirname, '../public/endurance/js/96-ops-sim-host.js'), 'utf8');
-    ok('host mirrors diag.log and pushes every mirrored view at most every 0.5 s (only world.gate is realtime)', /diag:\s*\['log'\]/.test(host) && /VIEW_INTERVAL = 0\.5/.test(host) && /REALTIME_VIEW = new Set\(\['world\.gate'\]\)/.test(host) && /every: intervalOf\(path\)/.test(host) && !/INTERVAL_VIEW\[/.test(host), null);
+    // Note: RC16-hz-1: the host's own interval rule is evaluated (not regex-matched); only the wiring `every: intervalOf(path)` stays a source match.
+    const ivl = hostIntervalOf(host);
+    ok('host interval rule evaluated: every mirrored view 0.5 s, only world.gate realtime', !!ivl && ivl('diag.log') === 0.5 && ivl('services.state') === 0.5 && ivl('world.gateRelease') === 0.5 && ivl('world.gate') === 0, ivl && [ivl('diag.log'), ivl('world.gate'), ivl('world.gateRelease')]);
+    ok('host mirrors diag.log and passes every: intervalOf(path) to each watch', /diag:\s*\['log'\]/.test(host) && /every: intervalOf\(path\)/.test(host) && !/INTERVAL_VIEW\[/.test(host), null);
+    const mut = (a, b) => { const f = hostIntervalOf(host.replace(a, b)); return !!f && f('diag.log') === 0.5 && f('services.state') === 0.5 && f('world.gate') === 0 && f('world.gateRelease') === 0.5; };
+    ok('hz-1 mutants: slower/faster interval, extra realtime view or realtime dropped are detected', !mut('VIEW_INTERVAL = 0.5', 'VIEW_INTERVAL = 2') && !mut("new Set(['world.gate'])", "new Set(['world.gate', 'services.state'])") && !mut("new Set(['world.gate'])", 'new Set([])') && !mut('REALTIME_VIEW.has(path) ? 0 : VIEW_INTERVAL', 'VIEW_INTERVAL') && mut('VIEW_INTERVAL = 0.5', 'VIEW_INTERVAL = 0.5'), null);
     // Note: E-020: five busy watches, 5 s of world time; unthrottled (every 0) versus the host's 0.5 s rule.
     const terms = ev(`H.ops.term.list().map((t) => t.id)`);
     const thermTerm = terms.find((t) => /thermal/.test(t)) || terms[0], workTerm = terms.find((t) => /robotics/.test(t)) || terms[0];
@@ -116,6 +128,48 @@ async function main() {
     ok('F-OPS-9 unknown event id reads as null (no replica fallback)', wr === null, wr);
   } finally { w.close(); }
   if (failed) { console.error(failed + ' check(s) failed'); process.exitCode = 1; } else console.log('worker views checks passed');
+}
+// Note: RC16-hz-2 / E-033: measured push rates of the two gate views; the host rule is read from 96-ops-sim-host.js, so removing world.gate from REALTIME_VIEW or making gateRelease realtime changes the measurement and fails.
+async function gatePushRates() {
+  const hostSrc = fs.readFileSync(path.join(__dirname, '../public/endurance/js/96-ops-sim-host.js'), 'utf8');
+  const everyOf = (src, p) => { const f = hostIntervalOf(src); return f ? f(p) : NaN; };
+  const run = async (src) => {
+    const w = createSimulation({ seed: 731 });
+    const ev = (code) => vm.runInContext(code, w.sandbox);
+    try {
+      await w.init(); await w.jump(5);
+      const dt = ev('H.ops.clock.DT'), rid = 'bnd.gate_a1.release_a_button';
+      // Note: gate 0 holds a running release (holdLeft, battery change every tick); gate 1 is requested open and closed so its leaf keeps moving.
+      await w.command('panelControls.operate', [rid, 'lift', { by: 'player' }]); await w.command('panelControls.operate', [rid, undefined, { by: 'player' }]);
+      await w.send('watch', { key: 'g', path: 'world.gate', args: [1], every: everyOf(src, 'world.gate') });
+      await w.send('watch', { key: 'r', path: 'world.gateRelease', args: [0], every: everyOf(src, 'world.gateRelease') });
+      const from = w.messages.length, n = Math.round(10 / dt), c = { g: 0, r: 0, gTicks: 0, rTicks: 0 };
+      let lg = null, lr = null;
+      for (let i = 0; i < n; i++) {
+        if (i % 12 === 0) ev(`H.ops.world.requestGate(1, '${(i / 12) % 2 ? 'closed' : 'open'}')`);
+        await w.send('advance', { dt, maxTicks: 1, requestId: undefined });
+        const g = JSON.stringify(ev('H.ops.world.gate(1)')), r = JSON.stringify(ev('H.ops.world.gateRelease(0)'));
+        if (g !== lg) c.gTicks++; if (r !== lr) c.rTicks++; lg = g; lr = r;
+      }
+      for (const m of w.messages.slice(from)) if (m.type === 'snapshot') for (const v of m.data.views) if (v.key === 'g' || v.key === 'r') c[v.key]++;
+      return Object.assign(c, { seconds: n * dt });
+    } finally { w.close(); }
+  };
+  const good = await run(hostSrc);
+  console.log('gate pushes in ' + good.seconds + ' s: world.gate ' + good.g + ' of ' + good.gTicks + ' changed ticks; gateRelease ' + good.r + ' of ' + good.rTicks + ' changed ticks');
+  const realtimeOk = (c) => c.gTicks >= 10 && c.g === c.gTicks, throttledOk = (c) => c.rTicks >= 10 && c.r <= Math.ceil(c.seconds * 2) + 1 && c.r >= 1;
+  ok('E-033 measured: world.gate is pushed on every tick its value changes (leaf moving, >= 10 changes)', realtimeOk(good), good);
+  ok('E-033 measured: world.gateRelease is pushed at most 2 Hz although its value changes every tick', throttledOk(good), good);
+  const slowGate = await run(hostSrc.replace("new Set(['world.gate'])", 'new Set([])'));
+  ok('E-033 mutant: world.gate dropped from the realtime set is detected by the measurement', !realtimeOk(slowGate), slowGate);
+  const fastRelease = await run(hostSrc.replace("new Set(['world.gate'])", "new Set(['world.gate', 'world.gateRelease'])"));
+  ok('E-033 mutant: world.gateRelease made realtime is detected by the measurement', !throttledOk(fastRelease), fastRelease);
+}
+// Note: evaluates the host's VIEW_INTERVAL, REALTIME_VIEW and intervalOf declarations as written in 96-ops-sim-host.js.
+function hostIntervalOf(src) {
+  const parts = ['VIEW_INTERVAL', 'REALTIME_VIEW', 'intervalOf'].map((n) => new RegExp('^\\s*const ' + n + ' = [^\\n]*;$', 'm').exec(src));
+  if (parts.some((x) => !x)) return null;
+  try { return new Function(parts.map((x) => x[0]).join('\n') + '\nreturn intervalOf;')(); } catch (e) { return null; }
 }
 async function assertRejects(fn, name) { try { await fn(); ok(name, false, 'did not reject'); } catch (e) { ok(name, /not writable|not readable|unknown/.test(e.message), e.message); } }
 main().catch((e) => { console.error(e.stack); process.exitCode = 1; });

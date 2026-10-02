@@ -160,6 +160,8 @@ window.__halcyonFile = "61-level-lifts.js";
   const DS = H.mat.FLAG.DOUBLE_SIDED;
   // Note: landing names of the car panel and the position indicator (upper row first); the labels are written from these.
   const STOPS = ['deck', 'level'];
+  // Note: liner colours: warm grey walls with a blue-grey band; emissive stays at the RC-S10 floor of 0.4 (A9) and no higher, 0.45 on near-white blew out to a flat void.
+  const LINER_WALL = 0xbdb7a8, LINER_TRIM = 0x7f8d96, LINER_EMIS = 0.4;
   // Note: RC-S10: the cab lights itself (an always-on lamp, a lit liner on the inner faces, matt white instead of brushed metal) because no scene light reaches the shaft; stencil-font labels name the car buttons and the indicator rows.
   function buildCabMesh(MB) {
     return mk(6144, (mb) => {
@@ -188,11 +190,16 @@ window.__halcyonFile = "61-level-lifts.js";
       mb.box([IN_X0 + 0.015, 2.28, 0], [0.015, 0.1, 0.4]);
       // Note: lit liner on the inner faces (0.008 m thick, matt, emissive) and a darker floor.
       const xm = (IN_X0 + IN_X1) / 2, xh = (IN_X1 - IN_X0) / 2, T = 0.004;
-      col(mb, 0xe9e4d8, 0.8, 0.05, 0.45, 0);
+      col(mb, LINER_WALL, 0.8, 0.05, LINER_EMIS, 0);
       mb.box([IN_X1 - T, hh / 2, 0], [T, hh / 2, IN_Z]);
       for (const sg of [-1, 1]) mb.box([xm, hh / 2, sg * (IN_Z - T)], [xh, hh / 2, T]);
       for (const sg of [-1, 1]) mb.box([IN_X0 + T, hh / 2, sg * (dz + (IN_Z - dz) / 2)], [T, hh / 2, (IN_Z - dz) / 2]);
       mb.box([IN_X0 + T, (CAB.doorH + hh) / 2, 0], [T, (hh - CAB.doorH) / 2, dz]);
+      // Note: darker wainscot band (0.30 .. 0.52 m) and two corner posts break up the flat liner so the cab reads as a room, not a bright void (RC16-stillsjudge-9).
+      col(mb, LINER_TRIM, 0.8, 0.05, LINER_EMIS, 0);
+      mb.box([IN_X1 - T - 0.006, 0.41, 0], [0.006, 0.11, IN_Z]);
+      for (const sg of [-1, 1]) mb.box([xm, 0.41, sg * (IN_Z - T - 0.006)], [xh, 0.11, 0.006]);
+      for (const sg of [-1, 1]) mb.box([IN_X1 - 0.03, hh / 2, sg * (IN_Z - 0.03)], [0.03, hh / 2, 0.03]);
       col(mb, 0x6b727a, 0.7, 0.1, 0.18, 0);
       mb.box([xm, T, 0], [xh, T, IN_Z]);
       // Note: car panel labels above the two buttons (upper button = first stop) and indicator row labels right of the lamp windows; light ink, double sided so the winding cannot hide them.
@@ -206,16 +213,19 @@ window.__halcyonFile = "61-level-lifts.js";
       }
     }, MB);
   }
+  const LEAF_METAL = 0.35;
   const leafCache = {};
+  const leafFn = (w, h, c0) => (mb) => {
+    // Note: matt painted leaf (metal 0.35): a polished leaf (metal 0.85) renders near black in the unlit shaft (RC16-stillsjudge-9).
+    col(mb, c0, 0.5, LEAF_METAL, 0, 2);
+    mb.box([0, h / 2, 0], [0.02, h / 2, w / 2]);
+    col(mb, 0x2a3036, 0.5, 0.6, 0, 2);
+    mb.box([0, h - 0.03, 0], [0.025, 0.03, w / 2]);
+    mb.box([0, 0.025, 0], [0.025, 0.025, w / 2]);
+  };
   function leafMesh(w, h, c0 = 0xd8dbde) {
     const key = w + 'x' + h + 'x' + c0;
-    return leafCache[key] || (leafCache[key] = mk(512, (mb) => {
-      col(mb, c0, 0.35, 0.85, 0, 2);
-      mb.box([0, h / 2, 0], [0.02, h / 2, w / 2]);
-      col(mb, 0x2a3036, 0.5, 0.6, 0, 2);
-      mb.box([0, h - 0.03, 0], [0.025, 0.03, w / 2]);
-      mb.box([0, 0.025, 0], [0.025, 0.025, w / 2]);
-    }));
+    return leafCache[key] || (leafCache[key] = mk(512, leafFn(w, h, c0)));
   }
   const lampMesh = {};
   function lampM(c) { return lampMesh[c] || (lampMesh[c] = mk(64, (mb) => { col(mb, c, 0.3, 0, 1, 0, NE); mb.box([0, 0, 0], [0.01, 0.04, 0.04]); })); }
@@ -258,8 +268,8 @@ window.__halcyonFile = "61-level-lifts.js";
     H.render.addStatic({ mesh: mb.upload(), castShadow: false });
   }
   // Note: guide rails and a pit buffer in each shaft, drawn as one static mesh (the shaft walls themselves are part of 30-ring's level and deck meshes).
-  function buildShaftFittings() {
-    const mb = new H.MeshBuilder(8192);
+  function shaftMesh(MB) {
+    const mb = new MB(8192);
     mb.setColor(0xc9cdd2, 0.35).setMat(0.85, 0, 2, ZR);
     for (const q of cars) {
       const sh = q.sh;
@@ -270,12 +280,15 @@ window.__halcyonFile = "61-level-lifts.js";
       mb.setColor(0xe0b000, 0.5).setMat(0, 0, 0, ZR);
       const p = geo.cyl(wrapS(sh.sCab) / R, sh.yc, sh.rhoLevel - 0.02);
       mb.pushTransform(geo.basis(p, 0));
-      mb.box([0, 0.12, 0], [0.4, 0.12, 0.4]);
+      // Note: the buffer sits under the level stop (local up = +y): its top stays below the cab floor line y = 0.02 (the car floor rests on the level floor), never through the cab (RC16-stillsjudge-9).
+      mb.box([0, PIT_BUFFER.y, 0], [0.4, PIT_BUFFER.h, 0.4]);
       mb.popTransform();
       mb.setColor(0xc9cdd2, 0.35).setMat(0.85, 0, 2, ZR);
     }
-    H.render.addStatic({ mesh: mb.upload(), castShadow: false });
+    return mb;
   }
+  const PIT_BUFFER = { y: -0.14, h: 0.12 };
+  function buildShaftFittings() { H.render.addStatic({ mesh: shaftMesh(H.MeshBuilder).upload(), castShadow: false }); }
 
   // ---------------------------------------------------------------- presence sensing and events
   const landingEnd = (q, p) => {
@@ -373,6 +386,9 @@ window.__halcyonFile = "61-level-lifts.js";
     },
     // Note: test hook: the cab mesh drawn into a recording builder class (materials, boxes, text) without GL.
     buildCabWith(MB) { return buildCabMesh(MB); },
+    // Note: test hooks: the door leaf mesh and the shaft fittings (guide rails, pit buffer) drawn into a recording builder class.
+    leafWith(MB) { return mk(512, leafFn(CAB.doorW / 2, CAB.doorH, 0xd8dbde), MB); },
+    shaftWith(MB) { return shaftMesh(MB); },
     poseNow() { for (const q of cars) { readMachine(q, 0); snap(q); const L = liftOf(q.k); if (L) { q.evDoor = L.m.cmd.door; q.evRun = L.m.brake < 0.999; q.evAt = q.at; q.lastAt = q.at; } } },
   };
 

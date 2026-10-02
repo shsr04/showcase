@@ -11,9 +11,26 @@ const { loadRing } = require('./lib/ring-headless.cjs');
 
 const JSON_OUT = process.argv.includes('--json');
 const MAP_WING = (process.argv.find((a) => a.startsWith('--map=')) || '').slice(6); // Note: --map=<wing> prints an ASCII occupancy map of that wing (debug).
+const MUTATE = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
+const mutate = require('./lib/mutate.cjs');
+// Note: --mutate=NAME loads a deliberately defective product tree (loadRing patch); the check must exit 1 with MUTANT-KILLED (lib/mutate.cjs contract).
+const MUTANTS = {
+  'jam-open': ['20-structure.js', "(st.jam ? st.amt * (w / 2 - LEAF_TRAVEL_INSET) >= H.C.PLAYER_RADIUS + JAM_PASS_MARGIN : st.amt > 0.9)", '(st.jam || st.amt > 0.9)'],
+  'rib-step': ['30-ring.js', 'RIB_STEP = 6;', 'RIB_STEP = 5;'],
+  'rib-drop': ['30-ring.js', "          W.ribs.at.push(s);\n          bx(", "          if (W.ribs.at.length === 1 && !W.ribs.skipped) { W.ribs.skipped = 1; continue; }\n          W.ribs.at.push(s);\n          bx("],
+  'rib-offgrid': ['30-ring.js', 's += RIB_STEP) {\n          if (dsU', 's += (s < S(hallU[0]) + 4 ? RIB_STEP + 1 : RIB_STEP)) {\n          if (dsU'],
+  'arch-narrow': ['30-ring.js', 'a: Math.min(yh - 1, yh + 1), b: Math.max(yh - 1, yh + 1), k: \'gap\'', "a: yh - 1, b: yh + 0.2, k: 'gap'"],
+};
+let mutantPatch = null;
+if (MUTATE) {
+  if (!MUTANTS[MUTATE]) mutate.unknown(MUTATE, Object.keys(MUTANTS));
+  const [mf, from, to] = MUTANTS[MUTATE];
+  mutantPatch = (f, src) => { if (f !== mf) return src; try { return mutate.replaceOnce(src, from, to, f); } catch (e) { mutate.broken(MUTATE, e); } };
+}
 const T0 = Date.now();
 
 // ------------------------------------------------------------------ data tables
+const RIB_STEP = 6;      // Note: structural rib spacing along a hall wall (m), 30-ring.js RIB_STEP.
 const CFG = {
   radius: 0.36,          // player circle radius (m)
   res: 0.2,              // fine tile cell (m)
@@ -63,7 +80,7 @@ const f2 = (v) => v.toFixed(2);
 
 async function main() {
   const boot = [];
-  const { H } = await loadRing({ log: (m) => boot.push(m) });
+  const { H } = await loadRing({ log: (m) => boot.push(m), patch: mutantPatch || undefined });
   const C = H.C, R = C.R_FLOOR, HC = C.HOME_CORE, FR = HC.floorRho, CIRC = 2 * Math.PI * R, SPORT = HC.portal.theta * R;
   const YOFF = 64, TILE = 32, STEP_UP = C.STEP_UP;
   const hash = H.phys.hashes.ring;
@@ -342,7 +359,7 @@ async function main() {
     exit: (k) => { const L = levels[k]; return { s: L.sP - 10.5, y: L.side * 20, l: 0, label: 'Deck exit ' + k }; },
     cabinDoor: (n) => ({ s: SPORT - 28, y: 4, l: 1, label: 'C-' + String(n).padStart(2, '0') + ' doorway' }),
     gate: (gi, side) => {
-      const gs = C.GATE_THETA[gi] * R, ped = [...doorInfo.values()].filter((e) => e.d.id.startsWith('structure-gate-' + gi + '-') && !e.d.id.includes('jam')).sort((a, b) => Math.abs(a.d.y) - Math.abs(b.d.y))[0];
+      const gs = C.GATE_THETA[gi] * R, ped = [...doorInfo.values()].filter((e) => e.d.id.startsWith('structure-gate-' + gi + '-')).sort((a, b) => Math.abs(a.d.y) - Math.abs(b.d.y))[0];
       return { s: gs + (side === 'in' ? 3 : -3), y: ped.d.y + ped.a.mid, l: 0, label: 'Gate ' + C.GATE_NAMES[gi] + ' ' + side };
     },
     wing: (key, at) => {
@@ -473,7 +490,7 @@ async function main() {
 
   // ---------------------------------------------------------------- 3. routes
   const featurePts = [];
-  for (const [gi, gs] of C.GATE_THETA.entries()) for (const e of doorInfo.values()) if (e.d.id.startsWith('structure-gate-' + gi + '-') && !e.d.id.includes('jam')) featurePts.push({ s: gs * R, y: e.d.y });
+  for (const [gi, gs] of C.GATE_THETA.entries()) for (const e of doorInfo.values()) if (e.d.id.startsWith('structure-gate-' + gi + '-')) featurePts.push({ s: gs * R, y: e.d.y });
   for (const k of Object.keys(levels)) featurePts.push({ s: levels[k].sP - 10.5, y: levels[k].side * 20 });
   for (const k of new Set([...EGRESS_WINGS, ...DOOR_WINGS])) { const g = WG(k); if (g.layer === 0) featurePts.push({ s: g.W.entryS, y: g.y0 }); }
   const dist2 = (a, b) => Math.hypot(wrapDiff(a.s - b.s), a.y - b.y);
@@ -551,7 +568,7 @@ async function main() {
       for (let i = 1; i < path.length; i++) {
         const a = wrapDiff(path[i - 1].s - gs), b = wrapDiff(path[i].s - gs);
         if (a * b <= 0 && Math.abs(a - b) < 20) {
-          const y = (path[i - 1].y + path[i].y) / 2, best = [...doorInfo.values()].filter((e) => e.d.id.startsWith('structure-gate-' + gi + '-') && !e.d.id.includes('jam')).sort((p, q) => Math.abs(p.d.y - y) - Math.abs(q.d.y - y))[0];
+          const y = (path[i - 1].y + path[i].y) / 2, best = [...doorInfo.values()].filter((e) => e.d.id.startsWith('structure-gate-' + gi + '-')).sort((p, q) => Math.abs(p.d.y - y) - Math.abs(q.d.y - y))[0];
           hits.push({ gate: C.GATE_NAMES[gi], door: best ? best.d.id : '?', y: f1(y), width: best ? f2(best.a.width) : '?' });
           break;
         }
@@ -613,7 +630,7 @@ async function main() {
 
   // ---------------------------------------------------------------- 3 (gates): pedestrian opening of the report gates
   for (const gi of GATE_REPORT) {
-    const gs = C.GATE_THETA[gi] * R, name = C.GATE_NAMES[gi], ents = [...doorInfo.values()].filter((e) => e.d.id.startsWith('structure-gate-' + gi + '-') && !e.d.id.includes('jam')).sort((p, q) => p.d.y - q.d.y);
+    const gs = C.GATE_THETA[gi] * R, name = C.GATE_NAMES[gi], ents = [...doorInfo.values()].filter((e) => e.d.id.startsWith('structure-gate-' + gi + '-')).sort((p, q) => p.d.y - q.d.y);
     const col = hash.items.filter((it) => it.tag === 'structure-gates' && Math.abs(wrapDiff(it.s - gs)) < 1).length;
     const ped = ents.slice().sort((p, q) => Math.abs(p.d.y) - Math.abs(q.d.y))[0];
     const bad = ents.filter((e) => e.blocks).map((e) => e.d.id + ' aperture ' + f2(e.a.width));
@@ -690,11 +707,26 @@ async function main() {
   }
   // ---------------------------------------------------------------- 7. A30 spacious connected architecture (all deck wings): wide halls, hall ceiling, archways, wing rects
   {
-    const deckKeys = Object.keys(wingsInfo).filter((k) => wingsInfo[k].deck), bad = [], warns = [], rows = [];
+    const deckKeys = Object.keys(wingsInfo).filter((k) => wingsInfo[k].deck), bad = [], warns = [], rows = [], ribRows = [], archW = [];
     for (const key of deckKeys) {
       const W = wingsInfo[key], g = WG(key), hwid = Math.abs(W.hB - W.hA);
       if (hwid < CFG.hallMin) bad.push(key + ': hall only ' + f1(hwid) + ' m wide (need >= ' + CFG.hallMin + ')');
-      if (key !== 'ops' && !(W.hallH >= 4.0)) bad.push(key + ': hall ceiling ' + f1(W.hallH) + ' m (need >= 4.0 for a wide hall)');
+      // Note: C-023 AC4 / E-040 = consistent style (rib spacing, archway), NOT equal ceiling height; the ceiling is a report row only.
+      const rb = W.ribs;
+      if (!rb || !rb.at || !rb.at.length) bad.push(key + ': hall has no wall ribs');
+      else {
+        if (rb.step !== RIB_STEP) bad.push(key + ': rib step ' + rb.step + ' m (style rule ' + RIB_STEP + ' m)');
+        // Note: every grid position first + k*step is either a rib or explained by a door (within doorClear) or the stair span; no rib sits off the grid.
+        const missing = [];
+        for (let s = rb.first; s < rb.last; s += RIB_STEP) {
+          const has = rb.at.some((a) => Math.abs(a - s) < 1e-6), why = rb.doors.some((u) => Math.abs(u - s) < rb.doorClear) || (rb.stair && s > rb.stair[0] && s < rb.stair[1]);
+          if (!has && !why) missing.push(f1(s));
+        }
+        const off = rb.at.filter((a) => { const k = (a - rb.first) / RIB_STEP; return Math.abs(k - Math.round(k)) > 1e-6; });
+        if (missing.length) bad.push(key + ': rib missing at s ' + missing.slice(0, 4).join(', ') + ' (no door or stair there)');
+        if (off.length) bad.push(key + ': rib off the ' + RIB_STEP + ' m grid at s ' + off.slice(0, 4).map(f1).join(', '));
+        ribRows.push(key + ' ribs ' + rb.at.length + ' at ' + RIB_STEP + ' m step');
+      }
       // Note: clear walking span across the hall, sampled every 2 m along the hall, longest run of passable fine cells (feet circle 0.36 m).
       const hy0 = Math.min(W.y0 + W.dir * W.hA, W.y0 + W.dir * W.hB), hy1 = Math.max(W.y0 + W.dir * W.hA, W.y0 + W.dir * W.hB);
       let worst = 99, n = 0, short = 0;
@@ -718,11 +750,30 @@ async function main() {
         }
         const wallY = yHall + r.inw * 4.0, solidBeside = !fine.pass(fine.ix(r.s1), fine.iy(wallY), 0) || !fine.pass(fine.ix(r.s1 + 0.1), fine.iy(wallY), 0);
         if (!open) bad.push(key + '/' + r.label + ': archway at s' + f1(r.s1) + ' not passable between the rooms (path ' + (plen === null ? 'none' : f1(plen) + ' m') + ')');
+        // Note: archway style: clear centre span of the opening at the partition (feet circle 0.36 m, so a 2 m archway measures about 1.3 m) and its centre against the design line 1.4 inw in from the hall wall.
+        {
+          const colOk = (y) => fine.pass(fine.ix(r.s1), fine.iy(y), 0);
+          let lo = ya, hi = ya;
+          if (colOk(ya)) { while (colOk(lo - fine.res) && ya - lo < 4) lo -= fine.res; while (colOk(hi + fine.res) && hi - ya < 4) hi += fine.res; }
+          const wid = colOk(ya) ? hi - lo + fine.res : 0;
+          const cen = (lo + hi) / 2;
+          archW.push({ id: key + '/' + r.label, wid, off: Math.abs(cen - ya) });
+        }
         if (!solidBeside) warns.push(key + '/' + r.label + ': partition beside the archway is not solid at depth 4 m (' + f1(wallY) + ')');
         rows.push(key + '/' + r.label + ' arch s' + f1(r.s1) + ' room-to-room path ' + (plen === null ? 'none' : f1(plen) + ' m'));
       }
-      rows.push(key + ' hall ' + f1(hwid) + ' m, ceiling ' + f1(W.hallH) + ' m, worst clear span ' + f1(worst) + ' m');
+      rows.push(key + ' hall ' + f1(hwid) + ' m, ceiling ' + f1(W.hallH) + ' m (reported, not asserted), worst clear span ' + f1(worst) + ' m');
     }
+    if (archW.length) {
+      const ws = archW.map((a) => a.wid), mean = ws.reduce((x, y) => x + y, 0) / ws.length;
+      for (const a of archW) {
+        if (a.wid < 1.0 || a.wid > 1.7) bad.push(a.id + ': archway clear span ' + f2(a.wid) + ' m (style: 2 m archway, 1.0-1.7 m for the feet circle)');
+        else if (Math.abs(a.wid - mean) > 0.3) bad.push(a.id + ': archway span ' + f2(a.wid) + ' m differs from the ' + archW.length + '-archway mean ' + f2(mean) + ' m by more than 0.3 m');
+        if (a.off > 0.4) bad.push(a.id + ': archway centre ' + f2(a.off) + ' m off the style line (1.4 inw from the hall wall)');
+      }
+      rows.push('archways ' + archW.length + ': span ' + f2(Math.min(...ws)) + '..' + f2(Math.max(...ws)) + ' m, max centre offset ' + f2(Math.max(...archW.map((a) => a.off))) + ' m');
+    }
+    rows.push(...ribRows);
     // Note: deck wing rectangles must not overlap each other nor leave the walkable deck.
     const rects = deckKeys.map((k) => [k, WG(k).rect]);
     for (let i = 0; i < rects.length; i++) {
@@ -733,10 +784,38 @@ async function main() {
         if (wrapDiff(a.s0 - b.s0) < 0 ? wrapDiff(b.s0 - a.s1) < 0 : wrapDiff(a.s0 - b.s1) < 0) if (a.y0 < b.y1 && b.y0 < a.y1) bad.push(ka + ' overlaps ' + kb);
       }
     }
-    record('a30.architecture', 'A30: ' + deckKeys.length + ' deck wings with halls >= ' + CFG.hallMin + ' m, clear span >= ' + CFG.hallClear + ' m, hall ceilings, archways passable, wing rects disjoint', !bad.length, bad, { rows }, warns);
+    record('a30.architecture', 'A30: ' + deckKeys.length + ' deck wings with halls >= ' + CFG.hallMin + ' m, clear span >= ' + CFG.hallClear + ' m, rib spacing and archway style (no equal-height claim), archways passable, wing rects disjoint', !bad.length, bad, { rows }, warns);
+  }
+  // ---------------------------------------------------------------- 8. jammed gate leaf: planners (isOpen) must agree with the real leaf collider (RC16-shaders-4)
+  {
+    const gates = H.structure.gateDoors, bad = [], rows = [];
+    const byId = new Map(H.phys.doors.map((d) => [d.id, d]));
+    // Note: the real collider is two boxes from the half gap g to the door edge (08-physics leaf branch); a capsule of radius CFG.radius passes the centre line iff g >= radius.
+    const AMTS = [0, 0.1, 0.2, 0.3, 0.45, 0.6, 0.8, 0.95, 1];
+    for (const st of gates) {
+      const d = byId.get(st.id);
+      if (!d) { bad.push(st.id + ': no door record'); continue; }
+      const keep = { jam: st.jam, amt: st.amt, mem: H.structure.gateMem[st.gi] && H.structure.gateMem[st.gi].mem };
+      let wrongOpen = 0, wrongClosed = 0, healthyBad = 0;
+      for (const jam of [true, false]) for (const amt of AMTS) {
+        st.jam = jam; st.amt = amt;
+        const g = Number(d.leaf()), passes = g >= CFG.radius, open = !!d.isOpen();
+        if (open && !passes) { wrongOpen++; if (bad.length < 8) bad.push(st.id + (jam ? ' jammed' : ' healthy') + ' at amt ' + amt + ': isOpen true but half gap ' + f2(g) + ' m < capsule radius ' + CFG.radius); }
+        // Note: the planner may be conservative only inside the band where the capsule just fits (margin 0.1 m).
+        if (!open && g >= CFG.radius + 0.1 && jam) { wrongClosed++; if (bad.length < 8) bad.push(st.id + ' jammed at amt ' + amt + ': isOpen false but half gap ' + f2(g) + ' m clears the capsule'); }
+        if (!jam && amt > 0.9 && !open) healthyBad++;
+        if (!jam && amt <= 0.05 && open) healthyBad++;
+      }
+      if (healthyBad) bad.push(st.id + ': healthy leaf open/closed reading changed (' + healthyBad + ' cases)');
+      if (st.gi === 0) rows.push(st.id + ' w ' + f1(st.w) + ' m: jammed amt 0.1 half gap ' + f2((st.jam = true, st.amt = 0.1, d.leaf())) + ' m isOpen ' + (!!d.isOpen()) + '; amt 0.6 half gap ' + f2((st.amt = 0.6, d.leaf())) + ' m isOpen ' + (!!d.isOpen()));
+      st.jam = keep.jam; st.amt = keep.amt;
+    }
+    if (!gates.length) bad.push('no gate doors');
+    record('gate.jam', 'Jammed gate leaf: isOpen agrees with the leaf collider aperture at every stop position (' + gates.length + ' doors x ' + AMTS.length + ' positions)', !bad.length, bad, { rows });
   }
   // ---------------------------------------------------------------- report
   const failed = results.filter((r) => !r.pass);
+  if (MUTATE) { if (failed.length) mutate.killed(MUTATE, failed.map((r) => r.id + ': ' + r.detail.slice(0, 2).join('; ')).join(' | ')); mutate.survived(MUTATE); }
   if (JSON_OUT) {
     process.stdout.write(JSON.stringify({ pass: !failed.length, ms: Date.now() - T0, bootErrors: boot, results, routes: routeRows, assumptions: [...assumptions] }, null, 1) + '\n');
   } else {

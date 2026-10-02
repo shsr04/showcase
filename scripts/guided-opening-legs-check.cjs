@@ -5,35 +5,29 @@
 // Note: evidence class: Simulation verified (worker code in vm) plus the page functions run against stubs; not a browser run, not a fresh-player result.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createSimulation } = require('./lib/simulation.cjs');
 const OPEN = require('./lib/opening.cjs');
+const { withMutantDir, replaceOnce, runMutant } = require('./lib/mutate.cjs');
 
 const SRC = path.resolve(__dirname, '../public/endurance/js');
 const mutate = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9) || null;
 const results = [];
 const check = (name, ok, detail) => { results.push([name, !!ok]); console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ' :: ' + JSON.stringify(detail).slice(0, 1200))); };
 
-// Note: mutants as (file, from, to) edits of the copied worker JS; each edit must find its text, else the mutant itself is stale and the run fails.
+// Note: mutants as (file, from, to) edits of the copied worker JS or, for 99-main.js, of the page text read here; a missing or doubled anchor is exit 2, never a kill.
 const MUTANTS = {
   // ACK drops the unresolved condition from the C&W list: ACK would then read as Cleared.
   'ack-clears': ['87b-ops-faults.js', "state: a.cond ? 'present' : 'event',", "state: a.cond && !a.acked ? 'present' : 'event',"],
   // Restore advances the clock by one second (a resume that re-applies an opening step).
   'resume-advances': ['88-ops-save.js', "save.restored = { savedAt: rec.savedAt,", "O.clock.t += 1; save.restored = { savedAt: rec.savedAt,"],
 };
-function sourceDir() {
-  if (!mutate || !MUTANTS[mutate]) return SRC;
-  const [file, from, to] = MUTANTS[mutate];
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opening-legs-' + mutate + '-'));
-  for (const f of fs.readdirSync(SRC)) fs.copyFileSync(path.join(SRC, f), path.join(dir, f));
-  const text = fs.readFileSync(path.join(dir, file), 'utf8');
-  if (!text.includes(from)) { console.log('FAIL mutant ' + mutate + ' is stale: text not found in ' + file); process.exit(2); }
-  fs.writeFileSync(path.join(dir, file), text.replace(from, to));
-  return dir;
-}
-const DIR = sourceDir();
+const MAIN_MUTANTS = {
+  'view-no-preroll': ['if (H.app.applyView(view)) { H.app.startView = view; await openingAdvance(0); return; }', 'if (H.app.applyView(view)) { H.app.startView = view; return; }'],
+  'story-no-advance': ['await openingAdvance(story ? 2 : rest ? -Infinity : 0);', 'await openingAdvance(story ? 0 : rest ? -Infinity : 0);'],
+};
+let DIR = SRC;
 const fresh = async (search, seed = 731, storage) => { const w = createSimulation({ seed, search, storage, directory: DIR }); await w.init(); return w; };
 const ev = (w, s) => vm.runInContext(s, w.sandbox);
 const J = (w, s) => JSON.parse(ev(w, 'JSON.stringify(' + s + ')'));
@@ -58,13 +52,7 @@ function extractFn(text, header) {
   return text.slice(at, i + 1);
 }
 const MAIN = fs.readFileSync(path.join(SRC, '99-main.js'), 'utf8');
-const mainSrc = () => {
-  let t = MAIN;
-  if (mutate === 'view-no-preroll') t = t.replace('if (H.app.applyView(view)) { H.app.startView = view; await openingAdvance(0); return; }', 'if (H.app.applyView(view)) { H.app.startView = view; return; }');
-  if (mutate === 'story-no-advance') t = t.replace('await openingAdvance(story ? 2 : rest ? -Infinity : 0);', 'await openingAdvance(story ? 0 : rest ? -Infinity : 0);');
-  if (mutate && ['view-no-preroll', 'story-no-advance'].includes(mutate) && t === MAIN) { console.log('FAIL mutant ' + mutate + ' is stale: text not found in 99-main.js'); process.exit(2); }
-  return t;
-};
+const mainSrc = () => (MAIN_MUTANTS[mutate] ? replaceOnce(MAIN, MAIN_MUTANTS[mutate][0], MAIN_MUTANTS[mutate][1], '99-main.js') : MAIN);
 
 // Note: runs the real placeStart/openingAdvance against a real simulation world (non-worker branch) with stubs for the page-only objects.
 async function placeStartRun(search, opts = {}) {
@@ -89,8 +77,8 @@ async function placeStartRun(search, opts = {}) {
   return { w, t0, t: ev(w, 'H.ops.clock.t'), clock: ev(w, 'H.ops.clock.fmt()'), cw: cwNow(w), calls };
 }
 
-(async () => {
-  if (mutate && !['ack-clears', 'resume-advances', 'view-no-preroll', 'story-no-advance'].includes(mutate)) { console.log('FAIL unknown mutant ' + mutate); process.exit(2); }
+async function run(dir) {
+  DIR = dir || SRC;
 
   // ---------------------------------------------------------------- J01: opening, no ACK
   const w = await fresh('?newrun=1');
@@ -174,5 +162,17 @@ async function placeStartRun(search, opts = {}) {
 
   const failed = results.filter((r) => !r[1]);
   console.log('\n' + (results.length - failed.length) + '/' + results.length + ' checks passed' + (mutate ? ' (mutant ' + mutate + ')' : ''));
-  process.exitCode = failed.length ? 1 : 0;
+  return failed.length;
+}
+(async () => {
+  if (mutate) {
+    const known = [...Object.keys(MUTANTS), ...Object.keys(MAIN_MUTANTS)];
+    await runMutant(mutate, known, async () => {
+      mainSrc();
+      const n = MUTANTS[mutate] ? await withMutantDir({ edits: [MUTANTS[mutate]], prefix: 'opening-legs' }, run) : await run();
+      return { failed: n, detail: n + ' legs failed' };
+    });
+    return;
+  }
+  process.exitCode = (await run()) ? 1 : 0;
 })().catch((e) => { console.error(e.stack); process.exitCode = 1; });

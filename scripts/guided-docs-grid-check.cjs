@@ -2,27 +2,15 @@
 'use strict';
 // Note: G20 grid check for DOC terminals, the Ops console tabs, Stores, Info, local panels and the thermal mount blocks (render smoke, no browser).
 // Note: usage: node scripts/guided-docs-grid-check.cjs ; DOCGRID_MUTANT=inline|empty|expanded injects a defect that must make the run fail.
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const { createRenderer } = require('./lib/render-smoke.cjs');
-const JS = path.resolve(__dirname, '../public/endurance/js');
+const { withMutantDir, runMutant } = require('./lib/mutate.cjs');
 
 const MUTANT = process.env.DOCGRID_MUTANT || '';
 // Note: 'expanded' is a real source edit in a temporary copy of the JS files (a catalogue whose groups and entries start open); inline and empty patch the shared kit.
 const SOURCE_MUTANTS = {
-  expanded: ['87-ops-ui.js', [['const gOpen = sel.eg[g.key] === undefined ? filtered : sel.eg[g.key];', 'const gOpen = true;'], ['const eOpen = sel.eo[code] === undefined ? shown.length === 1 : sel.eo[code];', 'const eOpen = true;']]],
+  expanded: [['87-ops-ui.js', 'const gOpen = sel.eg[g.key] === undefined ? filtered : sel.eg[g.key];', 'const gOpen = true;'], ['87-ops-ui.js', 'const eOpen = sel.eo[code] === undefined ? shown.length === 1 : sel.eo[code];', 'const eOpen = true;']],
 };
-function sourceDir() {
-  const m = SOURCE_MUTANTS[MUTANT];
-  if (!m) return undefined;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docgrid-mut-'));
-  for (const f of fs.readdirSync(JS)) fs.copyFileSync(path.join(JS, f), path.join(dir, f));
-  let txt = fs.readFileSync(path.join(dir, m[0]), 'utf8');
-  for (const [a, b] of m[1]) { if (!txt.includes(a)) throw new Error('mutant anchor missing: ' + a); txt = txt.replace(a, b); }
-  fs.writeFileSync(path.join(dir, m[0]), txt);
-  return dir;
-}
+const KIT_MUTANTS = ['inline', 'empty'];
 let failed = 0;
 const ok = (name, cond, detail) => { if (!cond) failed++; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || detail === undefined ? '' : ' ' + JSON.stringify(detail).slice(0, 600))); };
 const info = (name, detail) => console.log('INFO ' + name + ' ' + JSON.stringify(detail));
@@ -65,8 +53,7 @@ function audit(root, ctx) {
   return issues;
 }
 
-(async () => {
-  const dir = sourceDir();
+async function run(dir, kitMutant) {
   const r = await createRenderer({ directory: dir });
   try {
     const terms = r.terminals();
@@ -74,8 +61,8 @@ function audit(root, ctx) {
     // Note: the docs terminal with the largest error catalogue is the hardest case; the others render the same code paths.
     const docId = r.ev(`return H.ops.term.list().filter((t) => t.role === 'doc').map((t) => [t.id, H.ops.content.docs.heldErrors(t.id).length]).sort((a, b) => b[1] - a[1])[0][0];`);
     const pick = [docId, first('ops'), first('stores'), first('info'), ...terms.filter((t) => t.role === 'panel').map((t) => t.id)].filter(Boolean);
-    if (MUTANT && !SOURCE_MUTANTS[MUTANT]) r.ev(`
-      const G = H.ops.grid, M = ${JSON.stringify(MUTANT)};
+    if (kitMutant) r.ev(`
+      const G = H.ops.grid, M = ${JSON.stringify(kitMutant)};
       // Note: kit mutants patch the shared grid so every view inherits the defect (inline size, empty panel kept).
       if (M === 'inline') { const row = G.row; G.row = (...a) => { const e = row(...a); e.setAttribute('style', 'font-size:10.5px'); return e; }; }
       if (M === 'empty') { const panel = G.panel; G.panel = (t, rows, o) => panel(t, rows, Object.assign({}, o, { keep: true })) || null; G.stack = ((st) => (...k) => st(...k, panel('No entries recorded.', [], { keep: true })))(G.stack); }
@@ -154,7 +141,16 @@ function audit(root, ctx) {
     }
     info('views rendered', rendered);
     ok('rendered at least 15 views', rendered >= 15, rendered);
-  } finally { r.close(); if (dir) fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { r.close(); }
   console.log(failed ? failed + ' FAILED' : 'ALL PASS');
-  process.exit(failed ? 1 : 0);
+  return failed;
+}
+(async () => {
+  if (MUTANT) {
+    await runMutant(MUTANT, [...Object.keys(SOURCE_MUTANTS), ...KIT_MUTANTS], async () => ({
+      failed: SOURCE_MUTANTS[MUTANT] ? await withMutantDir({ edits: SOURCE_MUTANTS[MUTANT], prefix: 'docgrid' }, (dir) => run(dir)) : await run(undefined, MUTANT),
+      detail: 'docs-grid checks failed: ' + failed }));
+    return;
+  }
+  process.exit((await run()) ? 1 : 0);
 })().catch((e) => { console.error(e.stack); process.exit(1); });

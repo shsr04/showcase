@@ -6,6 +6,17 @@ const vm = require('node:vm');
 const { createSimulation } = require('./lib/simulation.cjs');
 const JS = path.resolve(__dirname, '../public/endurance/js');
 const RED = process.env.PROGUI_RED === '1';
+// Note: PROGUI_MUTANT breaks the G20 layout in the sources under test; the check must then exit 1.
+const MUTANT = process.env.PROGUI_MUTANT || '';
+const readJs = (f) => {
+  let t = fs.readFileSync(path.join(JS, f), 'utf8');
+  if (MUTANT === 'pane-first' && f === '87a-ops-progui.js') t = t.replace('G.stack(rail, pane)', 'G.stack(pane, rail)');
+  if (MUTANT === 'row' && f === '87a-ops-progui.js') t = t.replace("class: 'og-stack pg-pane'", "class: 'og-row pg-pane'");
+  if (MUTANT === 'no-refocus' && f === '87a-ops-progui.js') t = t.replace("if (it) { X.focusEl(it, false); X.roveAll(); }", '');
+  if (MUTANT === 'split-css' && f === '87-ops-ui.js') t += '\n#ops-ws .pgsplit > .pglist { width: 240px; }';
+  if (MUTANT === 'flex-row' && f === '87c-ops-grid.js') t = t.replace('.og-stack { display: flex; flex-direction: column;', '.og-stack { display: flex; flex-direction: row;');
+  return t;
+};
 const B = 'bind.receiver_b_repair_button', B2 = 'bind.receiver_b2_repair_button', PROC = 'replace_service_link', TERM = 'term.robotics.prog';
 (async () => {
   const w = createSimulation({ seed: 731 });
@@ -103,9 +114,12 @@ const B = 'bind.receiver_b_repair_button', B2 = 'bind.receiver_b2_repair_button'
     assert.ok(gen.bound >= 10, 'registry has many bound controls: ' + gen.bound);
     assert.deepEqual(gen.miss, [], 'controls without a chain/start text');
     // Source facts: layout and removed text.
-    const ui = fs.readFileSync(path.join(JS, '87-ops-ui.js'), 'utf8'), pgui = fs.readFileSync(path.join(JS, '87a-ops-progui.js'), 'utf8');
-    assert.ok(/\.pgsplit > \.pglist \{ width: 240px/.test(ui), '240 px list');
-    assert.ok(/@media \(max-width: 800px\)[^}]*\{[^}]*\.pgsplit \{ flex-direction: column/.test(ui.replace(/\n\s*/g, ' ')), 'stacks below 800 px');
+    const ui = readJs('87-ops-ui.js'), pgui = readJs('87a-ops-progui.js');
+    // G20 (supersedes G2's 240 px list): one vertical stack; no side-by-side split CSS survives anywhere.
+    const grid = readJs('87c-ops-grid.js');
+    assert.ok(!/pgsplit|pgmain/.test(ui + pgui + grid), 'no .pgsplit/.pgmain split-layout CSS or class');
+    assert.ok(/\.og-stack \{ display: flex; flex-direction: column;/.test(grid), 'og-stack is a flex column');
+    assert.ok(!/(?:pg-pane|pg-pick|pglist|og-stack)[^{}]*\{[^}]*(?:flex-direction:\s*row|width:\s*240px)/.test((ui + pgui + grid).replace(/\n\s*/g, ' ')), 'no row layout or 240 px column on the Programs stack');
     assert.ok(!/white-space: nowrap|overflow-x: auto/.test(pgui.slice(pgui.indexOf('const CSS'), pgui.indexOf('function ensureCss'))), 'no sideways scroll in program UI css');
     assert.ok(!/Save does not run this procedure/.test(ui + pgui), 'illegible Save text removed');
     const css = pgui.slice(pgui.indexOf('const CSS'), pgui.indexOf('function ensureCss'));
@@ -122,7 +136,7 @@ const B = 'bind.receiver_b_repair_button', B2 = 'bind.receiver_b2_repair_button'
           appendChild(c) { this.children.push(c); c.parent = this; return c; }, insertBefore(c) { this.children.push(c); return c; },
           setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, hasAttribute(k) { return k in this.attrs; },
           addEventListener(n, f) { (this.listeners[n] = this.listeners[n] || []).push(f); }, click() { for (const f of this.listeners.click || []) f({}); },
-          contains(x) { if (x === this) return true; return this.children.some((c) => c.contains && c.contains(x)); }, remove() {}, focus() {},
+          closest(sel) { const m = /^\.([\w-]+)$/.exec(sel); for (let n = this; n; n = n.parent) if (m && (n.className || '').split(/\s+/).includes(m[1])) return n; return null; }, contains(x) { if (x === this) return true; return this.children.some((c) => c.contains && c.contains(x)); }, remove() {}, focus() {},
           get textContent() { return (this._t || '') + this.children.map((c) => c.textContent).join(''); }, set textContent(v) { this._t = String(v); this.children = []; },
           set innerHTML(v) { this.children = []; this._t = ''; }, get innerHTML() { return ''; } };
         const match = (n, part) => { if (!n.attrs) return false; const m = /^\.([\w-]+)$/.exec(part); if (m) return (n.className || '').split(/\s+/).includes(m[1]); const a = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(part); return !!a && (a[1] in n.attrs) && (a[2] === undefined || n.attrs[a[1]] === a[2]); };
@@ -134,7 +148,7 @@ const B = 'bind.receiver_b_repair_button', B2 = 'bind.receiver_b2_repair_button'
       const doc = { activeElement: null, head: mkEl('head'), body: mkEl('body'), createElement: mkEl, getElementById: () => null, createTextNode: (t) => { const n = mkEl('#text'); n._t = t; return n; } };
       const stubCtx = vm.createContext({ H: { ops: OPS, error(e) { throw new Error(String(e)); }, warn() {} }, window: {}, document: doc, __halcyonFileError: (f, e) => { throw e; } });
       // Note: the Programs view builds on the G20 grid kit (87c), loaded before 87a as in index.html.
-      for (const f of ['87c-ops-grid.js', '87a-ops-progui.js']) vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), stubCtx, { filename: f });
+      for (const f of ['87c-ops-grid.js', '87a-ops-progui.js']) vm.runInContext(readJs(f), stubCtx, { filename: f });
       const sels = {};
       const X = { prog: () => OPS.prog, lang: () => OPS.lang, runs: () => OPS.runs, S: (id) => sels[id] || (sels[id] = {}), ui: { buffers: new Map(), editor: null }, stashEditor() {},
         codeView(text) { const c = mkEl('div'); c.ta = { value: text }; c.renumber = () => {}; c.refresh = () => {}; c.gotoLine = () => {}; return c; }, traceBlock: () => mkEl('div'), busy: () => false, unavailable() {}, fmtDiag: (d) => String(d.code), switchView() {}, roveAll() {}, focusEl() {} };
@@ -147,6 +161,12 @@ const B = 'bind.receiver_b_repair_button', B2 = 'bind.receiver_b2_repair_button'
           OPS.progui.ui.editor(main, t, true, X);
           OPS.progui.ui.editor(main, t, false, X);
           assert.ok(main.querySelector('.pglist'), 'list rendered for ' + r.id);
+          // G20: root is one column stack, Pick above one editor pane, pane sections in G20 order.
+          const root = main.children[0], cls = (n) => (n.className || '').split(/\s+/);
+          assert.ok(main.children.length === 1 && root && cls(root).includes('og-stack'), 'Programs root is one og-stack column for ' + r.id);
+          assert.ok(root.children.length === 2 && cls(root.children[0]).includes('pg-pick') && cls(root.children[1]).includes('pg-pane') && cls(root.children[1]).includes('og-stack'), 'Pick list above one editor pane for ' + r.id);
+          const order = root.children[1].children.map((c) => cls(c).find((x) => /^pg-(starts|opswrap|src|act|runwrap)$/.test(x)) || '?');
+          assert.deepEqual(order, ['pg-starts', 'pg-opswrap', 'pg-src', 'pg-act', 'pg-runwrap'], 'G20 section order Starts from, operands, Source, Actions, Latest run for ' + r.id);
           assert.ok(main.querySelector('[data-fk="start-control"]'), 'start line for ' + r.id);
           if (r.group === 'binding' && !/call_points|\(\d+ controls\)/.test(r.name)) assert.ok(/^Start control: /.test(main.querySelector('[data-fk="start-control"]').textContent), 'start control text for ' + r.id + ': ' + main.querySelector('[data-fk="start-control"]').textContent);
           rendered++;
@@ -158,6 +178,22 @@ const B = 'bind.receiver_b_repair_button', B2 = 'bind.receiver_b2_repair_button'
       railMain.appendChild(railRes.rail);
       assert.ok(railMain.querySelectorAll('[data-item]').length >= 15, 'rail lists program rows');
       assert.equal(railMain.querySelectorAll('[aria-selected="true"]').length, 1, 'one selected row');
+      // RC16-stillsjudge-10: after a pick the focus outline sits on the selected row, also when another row held focus before (soft key, refresh).
+      {
+        const pk = { pview: B }, host = mkEl('div');
+        const draw = () => { host.children = []; const r = OPS.progui.ui.railList(X, { id: TERM }, pk, 'pview', (id) => { pk.pview = id; draw(); }); host.appendChild(r.rail); };
+        X.ui.root = host; X.focusEl = (e) => { doc.activeElement = e; return true; }; X.roveAll = () => {};
+        draw();
+        const items = () => host.querySelectorAll('[data-item]');
+        const first = items().find((e) => e.attrs['aria-selected'] !== 'true'), other = items().filter((e) => e.attrs['aria-selected'] !== 'true')[1];
+        doc.activeElement = first; other.click();
+        const act = doc.activeElement;
+        assert.ok(act && act.attrs['aria-selected'] === 'true' && act.attrs['data-k'] === other.attrs['data-k'], 'focus follows the picked row, not the previously focused row: ' + (act && act.attrs['data-k']));
+        assert.equal(pk.pview, other.attrs['data-k'].slice(3), 'selection is the picked row');
+        doc.activeElement = null; items().find((e) => e.attrs['aria-selected'] !== 'true').click();
+        assert.equal(doc.activeElement, null, 'a pick made with focus outside the list does not steal focus');
+        X.ui.root = undefined;
+      }
       // Save flow through the view: invalid draft first, then a valid edit.
       const sel = X.S(TERM); sel.prog = B; sel.node = null;
       const main = mkEl('div');

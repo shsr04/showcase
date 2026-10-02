@@ -5,6 +5,7 @@
 // Attention: each --mutate name patches the vm copy of one source and must make this check FAIL (runner entries expect exit 1); an unknown name exits 2.
 // Warning: evidence class is simulation + geometric; the 22 m/s gate matrix lives in guided-routes-check.cjs (speed22).
 const { boot } = require('./lib/walkgrid.cjs');
+const mut = require('./lib/mutate.cjs');
 
 const MUTANTS = {
   'speed-own': ['08-physics.js', 'v3.lenSq(P.relVel) - vUp2 * vUp2', 'v3.lenSq(P.vel) - vUp2 * vUp2'],
@@ -25,7 +26,9 @@ const MUTANTS = {
   'no-door-blocked': ['08-physics.js', "H.events.emit('door-blocked'", "H.events.emit('door-blocked-off'"],
 };
 const MUTATE = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
-if (MUTATE && !MUTANTS[MUTATE]) { console.error('unknown --mutate=' + MUTATE + ' (known: ' + Object.keys(MUTANTS).join(', ') + ')'); process.exit(2); }
+// Note: rm16-M2/F1 mutant contract of lib/mutate.cjs: killed = exit 1 + MUTANT-KILLED line, survived = exit 3, unknown name, stale anchor or crash = exit 2.
+if (process.argv.some((a) => a.startsWith('--mutate') && !a.startsWith('--mutate=')) || (MUTATE === '' && process.argv.includes('--mutate='))) mut.broken('(none)', 'use --mutate=<name>');
+if (MUTATE && !MUTANTS[MUTATE]) mut.unknown(MUTATE, Object.keys(MUTANTS));
 
 const results = [];
 const ck = (id, title, pass, detail) => { results.push({ id, pass: !!pass }); console.log((pass ? 'PASS ' : 'FAIL ') + id + ' ' + title + (pass ? '' : ' :: ' + JSON.stringify(detail))); };
@@ -204,6 +207,8 @@ async function main() {
   const bad = results.filter((r) => !r.pass).length;
   ck('ERR', 'no engine errors', H.errors.length === W.errorsBefore, H.errors.slice(0, 3).map(String));
   console.log('\nfailures: ' + results.filter((r) => !r.pass).length + (MUTATE ? ' (mutant ' + MUTATE + ')' : ''));
-  process.exit(results.some((r) => !r.pass) ? 1 : 0);
+  const failedRs = results.filter((r) => !r.pass);
+  if (MUTATE) { if (failedRs.length) mut.killed(MUTATE, failedRs[0].name || failedRs[0].id); mut.survived(MUTATE, 'no check failed'); }
+  process.exit(failedRs.length ? 1 : 0);
 }
-main().catch((e) => { console.error(e); process.exit(3); });
+main().catch((e) => { console.error(e); if (MUTATE) mut.broken(MUTATE, e); process.exit(3); });

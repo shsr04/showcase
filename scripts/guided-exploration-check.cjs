@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const path = require('node:path');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { INCIDENT_T, EPOCH_HOUR, IMPACT_CLOCK } = require('./lib/opening.cjs');
@@ -94,6 +95,42 @@ assert.match(html, /gpu: H\.gl\.gpuTime\.results\(\)/);
 assert.match(html, /R\.stats\.frames % 120/);
 assert.match(html, /if \(ms > 16\)/);
 assert.match(html, /Math\.max\(0\.3, \+\(R\.renderScale - 0\.1\)\.toFixed\(2\)\)/);
+// Note: C-021 / RC16-g6-1: index.html carries no inline script, and the worker manifest lists its files in the same relative order as index.html loads them (main-thread mirror and worker init must not diverge).
+const MUTATE = (process.argv.find(x => x.startsWith('--mutate=')) || '').slice(9) || null;
+if (MUTATE && !['inline-script', 'manifest-order'].includes(MUTATE)) { console.error('unknown mutant ' + MUTATE + '; known: inline-script, manifest-order'); process.exit(2); }
+const scriptDiscipline = (indexHtml, manifestSource) => {
+  const problems = [];
+  const tags = [...indexHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
+  const inline = tags.filter(t => !/\bsrc\s*=/i.test(t[1]) || t[2].trim() !== '');
+  if (inline.length) problems.push(inline.length + ' inline script(s) in index.html: ' + inline.map(t => t[0].slice(0, 40)).join(' ; '));
+  const htmlOrder = tags.map(t => (/\bsrc\s*=\s*['"]([^'"]+)['"]/i.exec(t[1]) || [])[1]).filter(Boolean).map(u => u.replace(/^\.?\//, '').split(/[?#]/)[0]);
+  const listed = /__HALCYON_WORKER_FILES\s*=\s*(\[[^;]*\]);/.exec(manifestSource);
+  const files = listed ? JSON.parse(listed[1]).map(f => 'js/' + f) : [];
+  if (!files.length) problems.push('worker manifest lists no files');
+  const positions = files.map(f => htmlOrder.indexOf(f));
+  const absent = files.filter((f, i) => positions[i] < 0);
+  if (absent.length) problems.push('manifest files not loaded by index.html: ' + absent.join(', '));
+  for (let i = 1; i < positions.length; i++) if (positions[i] >= 0 && positions[i - 1] >= 0 && positions[i] < positions[i - 1]) { problems.push('manifest order differs from index.html order at ' + files[i - 1] + ' -> ' + files[i]); break; }
+  return problems;
+};
+{
+  const root = path.join(__dirname, '../public/endurance');
+  let indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  let manifest = fs.readFileSync(path.join(root, 'js/worker-manifest.js'), 'utf8');
+  if (MUTATE === 'inline-script') indexHtml = indexHtml.replace('</body>', '<script>window.__late = 1;</script></body>');
+  if (MUTATE === 'manifest-order') manifest = manifest.replace('"81-ops-core.js", "82-ops-lang.js"', '"82-ops-lang.js", "81-ops-core.js"');
+  const problems = scriptDiscipline(indexHtml, manifest);
+  if (MUTATE) { console.error(problems.length ? 'mutant ' + MUTATE + ' detected: ' + problems.join(' | ') : 'mutant ' + MUTATE + ' NOT detected'); if (problems.length) console.log('MUTANT-KILLED ' + MUTATE + ': ' + problems[0].slice(0, 160)); process.exit(problems.length ? 1 : 0); } // Note: runner kill marker (lib/mutate.cjs contract).
+  assert.deepEqual(problems, [], 'index.html script discipline: ' + problems.join(' | '));
+  // Note: the same function must reject each defect class on synthetic input, so a weakened regex fails here even without --mutate.
+  const sample = '<script src="js/a.js"></script><script src="js/b.js"></script>';
+  const man = (list) => 'globalThis.__HALCYON_WORKER_FILES = ' + JSON.stringify(list) + ';';
+  assert.deepEqual(scriptDiscipline(sample, man(['a.js', 'b.js'])), [], 'discipline accepts a clean page');
+  assert.ok(scriptDiscipline(sample + '<script>var x;</script>', man(['a.js', 'b.js'])).length, 'discipline rejects an inline script');
+  assert.ok(scriptDiscipline(sample + '<script src="js/c.js">var x;</script>', man(['a.js', 'b.js'])).length, 'discipline rejects a src script with a body');
+  assert.ok(scriptDiscipline(sample, man(['b.js', 'a.js'])).length, 'discipline rejects a reordered manifest');
+  assert.ok(scriptDiscipline(sample, man(['a.js', 'z.js'])).length, 'discipline rejects a manifest file index.html does not load');
+}
 const scripts = graph.filter(asset => asset.name.endsWith('.js'));
 assert.ok(scripts.length, 'external JavaScript is missing');
 for (const asset of scripts) new vm.Script(asset.source, { filename: asset.file });

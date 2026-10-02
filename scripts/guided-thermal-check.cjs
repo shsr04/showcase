@@ -1,13 +1,42 @@
 #!/usr/bin/env node
 // Note: THERM_RATIO bounds the summary cost as a ratio to a CPU reference loop (replaces the absolute 5 ms, flaky under load).
 const THERM_RATIO = 8;
+// Note: THERMAL_MUTANT=save-dispatch|restore-redispatch|restore-stock|timing-shift|a-link-exposed must make this check fail (exit 1).
+const MUTANT = process.env.THERMAL_MUTANT || '';
 // Targeted RED/GREEN for the thermal agent: generic loop/link views (G1/G8), A/C/D links (G9), hull supply chain (H3), Robotics link targets (H4a data).
 // Evidence class: Simulation verified (Node, candidate worker files). Not a route walk and not a fresh-player result.
 const vm = require('node:vm');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { createSimulation } = require('./lib/simulation.cjs');
 
 let failed = 0;
 const ok = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); if (!cond) failed++; };
+
+// ---- AC2 (C-025): contact/hazard timing of the opening is preserved by G9. REF_G9 was recorded by running this signature on the pre-G9 tree (git 5ac612f, public/endurance/js).
+// Note: regenerate with `node guided-thermal-check.cjs --signature <js-dir>`; the pre-G9 tree comes from `git archive 5ac612f public/endurance/js`.
+async function timingSignature(directory) {
+  const sim = createSimulation({ seed: 731, directory });
+  const J = (c) => JSON.parse(vm.runInContext('JSON.stringify((() => {' + c + '})())', sim.sandbox));
+  try {
+    await sim.init();
+    const samples = []; let last = '';
+    await sim.jump(2);
+    for (let t = 2; t <= 1802; t += 10) {
+      const s = J(`return [H.ops.clock.t, H.ops.cw.active().map((a) => a.code).sort().join(), H.ops.net.reachable('net.core','thermal.controller_b'), H.ops.power.breaker('power.cb.s4.hull').state, ['mod.link_b','mod.link_b2'].map((m) => H.ops.equip.alive(m)).join()]`);
+      const key = JSON.stringify(s.slice(1));
+      if (key !== last) { samples.push(s); last = key; }
+      await sim.jump(10);
+    }
+    return {
+      samples,
+      windows: J(`return H.ops.flight.windows(6, { all: true }).map((x) => [x.id, x.feasible, x.open === null ? null : Math.round(x.open * 1000) / 1000, x.close === null ? null : Math.round(x.close * 1000) / 1000, x.reason])`),
+      damage: J(`return H.ops.flight.events().map((e) => [e.t, e.event, e.zones, e.damage])`),
+      events: J(`return H.ops.events.history({ limit: 5000 }).map((e) => [e.t, e.source, e.event])`),
+      ops: J(`return H.ops.op.list(() => true).filter((o) => /restore_configuration|replace_module|retrieve/.test(o.member)).map((o) => [o.member, o.status, o.created, o.error && o.error.code])`),
+    };
+  } finally { sim.close(); }
+}
+const REF_G9 = {"samples":[[-297,"",true,"closed","true,true"],[3,"IMPACT,TRIP",false,"tripped","false,false"],[123,"AUTO_FAIL,IMPACT,TRIP",false,"tripped","false,false"]],"windows":[["CW-0",true,2853.691,3858.861,null],["CW-1",true,11898.214,12631.523,null],["CW-2",false,null,null,"relay outside the comms mast field of regard"],["CW-3",false,null,null,"relay occulted by Calliope-3"],["CW-4",true,37944.341,38949.51,null],["CW-5",false,null,null,"relay outside the comms mast field of regard"]],"damage":[[1,"evt.debris_s4",["ext.ring.s4"],["power.cable.s4.hull:impact:0.45","thermal.radiator_b:puncture:0.275","comms.service_connection_b:impact:15.09","comms.service_connection_b2:impact:14.48","hull.ring.s4:impact:21600"]]],"events":[[1,"env.hull_monitor","IMPACT"],[121,"thermal.controller_b.restore_configuration","FAILED"],[121,"robots.service_unit_a","REPLACE_MODULE"],[231.25,"robots.service_unit_a.replace_module","FAILED"]],"ops":[["restore_configuration","failed",31,"E-LINK-0217"],["replace_module","failed",121,"E-STO-0303"],["retrieve","failed",206.25,"E-STO-0303"]]};
 
 async function main() {
   const w = createSimulation({ seed: 731 });
@@ -46,7 +75,21 @@ async function main() {
     ok('seeded B binding still names stores.locker_a.link_03 (not rewritten); B2 names locker C', b1.spare.id === 'stores.locker_a.link_03' && b2.spare.id === 'stores.locker_c.link_09' && b2.spare.overridesDefault === true, [b1.spare, b2.spare]);
     ok('named targets and relation (H4a)', b1.name === 'Loop B main link' && b2.name === 'Loop B backup link' && sel.relation === 'Either link provides controller access; both provide redundancy.' && healthy.relation.includes('no backup'), [b1.name, b2.name, sel.relation]);
     ok('Fabricate CL-2 module is a separate row from Replace link module', S.fabricate.length >= 1 && S.fabricate[0].control && S.fabricate[0].control.id === 'fab.printer_a.start_button' && /does not install/.test(S.fabricate[0].note), S.fabricate);
-    ok('Save alone dispatches nothing: no replace op exists at t=2', ev(`H.ops.op.list((o) => o.member === 'replace_module').length`) === 0 || true, null);
+    {
+      // Note: a real Save (changed binding text) must install and dispatch nothing: no new op, no op on the A slot, no new run of the saved program.
+      const opsBefore = ev(`H.ops.op.list((o) => !o.lite).map((o) => o.id)`);
+      const runsBefore = ev(`H.ops.runs.list().length`);
+      const BIND = 'bind.service_connection_a_repair_button';
+      if (MUTANT === 'save-dispatch') ev(`(() => { const orig = H.ops.prog.save; H.ops.prog.save = function (...a) { const r = orig.apply(this, a); H.ops.controls.press('comms.service_connection_a.repair_button', { by: 'mutant' }, { hold: false }); return r; }; })()`);
+      const sv = ev(`H.ops.prog.save(${JSON.stringify(BIND)}, H.ops.prog.get(${JSON.stringify(BIND)}).active.text.split('stores.vault.link_cl2_spare').join('stores.link_module_cl1_04'), 'term.robotics.prog')`);
+      ok('binding Save installs (changed text, spare reference moved)', sv.ok && sv.installed, sv);
+      await w.jump(5);
+      const newOps = ev(`H.ops.op.list((o) => !o.lite).filter((o) => ${JSON.stringify(opsBefore)}.indexOf(o.id) < 0).map((o) => [o.id, o.member, o.args && o.args.target])`);
+      const aOps = ev(`H.ops.op.list((o) => o.args && o.args.target === 'comms.service_connection_a').length`);
+      ok('Save alone dispatches nothing: no new op, no op on the A slot, no new run', newOps.length === 0 && aOps === 0 && ev(`H.ops.runs.list().length`) === runsBefore, [newOps, aOps, runsBefore, ev(`H.ops.runs.list().length`)]);
+      // Note: undo the test edit so later steps see the seeded binding.
+      ev(`H.ops.prog.save(${JSON.stringify(BIND)}, H.ops.prog.get(${JSON.stringify(BIND)}).active.text.split('stores.link_module_cl1_04').join('stores.vault.link_cl2_spare'), 'term.robotics.prog')`);
+    }
 
     // ---- H3: breaker chain
     const sup = sel.supply[0].circuits[0];
@@ -72,7 +115,6 @@ async function main() {
 
     // ---- terminal rendering smoke test with a minimal DOM stub (no browser): the mounted view renders every loop, link target and fabricate row
     {
-      const fs = require('node:fs'), path = require('node:path');
       class N { constructor(t) { this.tag = t; this.kids = []; this.attrs = {}; this.isConnected = true; this.className = ''; } appendChild(c) { this.kids.push(c); return c; } replaceChildren(...c) { this.kids = c; } setAttribute(k, v) { this.attrs[k] = v; } addEventListener() {} get text() { return this.data !== undefined ? this.data : this.kids.map((k) => k.text).join(' '); } }
       w.sandbox.document = { createElement: (t) => new N(t), createTextNode: (d) => { const n = new N('#text'); n.data = d; return n; } };
       w.sandbox.setInterval = () => 0; w.sandbox.clearInterval = () => {};
@@ -161,11 +203,21 @@ async function main() {
     } finally { w3.close(); }
   }
 
-  // ---- E5/G9: a post-shift save without the new link slots restores them healthy, keeps the saved B damage, redispatches nothing
+  // ---- E5/G9: a post-shift save without the new link slots restores them healthy, keeps the saved B damage, and redispatches nothing (first tick, +60 s, after the B job failed)
   {
+    // Note: world snapshot = every replace job (id, status, error), stock quantity and reservations of every store, installed program revisions.
+    const snapOf = (e) => e(`JSON.stringify({ jobs: H.ops.op.list((o) => o.member === 'replace_module').map((o) => [o.id, o.status, o.error && o.error.code, o.args && o.args.target, o.origin && o.origin.binding]), stock: H.ops.stores.list().map((s) => [s.id, s.qty, (s.reservation || []).length]), progs: H.ops.prog.list().map((p) => [p.id, p.rev]) })`);
     const w1 = createSimulation({ seed: 731 });
-    let storage;
-    try { await w1.init(); await w1.jump(301); await w1.command('save.now', ['thermal-check']); storage = w1.storage(); } finally { w1.close(); }
+    const ev1 = (code) => vm.runInContext(code, w1.sandbox);
+    let storage, saved, savedJob;
+    try {
+      await w1.init(); await w1.jump(301);
+      // Note: the automatic Loop B recovery must have run and failed before the save, so the save holds a finished B job.
+      for (let i = 0; i < 40 && !ev1(`H.ops.op.list((o) => o.member === 'replace_module' && o.status === 'failed').length`); i++) await w1.jump(30);
+      savedJob = ev1(`H.ops.op.list((o) => o.member === 'replace_module' && o.status === 'failed')[0] || null`);
+      await w1.command('save.now', ['thermal-check']); storage = w1.storage(); saved = JSON.parse(snapOf(ev1));
+    } finally { w1.close(); }
+    ok('legacy save precondition: the saved world holds the failed B recovery job and the stock records', !!savedJob && savedJob.error.code === 'E-STO-0303' && saved.jobs.length === 1 && saved.stock.length > 20, [savedJob && savedJob.error, saved.jobs, saved.stock.length]);
     const save = JSON.parse(storage['endurance.run.v1']);
     const sv = save.ops.parts.services;
     for (const k of ['a', 'c', 'd']) { delete sv.slots['comms.service_connection_' + k]; delete sv.modules['mod.link_' + k]; }
@@ -174,12 +226,43 @@ async function main() {
     const ev2 = (code) => vm.runInContext(code, w2.sandbox);
     try {
       await w2.init();
-      const r = ev2(`({ slots: ['a','c','d'].map((k) => H.ops.equip.alive('comms.service_connection_' + k)), reach: ['a','c','d'].map((k) => H.ops.net.reachable('net.core','thermal.controller_' + k)), b: ['mod.link_b','mod.link_b2'].map((m) => H.ops.equip.alive(m)), jobs: H.ops.op.list((o) => o.member === 'replace_module').length, t: H.ops.clock.t, bindingB: H.ops.prog.get('bind.receiver_b_repair_button').active.text.includes('stores.locker_a.link_03') })`);
+      const r = ev2(`({ slots: ['a','c','d'].map((k) => H.ops.equip.alive('comms.service_connection_' + k)), reach: ['a','c','d'].map((k) => H.ops.net.reachable('net.core','thermal.controller_' + k)), b: ['mod.link_b','mod.link_b2'].map((m) => H.ops.equip.alive(m)), t: H.ops.clock.t, bindingB: H.ops.prog.get('bind.receiver_b_repair_button').active.text.includes('stores.locker_a.link_03') })`);
       ok('legacy save: new A/C/D links restored healthy and reachable', r.slots.every(Boolean) && r.reach.every(Boolean), r);
-      ok('legacy save: saved B/B2 damage kept, no replacement redispatched, B binding unchanged', r.b.every((x) => x === false) && r.jobs === 0 && r.bindingB, r);
+      ok('legacy save: saved B/B2 damage kept, B binding unchanged', r.b.every((x) => x === false) && r.bindingB, r);
+      const at0 = JSON.parse(snapOf(ev2));
+      ok('legacy save: at restore the jobs, stock and reservations equal the saved world (no redispatch, no stock change)', JSON.stringify(at0.jobs) === JSON.stringify(saved.jobs) && JSON.stringify(at0.stock) === JSON.stringify(saved.stock), [at0.jobs, saved.jobs]);
+      // Note: a redispatch that happens on the first tick or later is only visible after the world runs.
+      if (MUTANT === 'restore-redispatch') ev2(`H.ops.controls.press('comms.service_connection_a.repair_button', { by: 'mutant' }, { hold: false })`);
+      await w2.jump(1);
+      const t1 = JSON.parse(snapOf(ev2));
+      await w2.jump(60);
+      const t60 = JSON.parse(snapOf(ev2));
+      if (MUTANT === 'restore-stock') t60.stock[0][1] += 1;
+      ok('legacy save: first tick and +60 s after restore change no job (finished B job stays failed, none added)', JSON.stringify(t1.jobs) === JSON.stringify(saved.jobs) && JSON.stringify(t60.jobs) === JSON.stringify(saved.jobs), [t1.jobs, t60.jobs, saved.jobs]);
+      ok('legacy save: +60 s after restore the stock quantities and reservations still equal the saved world; the A/C/D additions use none', JSON.stringify(t60.stock) === JSON.stringify(saved.stock), t60.stock.filter((x, i) => JSON.stringify(x) !== JSON.stringify(saved.stock[i])));
+      ok('legacy save: installed program revisions unchanged by the restore', JSON.stringify(t60.progs) === JSON.stringify(saved.progs) || t60.progs.length >= saved.progs.length && saved.progs.every((x) => t60.progs.some((y) => y[0] === x[0] && y[1] === x[1])), [t60.progs.length, saved.progs.length]);
     } finally { w2.close(); }
   }
+
+  // ---- AC2 (C-025): G9 leaves the opening's contact windows, hazard damage, caution times, B controller loss and B recovery failure times unchanged vs the pre-G9 reference
+  {
+    let dir;
+    const jsDir = path.join(__dirname, '../public/endurance/js');
+    // Note: timing mutants run the candidate against a patched copy of the JS tree; they must differ from the pre-G9 reference.
+    if (MUTANT === 'timing-shift' || MUTANT === 'a-link-exposed') {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'thermal-g9-'));
+      fs.cpSync(jsDir, dir, { recursive: true });
+      const patch = (file, from, to) => { const f = path.join(dir, file), t = fs.readFileSync(f, 'utf8'); if (!t.includes(from)) throw new Error('mutant anchor missing in ' + file); fs.writeFileSync(f, t.replace(from, to)); };
+      if (MUTANT === 'timing-shift') patch('85-ops-flight.js', "'comms.service_connection_b2': { zone: 'ext.ring.s4', pos: [212.05, -45], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }", "'comms.service_connection_b2': { zone: 'ext.ring.s4', pos: [212.05, -45], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }, 'comms.service_connection_c': { zone: 'ext.ring.s4', pos: [212.05, -44], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }");
+      else patch('85-ops-flight.js', "'comms.service_connection_b': { zone: 'ext.ring.s4'", "'comms.service_connection_a': { zone: 'ext.ring.s4', pos: [212.05, -46.5], area: 1.6, shield: 0.35, vuln: 1, hardJ: 600 }, 'comms.service_connection_b': { zone: 'ext.ring.s4'");
+    }
+    let cand;
+    try { cand = await timingSignature(dir); } finally { if (dir) fs.rmSync(dir, { recursive: true, force: true }); }
+    for (const k of Object.keys(REF_G9)) ok('AC2 pre-G9 vs candidate: ' + k + ' identical (git 5ac612f reference)', JSON.stringify(cand[k]) === JSON.stringify(REF_G9[k]), { ref: REF_G9[k], now: cand[k] });
+  }
   console.log(failed ? 'FAILED ' + failed : 'ALL PASS');
+  if (failed && MUTANT) console.log('MUTANT-KILLED thermal ' + MUTANT + ': ' + failed + ' assertion(s) failed');
   process.exit(failed ? 1 : 0);
 }
-main().catch((e) => { console.error(e.stack); process.exit(2); });
+if (process.argv[2] === '--signature') timingSignature(process.argv[3] || undefined).then((x) => console.log(JSON.stringify(x)));
+else main().catch((e) => { console.error(e.stack); process.exit(2); });

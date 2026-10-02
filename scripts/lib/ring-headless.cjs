@@ -28,7 +28,8 @@ function stub(name) {
 
 // Note: opts.patch(file, source) -> source lets a check load a deliberately mutated tree (mutant proofs); omitted in normal runs.
 async function loadRing(opts = {}) {
-  const log = opts.log || (() => {});
+  // Warning: without a caller log a script that fails to load is an error, never silent (rm16-L2).
+  const log = opts.log || ((m) => { if (/^LOAD FAIL/.test(m)) throw new Error(m); });
   const sandbox = {
     console: { log() {}, warn() {}, info() {}, error: (...a) => log('console.error ' + a.map(String).join(' ').slice(0, 200)) },
     setTimeout, clearTimeout, performance, URLSearchParams, TextEncoder, TextDecoder,
