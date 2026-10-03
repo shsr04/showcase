@@ -901,6 +901,15 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       ok('RD-10 mutant: an added phantom row and a removed row are both detected (one more finding each)', diffOf(files, new Set([...rows, 'guided-nonexistent.tmp.cjs'])).phantom.length === base.phantom.length + 1 && diffOf(new Set([...files, 'guided-new-check.cjs']), rows).missing.length === base.missing.length + 1 && (!rowsList.length || !files.has(rowsList[0]) || diffOf(files, new Set(rowsList.slice(1))).missing.length === base.missing.length + 1));
     }
 
+    // Note: RD-13 (RM19-11): a guided-*.cjs comment header names no runtime and no undefined evidence class (README rule 5).
+    {
+      const headerOf = (t) => { const out = []; for (const l of t.split('\n')) { if (/^\s*(#!|'use strict'|$)/.test(l) || /^\s*\/\//.test(l)) out.push(l); else break; } return out.join('\n'); };
+      const badOf = (t) => { const h = headerOf(t), v = []; if (/\babout \d+(\.\d+)? ?s\b/.test(h)) v.push('runtime'); if (/\bSource\/[a-z]+/.test(h)) v.push('class'); return v; };
+      const bad = fs.readdirSync(__dirname).filter((f) => /^guided-.*\.cjs$/.test(f)).flatMap((f) => badOf(fs.readFileSync(path.join(__dirname, f), 'utf8')).map((k) => f + ' (' + k + ')'));
+      ok('RD-13: no guided-*.cjs header names a runtime or an undefined evidence class', bad.length === 0, bad);
+      ok('RD-13 mutant: a header with a runtime, a header with Source/geometry, a clean header and a mid-file runtime are told apart', badOf("#!/usr/bin/env node\n'use strict';\n// Note: usage (exit 1 on FAIL, about 25 s)\nconst a = 1;").join() === 'runtime' && badOf("'use strict';\n// Note: evidence class: Source/geometry\n").join() === 'class' && badOf("'use strict';\n// Note: usage x\n").length === 0 && badOf("'use strict';\n// Note: x\nconst a = 1;\n// about 10 s\n").length === 0);
+    }
+
     // Note: F-docs-7: the README timing column equals the runner manifest cost of the same entry (logic and self-mutants in lib/docs-costs.cjs)
     for (const [name, cond, detail] of require('./lib/docs-costs.cjs').check(fs.readFileSync(path.join(__dirname, 'README-endurance.md'), 'utf8'), fs.readFileSync(path.join(__dirname, 'guided-all-checks.cjs'), 'utf8'))) ok(name, cond, detail);
 
@@ -914,13 +923,20 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       });
       const secs = docs.flatMap((d) => (O.docs.get(d.id).sections || []).filter((s) => (s.reference || []).length && s.errors).map((s) => [d.id, s]));
       const decl = (c) => O.catalog.get(c);
-      ok('RD-12: scanned Technical reference sections with a reference list and an errors list (at least 8, incl. ROBOT-SERVICE and THERM-SERVICE)', secs.length >= 8 && ['ROBOT-SERVICE', 'THERM-SERVICE'].every((id) => secs.some(([x]) => x === id)), secs.map(([x]) => x));
+      ok('RD-12: scanned Technical reference sections with a reference list and an errors list (at least 8)', secs.length >= 8, secs.map(([x]) => x));
       ok('RD-12: every member error of a referenced catalogue is in the section errors list', missingOf(secs, decl).length === 0, missingOf(secs, decl));
-      const rob = secs.find(([x]) => x === 'ROBOT-SERVICE');
-      const dropped = [rob[0], Object.assign({}, rob[1], { errors: rob[1].errors.filter((e) => e !== 'E-ROB-0215') })];
-      ok('RD-12 mutant: a dropped code (E-ROB-0215) is reported', JSON.stringify(missingOf([dropped], decl)) === JSON.stringify(['ROBOT-SERVICE lacks E-ROB-0215']), missingOf([dropped], decl));
-      const phantom = (c) => { const dd = decl(c); return dd && c === 'ROB_SVC' ? { members: Object.assign({}, dd.members, { zz: { errors: ['E-ZZZ-0001'] } }) } : dd; };
-      ok('RD-12 mutant: a member error that the list lacks is reported', missingOf([rob], phantom).includes('ROBOT-SERVICE lacks E-ZZZ-0001') && missingOf([rob], phantom).length === missingOf([rob], decl).length + 1, missingOf([rob], phantom));
+      // Note: RM19-12: the mutants take the first section that has a required error, and its first referenced catalogue, never a named page or code.
+      const needOf = ([, s]) => [...new Set((s.reference || []).flatMap((c) => { const dd = decl(c); return dd ? Object.values(dd.members || {}).flatMap((mem) => mem.errors || []) : []; }))].filter((e) => (s.errors || []).includes(e));
+      const pick = secs.find((sec) => needOf(sec).length > 0);
+      ok('RD-12 mutant input: a section with a required error exists', !!pick);
+      if (pick) {
+        const [pid, ps] = pick, gone = needOf(pick)[0];
+        const dropped = [pid, Object.assign({}, ps, { errors: ps.errors.filter((e) => e !== gone) })];
+        ok('RD-12 mutant: a dropped required code is reported', JSON.stringify(missingOf([dropped], decl)) === JSON.stringify([pid + ' lacks ' + gone]), missingOf([dropped], decl));
+        const refc = ps.reference.find((c) => decl(c));
+        const phantom = (c) => { const dd = decl(c); return dd && c === refc ? { members: Object.assign({}, dd.members, { zz: { errors: ['E-ZZZ-0001'] } }) } : dd; };
+        ok('RD-12 mutant: a member error that the list lacks is reported', missingOf([pick], phantom).includes(pid + ' lacks E-ZZZ-0001') && missingOf([pick], phantom).length === missingOf([pick], decl).length + 1, missingOf([pick], phantom));
+      }
     }
 
     // Note: rm17-doc-1 (class, interface pages): every error of every member of an interface page's code appears somewhere in that page

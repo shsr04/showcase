@@ -217,6 +217,9 @@ async function scenarioCategories() {
     // Note: runtime mutants of the guidance sources, applied while the supply breaker is open and after the plain state check above.
     if (MUTANT === 'water-no-unmet') { const of = O.deps.of; O.deps.of = (id) => of(id).filter((e) => e.via !== 'feeder breaker'); }
     if (MUTANT === 'water-wrong-control') { const cr = O.consoles.controlRecord; O.consoles.controlRecord = (id) => cr(id === WCB + '.close_button' ? MAIN : id); }
+    if (MUTANT === 'supply-no-dependents') O.deps.dependents = () => [];
+    if (MUTANT === 'supply-state-ignored') { const ob = O.equip.observe; O.equip.observe = (d, f, o) => (d === WCB && f === 'state' ? { reachable: true, sample: { v: 'closed', t: O.clock.t, src: d, quality: 'good' } } : ob(d, f, o)); }
+    if (MUTANT === 'supply-link-chain') O.work.addCondition({ id: 'connection-controller-mutant', applies: (r) => r.kind === 'event', evaluate: () => ({ label: 'Controller reachable - receiver B', state: 'unmet', detail: 'mutant' }) });
     // Note: positive half (AC7): the guidance for the lost controller is derived from real data only: supply circuit, its feeder breaker with live state, and the control whose binding closes it.
     const guideOf = (ctl) => {
       const circ = O.deps.of(ctl).find((e) => e.kind === 'power');
@@ -228,8 +231,16 @@ async function scenarioCategories() {
     const guide = guideOf('water.controller');
     ok(guide.feeder === WCB && guide.state !== 'closed', 'guidance names the open supply breaker as an unmet condition', guide);
     ok(guide.control === WCB + '.close_button' && guide.closes && !LINK_CHAIN.test(JSON.stringify(guide)), 'guidance offers the supply breaker CLOSE control (not a link control)', guide);
+    // Note: product half (AC7), read at the power programming terminal (the Ops terminal has lost its path to S5 by then): the work row of the OPEN press carries the guidance a player reads: unmet supply condition, what it supplies, and the CLOSE control.
+    const supplyRow = () => O.work.list({ terminal: 'term.power.prog', recent: 50 }).find((r) => r.kind === 'event' && r.controlId === WCB + '.open_button');
+    const sc = ((supplyRow() || {}).conditions || []).find((c) => c.id === 'supply-breaker');
+    ok(sc && sc.state === 'unmet' && sc.detail.includes(WCB + ' open'), 'work row of the OPEN press shows the supply breaker as an unmet condition', sc);
+    ok(sc.supplies.includes('water.controller') && O.deps.dependents('power.circuit.s5.water').every((d) => sc.supplies.includes(d.from)), 'guidance lists every registered dependent of the circuit, the water controller among them', sc.supplies);
+    ok(sc.control && sc.control.id === WCB + '.close_button' && sc.detail.includes(sc.control.label) && sc.control.where && sc.detail.includes(sc.control.where), 'guidance names the CLOSE control with its location', sc.control);
+    ok(!supplyRow().conditions.some((c) => LINK_CHAIN.test(c.id + ' ' + c.label)), 'water-controller row carries no link-to-reception condition', supplyRow().conditions.map((c) => c.id));
     O.controls.press(WCB + '.close_button', { by: 'test' }, { hold: false });
     await w.jump(30);
+    ok(((supplyRow() || {}).conditions || []).find((c) => c.id === 'supply-breaker').state === 'met', 'guidance condition turns met once the CLOSE control was pressed', null);
     ok(O.net.reachable('net.core', 'water.controller') === true && O.power.breaker(WCB).state === 'closed', 'water controller repaired by the real CLOSE handle', O.power.breaker(WCB).state);
     ok(guideOf('water.controller').state === 'closed', 'guidance condition clears once the supply breaker is closed', guideOf('water.controller'));
     const wrows = O.work.list({ terminal: 'term.ops.main', recent: 50 }).filter((r) => /s5\.water/.test(r.eventId ? (r.bindingId || '') + r.label : ''));
@@ -237,10 +248,37 @@ async function scenarioCategories() {
     ok(wrows.every((r) => !LINK_CHAIN.test(chainText(r, r.operationId ? O.work.followUps(r.operationId, { terminal: 'term.ops.main' }) : { started: [], waiting: [], conditions: [], actions: [] }))), 'water-controller repair rows show no link-to-reception chain', wrows.map((r) => chainText(r, { started: [], waiting: [], conditions: [], actions: [] })));
   } finally { w.close(); }
 }
+// Note: class half (E-014): every registered feeder breaker, opened by its own OPEN control, gets the guidance; unknown is accepted only when the terminal truly lost its path.
+async function scenarioSupply() {
+  const w = createSimulation({ seed: 731 });
+  try {
+    await w.init(); await w.jump(301);
+    const O = w.sandbox.H.ops, T = 'term.ops.main';
+    const realDependents = O.deps.dependents.bind(O.deps);
+    if (MUTANT === 'supply-no-dependents') O.deps.dependents = () => [];
+    const feeders = O.deps.edges().filter((e) => e.via === 'feeder breaker');
+    ok(feeders.length >= 60, 'registry lists the feeder breakers', feeders.length);
+    let unknown = 0;
+    for (const f of feeders) {
+      const b = f.to, ev = O.controls.press(b + '.open_button', { by: 'test' }, { hold: false });
+      await w.jump(3);
+      const row = O.work.list({ terminal: T, recent: 200 }).find((r) => r.eventId === ev.id);
+      const c = row && row.conditions.find((x) => x.id === 'supply-breaker');
+      const dep = realDependents(f.from).map((d) => d.from), rec = O.consoles.controlRecord(b + '.close_button');
+      const reach = O.equip.observe(b, 'state', { terminal: T }).reachable;
+      if (c && c.state === 'unknown') unknown++;
+      ok(c && O.power.breaker(b).state !== 'closed' && (c.state === 'unmet' ? dep.every((x) => c.supplies.includes(x)) && (!rec || (c.control && c.control.id === b + '.close_button')) : c.state === 'unknown' && !reach), 'feeder breaker ' + b + ' open: row guidance unmet with dependents and CLOSE control', c && [c.state, reach]);
+      O.controls.press(b + '.close_button', { by: 'test' }, { hold: false });
+      await w.jump(3);
+    }
+    ok(unknown <= 10, 'unknown only for breakers that cut the terminal itself', unknown);
+  } finally { w.close(); }
+}
 (async () => {
   // Note: WORK_ONLY=categories runs the category/copy/water scenario alone (targeted RED/GREEN); the default runs all three.
-  if (process.env.WORK_ONLY !== 'categories') { const a = await scenarioClosed(); a.w.close(); await scenarioTripped(); }
-  await scenarioCategories();
+  if (process.env.WORK_ONLY !== 'categories' && process.env.WORK_ONLY !== 'supply') { const a = await scenarioClosed(); a.w.close(); await scenarioTripped(); }
+  if (process.env.WORK_ONLY !== 'categories') await scenarioSupply();
+  if (process.env.WORK_ONLY !== 'supply') await scenarioCategories();
   console.log(pass.map((p) => 'PASS ' + p).join('\n'));
   if (MUTANT) mutate.survived('work ' + MUTANT, pass.length + ' checks passed');
   console.log('work checks passed: ' + pass.length);

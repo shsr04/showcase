@@ -24,7 +24,7 @@ const MUTANTS = {
   'state-narrow': ['87c-ops-grid.js', '--c3: 176px;', '--c3: 128px;'],
   'lead-reserved': ['87c-ops-grid.js', '.og-row:has(> .lead:empty) { grid-template-columns: minmax(0, 1fr) var(--c3); }', '.og-row:has(> .lead:empty) { grid-template-columns: var(--c1) minmax(0, 1fr) var(--c3); }'],
   'lead-shown': ['87c-ops-grid.js', '.og-row > .lead:empty, .og-row > .trail:empty { display: none; }', '.og-row > .trail:empty { display: none; }'],
-  'blank-space': ['87c-ops-grid.js', "return blank ? el('div', { class: cls }) :", "return blank ? el('div', { class: cls }, ' ') :"],
+  'blank-space': ['87c-ops-grid.js', "if (blank) return el('div', { class: cls });", "if (blank) return el('div', { class: cls }, ' ');"],
   'plural': ['87c-ops-grid.js', "(n === 1 ? one : many || one + 's')", "(many || one + 's')"],
   'hyphen-break': ['87c-ops-grid.js', '.og-row .id { word-break: normal; overflow-wrap: break-word; }', '.og-row .id { word-break: break-all; }'],
   'table-anywhere': ['87-ops-ui.js', '#ops-ws .doc-surface .doc-table td { line-height: var(--lh); padding: 4px 12px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }', '#ops-ws .doc-surface .doc-table td { line-height: var(--lh); padding: 4px 12px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }'],

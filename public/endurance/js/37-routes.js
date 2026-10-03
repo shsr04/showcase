@@ -14,7 +14,7 @@ window.__halcyonFile = "37-routes.js";
   const SHORT = { ops: 'OPERATIONS', commons: 'CREW COMMONS', science: 'SCIENCE WING', observatory: 'OBSERVATORY', growA: 'GROW HALL A', growB: 'GROW HALL B', crops: 'CROP BAYS', aqua: 'AQUAPONICS & STORES', mh1: 'MACHINE HALL 1', mh2: 'MACHINE HALL 2', pwr: 'POWER CONDITIONING', switch: 'SWITCHGEAR', eclss: 'ECLSS-A', water: 'WATER RECOVERY', fab: 'FABRICATION HALL', hull: 'HULL ACCESS' };
   // Note: E-037 bundle: the route lines leave the belt and run directly beside it, per (segment, side) at most two lines (London Underground style) on the facility's own side; slot order follows FN_ORDER (a fixed function order), so a line never swaps slots.
   const B = C.LANE.bundle, FN_ORDER = Object.keys(FN_NAME), SLOT_MAX = Math.floor((B.outer - B.inner + B.gap) / (B.slot + B.gap) + 1e-9);
-  const LINE_W = B.slot, H_LINE = 0.012, H_CROSS = 0.018, H_HALL = 0.03, PAD_H = 1.15, PX = 0.04, YS = 2.0;
+  const LINE_W = B.slot, H_LINE = 0.012, H_OUTLINE = 0.015, OUTLINE_W = 0.04, H_CROSS = 0.018, H_HALL = 0.03, PAD_H = 1.15, PX = 0.04, YS = 2.0;
   const OUT_Y = 0.05 + C.LANE.passage;
   const segOf = (s) => Math.floor(wrapS(s) / (C.TAU / C.N_SPOKES * R));
   // Note: bundle table: key 'segment|side' -> set of functions present, filled from the same facility registries the legs are drawn from.
@@ -27,10 +27,12 @@ window.__halcyonFile = "37-routes.js";
     if (slot < 0) { H.warn('routes: function ' + fn + ' not in bundle ' + seg + '|' + side); return side * (B.inner + B.slot / 2); }
     return side * (B.inner + slot * (B.slot + B.gap) + B.slot / 2);
   }
+  // Note: V-015/V-070: the deck floor is plated in rib-length chords whose middle bulges FLOOR_SAG above the arc; markings sit that much higher, else the chord hides them in dashes.
+  const FLOOR_SAG = Math.pow(C.RIB_DTHETA * R, 2) / (8 * R);
   const cream = 0xf4efe2;
   let K = null;
   const buckets = new Map();
-  const stats = { lines: 0, labels: 0, quads: 0, legs: [], samples: [], recs: [], decals: [], crossings: [], decalsMoved: 0, decalsFailed: 0 };
+  const stats = { lines: 0, labels: 0, quads: 0, legs: [], samples: [], recs: [], pads: [], strips: [], boards: [], gantries: [], decals: [], crossings: [], decalsMoved: 0, decalsFailed: 0 };
   function mbOf(s, base, kind) {
     const key = kind + (base === R ? 'd' : 'l') + Math.floor(wrapS(s) / 80);
     let b = buckets.get(key);
@@ -40,7 +42,7 @@ window.__halcyonFile = "37-routes.js";
   const paint = (mb, col, h) => mb.setColor(col, 0.55).setMat(0, h || 0, 0, Z);
   // Note: flat quad on the floor from four (s, y) corners at height h above the floor of radius rho; wound so its normal faces up (toward the axis).
   function flat(mb, pts, rho, h) {
-    const P = pts.map(([s, y]) => geo.cyl(wrapS(s) / R, y, rho - h));
+    const P = pts.map(([s, y]) => geo.cyl(wrapS(s) / R, y, rho - h - FLOOR_SAG));
     const up = geo.up(P[0]);
     const n = v3.cross([0, 0, 0], [P[1][0] - P[0][0], P[1][1] - P[0][1], P[1][2] - P[0][2]], [P[3][0] - P[0][0], P[3][1] - P[0][1], P[3][2] - P[0][2]]);
     if (v3.dot(n, up) < 0) P.reverse();
@@ -49,6 +51,8 @@ window.__halcyonFile = "37-routes.js";
   }
   // Note: polyline strip of width w; segments are cut every 6 m so the strip follows the ring curvature.
   function strip(pts, base, col, w = LINE_W, h = 0.012) {
+    // Note: every strip actually drawn is recorded (centre line, width, height, colour) so checks read the geometry, not a declared intent.
+    stats.strips.push({ pts: pts.map((q) => q.slice()), base, w, h, col, hEff: h + FLOOR_SAG });
     for (let i = 0; i + 1 < pts.length; i++) {
       const [s0, y0] = pts[i], [s1, y1] = pts[i + 1], len = Math.hypot(s1 - s0, y1 - y0);
       if (len < 1e-3) continue;
@@ -65,6 +69,8 @@ window.__halcyonFile = "37-routes.js";
   }
   // Note: recorded line: stats.recs keeps every bundle/hall line (function, kind, segment, side, slot, centre y, s range, width) for the route-line check.
   function line(rec, pts, base, col, w = LINE_W, h = H_LINE) {
+    // Note: V-039: a crossing carries a cream outline (OUTLINE_W each side) between the longitudinal lines and itself, so the lines under it read as interrupted.
+    if (rec.kind === 'cross') strip(pts, base, cream, w + 2 * OUTLINE_W, H_OUTLINE);
     strip(pts, base, col, w, h);
     stats.recs.push(Object.assign({ pts: pts.map((q) => q.slice()), base, w, h, col }, rec));
   }
@@ -123,12 +129,19 @@ window.__halcyonFile = "37-routes.js";
   // Note: a '@' in a row text becomes a lateral arrow toward opt.to = [ds, dy] (a world direction on the floor) as seen by that walker.
   function decal(s, y, dir, rows, col, base = R, opt = {}) {
     const ax = opt.axis === 'y', mb = mbOf(s, base, 'D');
-    const w = Math.max(...rows.map((r) => K.textW(r.t, r.px || PX))) + 0.5, len = rows.length > 1 ? PAD_H * 1.55 : PAD_H;
+    // Note: V-001: opt.margin narrows the pad margin (default 0.5 m) so a pad can fit a 1 m doorway.
+    const w = Math.max(...rows.map((r) => K.textW(r.t, r.px || PX))) + (opt.margin === undefined ? 0.5 : opt.margin), len = rows.length > 1 ? PAD_H * 1.55 : PAD_H;
     paint(mb, col);
     stats.samples.push([s, y, base, 0]);
     if (ax) flat(mb, [[s - w / 2, y - len / 2], [s + w / 2, y - len / 2], [s + w / 2, y + len / 2], [s - w / 2, y + len / 2]], base, 0.016);
     else flat(mb, [[s - len / 2, y - w / 2], [s + len / 2, y - w / 2], [s + len / 2, y + w / 2], [s - len / 2, y + w / 2]], base, 0.016);
     let off = len / 2 - 0.12;
+    // Note: pad record for the orientation check: text-up of the first row as a ring tangent (upS) and lateral (upY) component.
+    {
+      const r0 = rows[0], px0 = r0.px || PX, hg0 = px0 * 7 * YS, sR = ax ? s : s + dir * (off - hg0 / 2), yR = ax ? y + dir * (off - hg0 / 2) : y;
+      const M0 = ax ? plateY(sR, yR, dir, base) : K.plateM(sR, yR, 0.02, dir > 0 ? 'floor+' : 'floor-', base), tg0 = geo.tangent([M0[12], M0[13], M0[14]]);
+      stats.pads.push({ s: wrapS(s), y, base, dir, axis: ax ? 'y' : 's', text: rows.map((q) => q.t).join(' / '), upS: M0[4] * tg0[0] + M0[5] * tg0[1] + M0[6] * tg0[2], upY: M0[5], w, len });
+    }
     rows.forEach((r) => {
       const px = r.px || PX, hgt = px * 7 * YS, sRow = ax ? s : s + dir * (off - hgt / 2), yRow = ax ? y + dir * (off - hgt / 2) : y;
       const M = ax ? plateY(sRow, yRow, dir, base) : K.plateM(sRow, yRow, 0.02, dir > 0 ? 'floor+' : 'floor-', base);
@@ -145,7 +158,7 @@ window.__halcyonFile = "37-routes.js";
   }
   // Note: floor plate whose text-up is +y (dir > 0) or -y (dir < 0): x = up-direction x floor normal, as in plateM.
   function plateY(s, y, dir, base) {
-    const p = geo.cyl(wrapS(s) / R, y, base - 0.02), n = geo.up(p), tu = [0, dir > 0 ? 1 : -1, 0], x = v3.cross([0, 0, 0], tu, n);
+    const p = geo.cyl(wrapS(s) / R, y, base - 0.02 - FLOOR_SAG), n = geo.up(p), tu = [0, dir > 0 ? 1 : -1, 0], x = v3.cross([0, 0, 0], tu, n);
     return m4.fromBasis(m4.create(), x, tu, n, p, 1);
   }
   // Note: arrow glyph for a lateral direction (toward +y or -y) as seen by a walker reading a floor plate moving along dir.
@@ -253,20 +266,100 @@ window.__halcyonFile = "37-routes.js";
   }
 
   // ---------------------------------------------------------------- Home Core opening route (F1) and Medical branch
+  // Note: V-011: the exit pad lies just beyond the stair head (head at sx - 9.1, canopy reserve ends at sx - 11), so a climber stepping off reads it at once, text-up = walking direction (-s).
+  const EXIT_PAD = 13.2;
+  // Note: V-014: decision board beside the lane where an exit line joins it (the bend), facing the walker who leaves the stairs toward -s; arrows are computed from the plate face (spec F1.4).
+  const boardSpots = [];
+  const BOARD_ROWS = [
+    { t: 'OPERATIONS', px: 0.05, h: 3.2, fn: 'ops', to: 'OPERATIONS', anchor: () => K.ROUTE_OPS },
+    { t: 'SECTOR 1 · SPOKE A', px: 0.035, h: 2.75 },
+    { t: 'MEDICAL', px: 0.05, h: 2.25, fn: 'medical', to: 'SPOKE B', anchor: () => ({ s: K.SP, y: 0 }) },
+    { t: 'SPOKE B', px: 0.035, h: 1.75 },
+  ];
+  const BOARD_POST = 0.03, BOARD_TOP = 3.5;
+  function spokeBoards() {
+    for (const b of boardSpots) {
+      const wid = BOARD_ROWS.map((r) => K.textW((r.to ? '↑ ' : '') + r.t.toUpperCase(), r.px) + r.px * 6 + (r.fn ? r.px : 0)), maxW = Math.max(...wid), yc = b.side * (OUT_Y + 0.4 + maxW / 2);
+      let placed = null;
+      for (const d of [0].concat(...Array.from({ length: 40 }, (_, i) => [-(i + 1) * 1.2, (i + 1) * 1.2]))) {
+        const r = { s: b.s + d, y: yc, hw: 0.3, hd: maxW / 2 + 0.1, why: 'board' };
+        if (padBlocked(r)) continue;
+        placed = { r, d }; break;
+      }
+      if (!placed) { stats.boards.push({ key: b.key, failed: true, s: b.s }); continue; }
+      const { r } = placed, mb = mbOf(r.s, R, 'D'), viewer = { s: r.s + 6, y: yc }, signs = [];
+      claimed.push(r);
+      for (const row of BOARD_ROWS) {
+        const glyph = row.to ? K.signArrow('t+', r.s, yc, row.h, R, row.anchor(), viewer) : null;
+        const route = row.to ? [{ to: row.to, anchor: row.anchor(), viewer, glyph }] : undefined;
+        K.sign(mb, r.s, yc, row.h, 't+', row.to ? K.withArrow(glyph, row.t) : row.t, row.px, 0xf4f6f7, 0x1b2127, R, row.fn ? K.ROUTE_COL[row.fn] : K.ROUTE_COL.ops, { depth: 0.05, site: 'spoke-board', mount: 'free', route });
+        signs.push({ text: row.to ? K.withArrow(glyph, row.t) : row.t, glyph, to: row.to || null, h: row.h });
+      }
+      mb.setColor(0x4a5058, 0.5).setMat(0, 0, 0, Z);
+      mb.pushTransform(K.plateM(r.s, yc, 0, 't+', R));
+      for (const e of [-1, 1]) mb.box([e * (maxW / 2 - 0.12), BOARD_TOP / 2, -0.08], [BOARD_POST, BOARD_TOP / 2, BOARD_POST]);
+      mb.popTransform();
+      stats.boards.push({ key: b.key, side: b.side, s: wrapS(r.s), y: yc, moved: Math.abs(placed.d), hw: r.hw, hd: r.hd, top: BOARD_TOP, signs });
+    }
+  }
+  // Note: V-011: the canopy end-beam plates face the climber and hang behind a walker who has stepped off, so a free-standing repeat of OPERATIONS stands GANTRY_AHEAD m past the stair head on the exit axis, plates facing the walker (+s face), clear of the two exit pads.
+  const GANTRY_AHEAD = 15.05, GANTRY_ROWS = [
+    { t: 'OPERATIONS', px: 0.05, h: 3.2, fn: 'ops', to: 'OPERATIONS', anchor: () => K.ROUTE_OPS },
+    { t: 'SECTOR 1 · SPOKE A', px: 0.035, h: 2.75 },
+  ];
+  const gantrySpots = [];
+  function exitGantries() {
+    for (const g of gantrySpots) {
+      const maxW = Math.max(...GANTRY_ROWS.map((r) => K.textW((r.to ? '↑ ' : '') + r.t.toUpperCase(), r.px) + r.px * 6 + (r.fn ? r.px : 0))), mb = mbOf(g.s, R, 'D'), viewer = { s: g.s + 6, y: g.y }, signs = [];
+      for (const row of GANTRY_ROWS) {
+        const glyph = row.to ? K.signArrow('t+', g.s, g.y, row.h, R, row.anchor(), viewer) : null;
+        const route = row.to ? [{ to: row.to, anchor: row.anchor(), viewer, glyph }] : undefined;
+        K.sign(mb, g.s, g.y, row.h, 't+', row.to ? K.withArrow(glyph, row.t) : row.t, row.px, 0xf4f6f7, 0x1b2127, R, row.fn ? K.ROUTE_COL[row.fn] : K.ROUTE_COL.ops, { depth: 0.05, site: 'exit-gantry', mount: 'free', route });
+        signs.push({ text: row.to ? K.withArrow(glyph, row.t) : row.t, glyph, to: row.to || null, h: row.h });
+      }
+      mb.setColor(0x4a5058, 0.5).setMat(0, 0, 0, Z);
+      mb.pushTransform(K.plateM(g.s, g.y, 0, 't+', R));
+      for (const e of [-1, 1]) mb.box([e * (maxW / 2 - 0.12), BOARD_TOP / 2, -0.08], [BOARD_POST, BOARD_TOP / 2, BOARD_POST]);
+      mb.popTransform();
+      stats.gantries.push({ key: g.key, s: wrapS(g.s), y: g.y, head: wrapS(g.head), hw: 0.3, hd: maxW / 2, top: BOARD_TOP, signs });
+    }
+  }
+  // Note: V-039: a pad beside each deck entrance crossing, printed for the walker who turns from the lane to the door (text-up toward the facility), nearest free footprint along the crossing.
+  function doorPads() {
+    for (const f of deckFacilities()) {
+      const { key, fn, sg, se, label } = f, name = SHORT[key] || label.toUpperCase(), rows = [{ t: name, px: 0.04 }, { t: 'ENTRANCE ↑', px: 0.03 }], { w, len } = padSize(rows);
+      let done = false;
+      for (const yc of [9, 7.5, 10.5, 6, 12]) for (const d of [0].concat(...Array.from({ length: 14 }, (_, i) => [1.4 + w / 2 + 0.1 + i * 1.2, -(1.4 + w / 2 + 0.1 + i * 1.2)]))) {
+        if (done) break;
+        const r = { s: se + d, y: sg * yc, hw: w / 2, hd: len / 2, why: 'door pad' };
+        if (padBlocked(r)) continue;
+        claimed.push(r); decal(se + d, sg * yc, sg, rows, K.ROUTE_COL[fn], R, { axis: 'y' });
+        stats.decals.push({ key, fn, side: sg, kind: 'door', s: wrapS(se + d), moved: Math.abs(d), s0: wrapS(se + d - w / 2), s1: wrapS(se + d + w / 2), y0: sg * yc - len / 2, y1: sg * yc + len / 2, text: rows.map((q) => q.t).join(' / ') });
+        done = true;
+      }
+      if (!done) { stats.decalsFailed++; stats.decals.push({ key, fn, side: sg, kind: 'door', failed: true, s: se, text: name + ' door pad' }); }
+    }
+  }
   function homeCore() {
     const U = (u) => K.SPORT + u, red = K.ROUTE_COL.medical, blue = K.ROUTE_COL.ops;
     // Note: hall: cabin C-09 doorway -> hall centre -> portal corridor mouth -> landing (Ops line, dark blue).
-    strip([[U(-28), 3.4], [U(-28), 0], [U(10.5), 0], [U(10.5), -16.6], [U(10.5), -20], [U(8.9), -20]], FR, blue, 0.3, 0.012);
+    line({ fn: 'ops', kind: 'core', key: 'hc-trunk' }, [[U(-28), 3.4], [U(-28), 0], [U(10.5), 0], [U(10.5), -16.6], [U(10.5), -20], [U(8.9), -20]], FR, blue, 0.3, 0.012);
     // Note: cabin approach and hall junction: walkers face -y out of C-09, so these pads read along -y; the junction names the exit and the line colour.
-    strip([[U(-28), 6.2], [U(-28), 3.4]], FR, blue, 0.3, 0.012);
-    decal(U(-28), 5.3, -1, [{ t: 'HALL ↑', px: 0.05 }], blue, FR, { axis: 'y' });
+    line({ fn: 'ops', kind: 'core', key: 'hc-cabin' }, [[U(-28), 6.2], [U(-28), 3.4]], FR, blue, 0.3, 0.012);
+    decal(U(-28), 5.3, -1, [{ t: 'HALL', px: 0.03 }, { t: '↑', px: 0.03 }], blue, FR, { axis: 'y', margin: 0.3 });
     decal(U(-28), 1.9, -1, [{ t: 'RING DECK @', px: 0.05 }, { t: 'OPERATIONS · DARK BLUE LINE', px: 0.03 }], blue, FR, { axis: 'y', to: [1, 0] });
     decal(U(-14), 0, 1, [{ t: 'RING DECK →', px: 0.05 }, { t: 'STAIRS AND LIFT', px: 0.034 }], blue, FR);
     decal(U(-14), 0, -1, [{ t: 'C-09 · HOME CORE HALL', px: 0.04 }], blue, FR);
     decal(U(10.5), -9, -1, [{ t: 'RING DECK ↑', px: 0.044 }, { t: 'STAIRS · LIFT', px: 0.034 }], blue, FR, { axis: 'y' });
     decal(U(10.5), -12, 1, [{ t: 'HOME CORE HALL ↑', px: 0.034 }], blue, FR, { axis: 'y' });
     // Note: Medical branch keeps the established red line.
-    strip([[U(14), 0], [U(52), 0]], FR, red, 0.3, 0.012);
+    // Note: V-005: the red strip starts at the fork point (the blue turn), so both lines share the trunk; the fork pads stand side by side before it, each beside the trunk on its own side.
+    line({ fn: 'medical', kind: 'core', key: 'hc-medical' }, [[U(10.5), 0], [U(52), 0]], FR, red, 0.3, 0.012);
+    {
+      const medRows = [{ t: 'MEDICAL CENTRE ↑', px: 0.04 }, { t: 'RED LINE', px: 0.03 }], ringRows = [{ t: 'RING DECK @', px: 0.04 }, { t: 'DARK BLUE LINE', px: 0.03 }];
+      decal(U(7), 0.2 + padSize(medRows).w / 2, 1, medRows, red, FR);
+      decal(U(7), -(0.2 + padSize(ringRows).w / 2), 1, ringRows, blue, FR, { to: [0, -1] });
+    }
     decal(U(24), 0, 1, [{ t: 'MEDICAL CENTRE ↑', px: 0.05 }], red, FR);
     decal(U(24), 0, -1, [{ t: 'HOME CORE HALL ↑', px: 0.04 }], red, FR);
     treads(K.SPORT, -20, blue);
@@ -274,15 +367,17 @@ window.__halcyonFile = "37-routes.js";
     const exit = (sx, sgn) => {
       const yo = bundleY(segOf(sx - 38), -sgn, 'ops');
       line({ fn: 'ops', kind: 'exit', key: 'homecore', seg: segOf(sx - 38), side: -sgn, y: yo }, [[sx - 9.1, -20 * sgn], [sx - 20, -20 * sgn], [sx - 38, yo], [sx - 60, yo]], R, blue, 0.3, H_CROSS);
-      decal(sx - 22, -20 * sgn, -1, [{ t: 'OPERATIONS ↑', px: 0.05 }, { t: 'SECTOR 1 · SPOKE A', px: 0.034 }], blue);
-      decal(sx - 22 + 3.4, -20 * sgn, 1, [{ t: 'STAIRS · HOME CORE', px: 0.04 }], blue);
+      decal(sx - EXIT_PAD, -20 * sgn, -1, [{ t: 'OPERATIONS ↑', px: 0.05 }, { t: 'SECTOR 1 · SPOKE A', px: 0.034 }], blue);
+      decal(sx - EXIT_PAD - 3.4, -20 * sgn, 1, [{ t: 'STAIRS · HOME CORE', px: 0.04 }], blue);
     };
     exit(K.SPORT, 1);
+    gantrySpots.push({ s: K.SPORT - GANTRY_AHEAD, y: -20, head: K.SPORT - 9.1, key: 'homecore' }, { s: K.SPORT + 120 - GANTRY_AHEAD, y: 20, head: K.SPORT + 120 - 9.1, key: 'medical-exit' });
+    boardSpots.push({ s: K.SPORT - 38 - 6, side: -1, key: 'homecore' }, { s: K.SPORT + 120 - 38 - 6, side: 1, key: 'medical-exit' });
     // Note: Medical exit: its portal is on side +1 (y = +20); it joins the Ops lane the same way.
     const SM = K.SPORT + 120;
     const ym = bundleY(segOf(SM - 38), 1, 'ops');
     line({ fn: 'ops', kind: 'exit', key: 'medical-exit', seg: segOf(SM - 38), side: 1, y: ym }, [[SM - 9.1, 20], [SM - 20, 20], [SM - 38, ym], [SM - 60, ym]], R, blue, 0.3, H_CROSS);
-    decal(SM - 22, 20, -1, [{ t: 'OPERATIONS ↑', px: 0.05 }, { t: 'SECTOR 1 · SPOKE A', px: 0.034 }], blue);
+    decal(SM - EXIT_PAD, 20, -1, [{ t: 'OPERATIONS ↑', px: 0.05 }, { t: 'SECTOR 1 · SPOKE A', px: 0.034 }], blue);
     // Note: lift arrival (C-033): the deck door faces -s at u 14.5 of the portal; the line leaves the strip in front of it (u 13.6) sideways to the lane, clear of the pit-end seal.
     const yl = bundleY(segOf(K.SPORT), -1, 'ops');
     line({ fn: 'ops', kind: 'exit', key: 'lift-arrival', seg: segOf(K.SPORT), side: -1, y: yl }, [[K.SPORT + 13.6, -20], [K.SPORT + 13.6, -15.6], [K.SPORT + 11, yl], [K.SPORT - 20, yl]], R, blue, 0.3, H_CROSS);
@@ -322,12 +417,16 @@ window.__halcyonFile = "37-routes.js";
       gateLegends();
       // Note: crossings first (claimed footprints), then decals in registry order search the nearest free footprint outboard of the bundle.
       for (const c of stats.crossings) for (const r of [{ s: c.s, y: Math.sign(c.side) * (c.y0 + c.y1) / 2, hw: 1.4, hd: (c.y1 - c.y0) / 2, why: 'crossing' }]) claimed.push(r);
+      spokeBoards();
+      exitGantries();
+      doorPads();
       for (const q of pending) decalOut(q.s, q.side, q.dir, q.rows, q.col, q.key, q.fn, q.offsets);
       for (const b of buckets.values()) H.render.addStatic({ mesh: b.mb.upload(), castShadow: false, maxDist: b.maxDist });
       const table = [...bundleFns.keys()].map((key) => { const [seg, side] = key.split('|').map(Number); return { seg, side, fns: bundleOrder(seg, side) }; });
       H.routes = {
+        floorSag: FLOOR_SAG,
         stats: { lines: stats.lines, labels: stats.labels, quads: stats.quads, buckets: buckets.size, decals: stats.decals.length, decalsMoved: stats.decalsMoved, decalsFailed: stats.decalsFailed, ms: Math.round(performance.now() - t0) },
-        legs: stats.legs, samples: stats.samples, lane: bundleY, colours: K.ROUTE_COL, lines: stats.recs, decals: stats.decals, crossings: stats.crossings,
+        legs: stats.legs, samples: stats.samples, lane: bundleY, colours: K.ROUTE_COL, lines: stats.recs, pads: stats.pads, strips: stats.strips, boards: stats.boards, gantries: stats.gantries, decals: stats.decals, crossings: stats.crossings,
         bundle: { inner: B.inner, slot: B.slot, gap: B.gap, outer: B.outer, slotMax: SLOT_MAX, outY: OUT_Y, order: FN_ORDER, table, y: bundleY, segOf },
       };
     },

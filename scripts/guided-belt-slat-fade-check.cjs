@@ -126,10 +126,15 @@ const sample = Array.from(flat.slice(0, N), (x) => +x.toFixed(2));
 T('test data covers full, partial and zero fade', sample.some((x) => x === 1) && sample.some((x) => x === 0) && sample.some((x) => x > 0 && x < 1), sample);
 
 // Note: 4: updateBeltSkin: real code, fake world (player velocity, unit speeds)
+// Note: RM19-16: the lane object a step receives starts with the product's own null-initialised keys (read from the real literal), so a key missing there shows as undefined before the first update.
+const laneLit = /const lane = \{([^\n]*)\}/.exec(ring);
+if (!laneLit) die('anchor missing in 30-ring.js: const lane = {...}');
+const laneInit = {};
+for (const m of laneLit[1].matchAll(/\b(\w+): null\b/g)) laneInit[m[1]] = null;
 function runSkin(units, vp, dt) {
   const rows = ROWS;
   const beltAcc = new Float64Array(4 * NQ), beltPh = new Float32Array(4 * NQ), beltAmt = new Float32Array(4 * NQ), beltFd = new Float32Array(4 * NQ), beltLive = [];
-  const lane = { force: null }, env = {};
+  const lane = Object.assign({}, laneInit), env = {}, fadeBefore = lane.fade;
   const H = { env, player: { pos: [C.R_FLOOR, 0, 0], vel: [0, 0, vp] } };
   // Note: tangent at (R, 0, 0) is +z (th = atan2(z, x), s grows with th), so a +z velocity is +s.
   const geo = { tangent: (p, out) => { const l = Math.hypot(p[0], p[2]); out[0] = -p[2] / l; out[1] = 0; out[2] = p[0] / l; return out; } };
@@ -138,7 +143,7 @@ function runSkin(units, vp, dt) {
   const fn = new Function('C', 'rows', 'beltView', 'beltAcc', 'beltPh', 'beltAmt', 'beltFd', 'beltLive', 'H', 'lane', 'slatFade', 'geo', 'v3', 'tgv', updM[0] + '; return updateBeltSkin;');
   const step = fn(C, rows, beltView, beltAcc, beltPh, beltAmt, beltFd, beltLive, H, lane, slatFade, geo, v3, [0, 0, 0]);
   step(dt);
-  return { fd: beltFd, am: beltAmt, ph: beltPh, env, lane };
+  return { fd: beltFd, am: beltAmt, ph: beltPh, env, lane, fadeBefore };
 }
 const half0 = ROWS.findIndex((r) => r.dir > 0), half1 = ROWS.findIndex((r) => r.dir < 0);
 {
@@ -151,7 +156,7 @@ const half0 = ROWS.findIndex((r) => r.dir > 0), half1 = ROWS.findIndex((r) => r.
   const sprint = runSkin(u, 22, 1 / 60);
   T('sprint 22 m/s total: both halves faded (relative 14 and 30 m/s)', sprint.fd[half0] < 0.2 && sprint.fd[half1] === 0, [sprint.fd[half0], sprint.fd[half1]]);
   T('uploaded fade array is published (env.beltFd and lane.fade), one float per unit slot', r60.env.beltFd === r60.fd && r60.lane.fade === r60.fd && r60.fd.length === 4 * NQ, null);
-  T('lane object literal initialises fade (null, like phase and amount) before the first update', /const lane = \{[^\n]*amount: null, fade: null, force: null \}/.test(ring), null);
+  T('lane.fade is null (not undefined) on the lane object before the first update, then the published array', r60.fadeBefore === null && r60.lane.fade === r60.fd, { before: r60.fadeBefore === undefined ? 'undefined' : r60.fadeBefore });
   const lowDt = runSkin(u, 0, 1 / 240);
   T('smaller frame time gives a larger fade for the same unit (dt reaches the uniform)', lowDt.fd[half0] > stand60.fd[half0] && stand60.fd[half0] > stand30.fd[half0], [lowDt.fd[half0], stand60.fd[half0], stand30.fd[half0]]);
   // Note: E-041: the fade never touches the skin amount; a stopped unit keeps amount 0 (plain floor), a moving one follows the real speed.

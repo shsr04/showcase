@@ -477,12 +477,15 @@ window.__halcyonFile = "87w-ops-work.js";
         const ctrlRec = safe(() => O.controls.record(r.controlId), null);
         if (term && !(term.role === 'ops' || term.role === 'altops') && !(ctrlRec && (ctrlRec.programmingTerminals || []).includes(term.id))) continue;
         r.statusLabel = statusLabel(r);
+        r.terminal = opts.terminal || null;
         rows.push(r);
       }
     }
     groupRows(rows);
     const fuEvs = safe(() => O.events.history({ limit: 400 }), []) || [];
     for (const r of rows) if (r.kind === 'order' && (r.state === 'completed' || r.state === 'failed' || r.returning) && r.group !== 'attention') { r.followUps = followUpsOf(r, rows, runs, fuEvs); r.conditions = r.conditions.concat(registeredConditions(r)); }
+    // Note: breaker-control event rows carry the supply guidance too (no order exists for a bare breaker press).
+    for (const r of rows) if (r.kind === 'event') r.conditions = r.conditions.concat(registeredConditions(r)); else if (r.kind === 'order' && r.group === 'attention') r.conditions = r.conditions.concat(registeredConditions(r, 'supply-breaker'));
     rows.sort((a, b) => GRANK[a.group] - GRANK[b.group] || (b.createdAt || 0) - (a.createdAt || 0));
     let recent = 0;
     const lim = opts.recent === undefined ? 10 : opts.recent;
@@ -496,9 +499,9 @@ window.__halcyonFile = "87w-ops-work.js";
   W.byControl = (controlId, opts) => W.list(Object.assign({ recent: 200 }, opts || {})).filter((r) => r.controlId === controlId);
   W.byEvent = (eventId, opts) => W.list(Object.assign({ recent: 200 }, opts || {})).filter((r) => r.eventId === eventId);
   W.statusLabel = statusLabel;
-  function registeredConditions(row) {
+  function registeredConditions(row, only) {
     const out = [];
-    for (const c of CONDS) { if (safe(() => c.applies(row), false)) { const v = safe(() => c.evaluate(row), null); if (v) out.push(Object.assign({ id: c.id }, v)); } }
+    for (const c of CONDS) { if ((!only || c.id === only) && safe(() => c.applies(row), false)) { const v = safe(() => c.evaluate(row), null); if (v) out.push(Object.assign({ id: c.id }, v)); } }
     return out;
   }
 
@@ -527,6 +530,37 @@ window.__halcyonFile = "87w-ops-work.js";
       const ob = observe(row.terminal, ctl, 'link_status');
       const v = ob.known ? String(plain(ob.sample.v)) : null;
       return { label: 'Controller reachable — ' + (labelOf(ctl) || ctl), state: !ob.known ? 'unknown' : (v === 'up' ? 'met' : 'unmet'), detail: ob.known ? 'link_status ' + v + (ob.reachable ? '' : ' (last sample)') : 'no current path to the controller from this terminal', source: ob.sample ? ob.sample.src : null, sampledAt: ob.sample ? ob.sample.t : null, quality: ob.sample ? ob.sample.quality : 'none' };
+    },
+  });
+  // Note: supply guidance from registered dependencies: a breaker control row, or an order on equipment whose supply circuit has a feeder breaker, names that breaker, its live state, what it supplies and its CLOSE control.
+  const supplyOf = (row) => safe(() => {
+    let breaker = null, circuits = [];
+    if (row.kind === 'event') {
+      const b = String(row.controlId || '').replace(/\.[a-z_]+$/i, '');
+      if (!b || !O.power.breaker(b)) return null;
+      breaker = b;
+      circuits = O.deps.edges().filter((e) => e.via === 'feeder breaker' && e.to === b).map((e) => e.from);
+    } else if (row.executorId) {
+      for (const e of O.deps.of(row.executorId)) if (e.kind === 'power') { const f = O.deps.of(e.to).find((x) => x.via === 'feeder breaker'); if (f) { breaker = breaker || f.to; if (f.to === breaker) circuits.push(e.to); } }
+      if (!breaker) return null;
+    } else return null;
+    const supplies = [];
+    for (const c of circuits) for (const d of O.deps.dependents(c)) if (!supplies.includes(d.from)) supplies.push(d.from);
+    return { breaker, supplies };
+  }, null);
+  W.addCondition({
+    id: 'supply-breaker',
+    applies: (row) => !!row.terminal && (row.kind === 'event' ? /^power\.cb\./.test(row.controlId || '') : row.executorId && ['failed', 'blocked'].includes(row.state)) && !!supplyOf(row),
+    evaluate(row) {
+      const sp = supplyOf(row), ob = observe(row.terminal, sp.breaker, 'state');
+      const v = ob.known ? String(plain(ob.sample.v)) : null;
+      const rec = safe(() => O.consoles.controlRecord(sp.breaker + '.close_button'), null);
+      const names = sp.supplies.slice(0, 4).map((d) => labelOf(d) || d), more = sp.supplies.length - names.length;
+      const state = !ob.known ? 'unknown' : v === 'closed' ? 'met' : 'unmet';
+      const detail = ob.known
+        ? sp.breaker + ' ' + v + (ob.reachable ? '' : ' (last sample)') + (state === 'unmet' ? ' · supplies ' + names.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') + (rec ? ' · close with ' + rec.label + (rec.where ? ' at ' + rec.where : '') : '') : '')
+        : 'no current path to ' + sp.breaker + ' from this terminal' + (rec ? ' · if open, close with ' + rec.label + (rec.where ? ' at ' + rec.where : '') : '');
+      return { label: 'Supply breaker closed — ' + (labelOf(sp.breaker) || sp.breaker), state, detail, supplies: sp.supplies.slice(), control: state !== 'met' && rec ? { id: rec.id, label: rec.label, where: rec.where || null } : null, source: ob.sample ? ob.sample.src : null, sampledAt: ob.sample ? ob.sample.t : null, quality: ob.sample ? ob.sample.quality : 'none' };
     },
   });
   W.followUps = (orderId, opts) => {

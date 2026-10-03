@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRenderer } = require('./lib/render-smoke.cjs');
-const { withMutantDir, runMutant, SRC } = require('./lib/mutate.cjs');
+const { withMutantDir, runMutant, replaceOnce, SRC } = require('./lib/mutate.cjs');
 
 const GRID = '87c-ops-grid.js', UI = '87-ops-ui.js';
 const MUTANTS = {
@@ -26,6 +26,18 @@ const MUTANTS = {
   'reveal-below': [[GRID, 'else if (top + rh + m > from + ch) list.scrollTop = top + rh + m - ch;', '']],
   'focus-nearest': [[UI, 'safe(() => OPS.grid.reveal(l, e));', 'safe(() => e.scrollIntoView({ block: "nearest" }));']],
   'pick-noreveal': [['87a-ops-progui.js', "sel.revealPick = true;\n", '']],
+  'head-codes': [[UI, 'label: OPS.diag.owner(g.key) || ((g.ifaces', 'label: ((g.ifaces']],
+  'owner-untitled': [['81-ops-core.js', "flight: 'Flight and docking', ", '']],
+  'id-nowbr': [[GRID, 'ic ? idKids(v) : v', 'v']],
+  'id-wbr-late': [[GRID, 'if (i) out.push(mk(\'wbr\')); out.push(part);', 'out.push(part);']],
+  // Note: edits on index.html are applied to its text in memory (it is outside the JS directory copy).
+  'hud-prompt-high': [['index.html', '#hud-prompt { position: absolute; left: 50%; top: 74%;', '#hud-prompt { position: absolute; left: 50%; top: 58%;']],
+  'nbsp-dur': [[UI, "(h ? h + NB + 'h ' : '')", "(h ? h + ' h ' : '')"]],
+  'nbsp-age': [[UI, "Math.round(a / 60) + NB + 'min'", "Math.round(a / 60) + ' min'"]],
+  'row-anywhere': [[GRID, 'line-height: var(--lh); overflow-wrap: break-word; }', 'line-height: var(--lh); overflow-wrap: anywhere; }']],
+  'strip-wrap': [[UI, '  #ops-ws .cws > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }\n', '']],
+  'strip-hint': [[UI, '@media (max-width: 1000px) { #ops-ws .cws .khint { display: none; } }', '']],
+  'hist-unavailable': [[UI, "if (!data) hist = [G.note('Reading C&W history from the simulation.')];", "if (!data) hist = [G.note('C&W history is unavailable from the simulation.')];"]],
   'head-key': [[UI, "const head = G.row('', g.label", 'const head = G.row(g.key, g.label']],
 };
 const arg = process.argv.slice(2).find((a) => a.startsWith('--mutate='));
@@ -99,7 +111,7 @@ const CHAR_PX = 7.2;        // Note: regular 13 px sans, widest common fallback 
 const INPUT_CHROME = 14;    // Note: input padding 6 + 6 and border 1 + 1.
 const TERM_W = 640;         // Note: content width of a console main column at 960x540 (same model as guided-grid-layout-check).
 const GAP = 16;
-async function run(dir) {
+async function run(dir, htmlEdits = []) {
   const root = dir || SRC;
   const uiText = fs.readFileSync(path.join(root, UI), 'utf8');
   const r = await createRenderer({ directory: dir });
@@ -147,8 +159,8 @@ async function run(dir) {
     const c1 = +/--c1:\s*(\d+)px/.exec(gridCss)[1], c3 = +/--c3:\s*(\d+)px/.exec(gridCss)[1];
     const cls = (e) => String(e.className || '').split(/\s+/).filter(Boolean);
     const blank = (e) => !e || (!e.children.length && !String(e.textContent || '').trim());
-    const seen = { inputs: 0, groups: 0, rows: 0 };
-    const bad = { fit: [], key: [] };
+    const seen = { inputs: 0, groups: 0, rows: 0, ids: 0, breakable: 0 };
+    const bad = { fit: [], key: [], head: [], wrap: [] };
     const scan = (el, where) => {
       for (const row of el.querySelectorAll('.og-row')) {
         seen.rows++;
@@ -157,6 +169,18 @@ async function run(dir) {
           seen.groups++;
           const lead = row.children.find((x) => cls(x).includes('lead'));
           if (!blank(lead) || row.children.some((x) => String(x.textContent || '').trim() === g)) bad.key.push(where + ': ' + g);
+          // Note: RC19-rc-3: a group head is words, not code prefixes ('codes E-LFT'), interface ids (THM_CTL) or the owner key.
+          const head = row.children.filter((x) => cls(x).includes('body')).map((x) => x.textContent).join(' ');
+          if (/\bcodes\b|\b[A-Z]-[A-Z]{2,}\b|\b[A-Z]{2,}_[A-Z]{2,}\b|^\s*Interfaces\b/.test(head) || head.trim() === g) bad.head.push(where + ': ' + head.slice(0, 60));
+        }
+        // Note: RC19-rc-1: Chrome breaks an identifier only at a hyphen unless the DOM offers a <wbr> after each '.', '_' and '/'.
+        for (const c of row.children.filter((x) => cls(x).includes('id'))) {
+          seen.ids++;
+          const nodes = c.childNodes, texts = nodes.filter((n) => n.nodeType === 3).map((n) => n.data);
+          if (/[._\/]/.test(c.textContent)) seen.breakable++;
+          // Note: a text part may hold a separator only as its last character; each such part but the last is followed by a wbr.
+          nodes.forEach((n, i) => { if (n.nodeType === 3 && /[._\/]./.test(n.data)) bad.wrap.push(where + ': ' + c.textContent.slice(0, 40)); if (n.nodeType === 3 && /[._\/]$/.test(n.data) && i < nodes.length - 1 && !(nodes[i + 1].tagName === 'WBR')) bad.wrap.push(where + ': no wbr after "' + n.data + '"'); });
+          if (c.textContent !== texts.join('')) bad.wrap.push(where + ': text changed by break points');
         }
         for (const q of row.querySelectorAll('input')) {
           const ph = q.getAttribute('placeholder') || q.placeholder;
@@ -225,7 +249,27 @@ async function run(dir) {
     const fe = /function focusEl\([\s\S]*?\n  }\n/.exec(uiText);
     ok(!!fe && /closest\('\.og-list'\)/.test(fe[0]) && /OPS\.grid\.reveal\(l, e\)/.test(fe[0]), 'focusEl reveals a row of a scrolling .og-list through OPS.grid.reveal');
     // Note: 5: group headings (RC17-ui-4): the error catalogue shows words, never the chapter key of the owner.
+    // Note: V-028/V-054: the HUD prompt sits below the crosshair band (panel legends and wall-screen plates are read at crosshair height); the touch rule is unchanged.
+    let html = fs.readFileSync(path.join(SRC, '../index.html'), 'utf8');
+    for (const [, from, to] of htmlEdits) html = replaceOnce(html, from, to, 'index.html');
+    const hp = /#hud-prompt \{[^}]*?\btop:\s*(\d+)%/.exec(html);
+    ok(!!hp && +hp[1] >= 70 && +hp[1] <= 85, 'the HUD prompt top is 70 to 85 percent of the screen (clear of crosshair-height legends and plates)', hp && hp[1]);
+    // Note: V-066: durations join number and unit with U+00A0, so a narrow column never splits '47 min'; rows wrap at word breaks, not anywhere.
+    const durs = r.ev('const u = H.ops.ui; return [0, 7, 59, 61, 125, 3600, 3725, 11000, 86400, 200000].flatMap((a) => [u.fmtDur(a), u.fmtAge(a)]);');
+    ok(durs.length === 20 && durs.every((x) => !/\d (h|min|s|d)\b/.test(x)) && durs.some((x) => /\d\u00a0min/.test(x)) && durs.some((x) => /\d\u00a0h/.test(x)), 'fmtDur and fmtAge join number and unit with a no-break space', durs);
+    const rowRule = rules.filter((q) => q.sel === '.og-row').map((q) => q.decls['overflow-wrap']);
+    ok(rowRule.length === 1 && rowRule[0] === 'break-word', 'a grid row breaks words only as the last resort (no overflow-wrap: anywhere on the row)', rowRule);
+    // Note: V-029: the C&W strip never wraps (ellipsis) and drops the key hint below 1000 px; the first-frame history note reads as a reading state.
+    const stripRule = rules.filter((q) => q.sel === '#ops-ws .cws > span').map((q) => q.decls);
+    ok(stripRule.length === 1 && stripRule[0]['white-space'] === 'nowrap' && stripRule[0]['text-overflow'] === 'ellipsis', 'the C&W strip spans never wrap and cut with an ellipsis', stripRule);
+    ok(/@media \(max-width: 1000px\) \{ #ops-ws \.cws \.khint \{ display: none; \} \}/.test(uiText), 'the C&W strip key hint is hidden below 1000 px');
+    ok(/if \(!data\) hist = \[G\.note\('Reading C&W history from the simulation\.'\)\];/.test(uiText) && /else if \(!Array\.isArray\(data\.history\)\) hist = \[G\.note\('C&W history is unavailable/.test(uiText), 'no answer yet reads "Reading ...", only an answer without history reads "unavailable"');
     ok(seen.groups >= 3, 'the error catalogue renders its group rows', seen.groups);
+    ok(!bad.head.length, 'error catalogue group heads are human titles (no code prefixes, interface ids or keys)', bad.head.slice(0, 4));
+    ok(seen.ids >= 5 && seen.breakable >= 3, 'identifier cells with dots, underscores or slashes were scanned', { ids: seen.ids, breakable: seen.breakable });
+    ok(!bad.wrap.length, 'every dotted, underscored or slashed identifier has a <wbr> break point after each separator', bad.wrap.slice(0, 4));
+    const owners = r.ev('return [...new Set(H.ops.diag.defs().map((d) => d.owner))].map((o) => [o, H.ops.diag.owner(o)]);');
+    ok(owners.length >= 8 && owners.every(([o, t]) => t && t !== o && !/[-_]/.test(t) && /^[A-Z][a-z]/.test(t)), 'every diagnostic owner has a human title in OPS.diag.owner', owners.filter(([o, t]) => !t));
     ok(!bad.key.length, 'group rows carry no chapter key as text', bad.key.slice(0, 4));
     return { rules: rules.length, rendered, rows: seen.rows, inputs: seen.inputs, groups: seen.groups };
   } finally { r.close(); }
@@ -234,7 +278,8 @@ async function run(dir) {
   if (arg) {
     const name = arg.slice(9);
     await runMutant(name, Object.keys(MUTANTS), async () => {
-      try { await withMutantDir({ edits: MUTANTS[name], prefix: 'ui-layout' }, (dir) => run(dir)); return { failed: 0, detail: 'every property still holds' }; } catch (e) { if (e && e.code === 'ERR_ASSERTION') return { failed: 1, detail: String(e.message).split('\n')[0] }; throw e; }
+      const html = (MUTANTS[name] || []).filter((e) => e[0] === 'index.html'), js = (MUTANTS[name] || []).filter((e) => e[0] !== 'index.html');
+      try { await withMutantDir({ edits: js, prefix: 'ui-layout' }, (dir) => run(dir, html)); return { failed: 0, detail: 'every property still holds' }; } catch (e) { if (e && e.code === 'ERR_ASSERTION') return { failed: 1, detail: String(e.message).split('\n')[0] }; throw e; }
     });
     return;
   }

@@ -1,6 +1,6 @@
 'use strict';
 // Note: G18/H15/A59: every wall-attached label (H.ring.signs) is intersected with the built prop geometry and with other labels; zero overlaps, zero hidden labels.
-// Note: evidence class: Source/geometry (real builders via lib/ship-headless.cjs, mesh capture of every near-LOD static item and instanced prop); not a walkthrough.
+// Note: evidence class: geometry/grid proof (real builders via lib/ship-headless.cjs, mesh capture of every near-LOD static item and instanced prop); not a walkthrough.
 // Note: Usage: node scripts/guided-wall-label-check.cjs [--json] [--all] [--ring-only] [--no-hidden] [--explain=TEXT] [--mutant=resolver-off|hidden-blind|near-all|wallclear-false|console-fallback|no-door-gap|partial-blind|dp-font-12]   (default loads ring + ops modules so stations, terminals and control cabinets count as props; --ring-only is faster)   (exit 1 on FAIL)
 const { loadRing } = require('./lib/ring-headless.cjs');
 const { loadShip, DEFAULT_MODULES } = require('./lib/ship-headless.cjs');

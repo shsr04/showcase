@@ -920,6 +920,8 @@ void main() {
     if (A && typeof A.presence === 'function') { try { A.presence(bndId(d), on); A.presence('bnd.gate_' + H.C.GATE_TAGS[d.gi], on); } catch (e) { /* Note: the local request stays recorded in d.open. */ } }
   }
   // Note: gate panel values from the ops model (boundary state, pressure either side) when present.
+  // Note: V-018: a reading that rounds to zero prints "0.000", never "-0.000".
+  function fixedNoNegZero(v, n) { const t = v.toFixed(n); return /^-0(\.0*)?$/.test(t) ? t.slice(1) : t; }
   function gatePanelRows(gi, th) {
     const W = H.ops && H.ops.world, A = H.ops && H.ops.atmo;
     let g = null;
@@ -955,7 +957,7 @@ void main() {
     }
     // Note: boundary position is the open fraction: a membrane at 0 is fully deployed, at 1 stowed.
     const mem = Number.isFinite(g.membrane) ? (g.membrane < 0.02 ? 'DEPLOYED' : g.membrane > 0.98 ? 'STOWED' : 'MOVING') : 'STOWED';
-    const rows = [['ARCH', state + (g.mode && g.mode !== 'auto' ? ' · ' + String(g.mode).toUpperCase() : ''), '', state !== 'OPEN'], ['LEAVES', leaves, '', hold], ['ΔP', dp === null ? '—' : dp.toFixed(3), 'kPa'],
+    const rows = [['ARCH', state + (g.mode && g.mode !== 'auto' ? ' · ' + String(g.mode).toUpperCase() : ''), '', state !== 'OPEN'], ['LEAVES', leaves, '', hold], ['ΔP', dp === null ? '—' : fixedNoNegZero(dp, 3), 'kPa'],
       ['PRESSURE', p0 === null ? '—' : 'A ' + p0.toFixed(1) + ' · B ' + p1.toFixed(1) + (q0 === 'good' ? '' : ' ?'), 'kPa'], ['MEMBRANE', mem, ''], ['O2', Number.isFinite(o2) ? o2.toFixed(1) : '—', '%']];
     // Note: F-OPS-5: unpowered leaves add the computed cause, the supplying breaker and where to operate it; the pressure rows (ΔP, PRESSURE, O2) stay whenever the sample is measurable, because the release decision depends on them.
     if (supply) {

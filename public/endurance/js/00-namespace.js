@@ -311,6 +311,11 @@ H.interact = (() => {
       return def;
     },
     remove(id) { const i = list.findIndex((d) => d.id === id); if (i >= 0) list.splice(i, 1); },
+    // Note: V-007/V-060: true when point p lies inside the forward cone (cosine >= min) of look direction f from eye; one rule for every prompt that has a target point.
+    faces(eye, f, p, min = 0.3) {
+      const x = p[0] - eye[0], y = p[1] - eye[1], z = p[2] - eye[2], l = Math.sqrt(x * x + y * y + z * z);
+      return l < 1e-6 || (x * f[0] + y * f[1] + z * f[2]) / l >= min;
+    },
   };
 })();
 

@@ -16,7 +16,7 @@ window.__halcyonFile = "87c-ops-grid.js";
   .og-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .og-pn { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 12px; background: var(--paper); border: 1px solid var(--line); }
   .og-pn.acc { border-left: 3px solid var(--accent); }
-  .og-row { display: grid; grid-template-columns: var(--c1) minmax(0, 1fr) var(--c3); column-gap: 16px; min-width: 0; font-size: var(--fs); line-height: var(--lh); overflow-wrap: anywhere; }
+  .og-row { display: grid; grid-template-columns: var(--c1) minmax(0, 1fr) var(--c3); column-gap: 16px; min-width: 0; font-size: var(--fs); line-height: var(--lh); overflow-wrap: break-word; }
   .og-row.full { grid-template-columns: minmax(0, 1fr); }
   .og-row > * { min-width: 0; }
   .og-row .lead, .og-row .trail, .og-row.muted, .og-row .muted { color: var(--muted); }
@@ -67,11 +67,14 @@ window.__halcyonFile = "87c-ops-grid.js";
   const ID_RE = /^[A-Za-z0-9][\w.:\/-]{3,}$/;
   const idClass = (v) => (typeof v === 'string' && /[-._]/.test(v) && ID_RE.test(v) ? ' id' : '');
   // Note: an empty or blank text cell has no child at all, so :empty collapses its grid column.
-  const cell = (cls, v) => { const blank = v === undefined || v === null || v === false || (typeof v === 'string' && !v.trim()); return blank ? el('div', { class: cls }) : el('div', { class: cls + idClass(v) }, v); };
+  // Note: RC19-rc-1: Chrome has no line break opportunity after '.' or '_', so an identifier gets a <wbr> after each of them (text content is unchanged); a hyphen already breaks.
+  const idKids = (v, mk = el) => { const out = []; String(v).split(/(?<=[._\/])/).forEach((part, i) => { if (i) out.push(mk('wbr')); out.push(part); }); return out; };
+  const cell = (cls, v) => { const blank = v === undefined || v === null || v === false || (typeof v === 'string' && !v.trim()); if (blank) return el('div', { class: cls }); const ic = idClass(v); return el('div', { class: cls + ic }, ic ? idKids(v) : v); };
   const G = (OPS.grid = {});
   G.css = CSS;
   G.el = el;
   G.idClass = idClass;
+  G.idKids = idKids;
   // Note: the one plural helper: plural(1, 'control') is '1 control', plural(2, 'control') is '2 controls', plural(2, 'entry', 'entries') is '2 entries'.
   // Note: legend lines join with sep; a line that starts with an arrow continues the previous one ('SPOKE A → GARDEN', not 'SPOKE A / → GARDEN').
   G.legend = (lines, sep = ' / ') => (lines || []).filter((x) => x && String(x).trim()).reduce((acc, x, i) => acc + (i ? (/^\s*[→←↑↓⇒]/.test(x) ? ' ' : sep) : '') + String(x).trim(), '');

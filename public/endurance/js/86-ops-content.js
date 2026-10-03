@@ -800,7 +800,7 @@ The trace of every run started from a control begins with the event, the control
   });
 
   man({
-    id: 'POWER-SERVICE', rev: 9, title: 'Power distribution service manual', kind: 'service', terminal: 'doc.power', canonical: true,
+    id: 'POWER-SERVICE', rev: 10, title: 'Power distribution service manual', kind: 'service', terminal: 'doc.power', canonical: true,
     covers: { interfaces: ['PWR_BUS@1', 'PWR_STORE@1', 'PWR_CB@1', 'PWR_CABLE@1'], equipment: ['power.cb.s4.hull', 'power.cable.s4.hull', 'bnd.hull_door_4'] },
     legacy: { '1': 'operation', '2': 'operation.loads', '3': 'troubleshooting.tripped-breakers', '4': 'eclipse', '5': 'load-shedding', '6': 'troubleshooting.transients' },
     sections: [
@@ -857,6 +857,7 @@ The trace of every run started from a control begins with the event, the control
         { t: 'p', text: 'If the breaker trips again the fault persists. Move loads to another circuit with PWR_BUS.assign_circuit, or operate the source selector, only if the faulted conductor lies outside the section being moved.' },
       ]),
       C('during-work', 'During work', [
+        { t: 'p', text: 'Opening a breaker (OPEN pushbutton) shows in Work as a breaker press. Its detail lists the condition Supply breaker closed with the state read from the breaker, the equipment the circuit supplies, and the CLOSE pushbutton that restores it with its location. A terminal that lost its path to the breaker shows the condition as Unknown; the CLOSE location is still named.' },
         { t: 'p', text: 'Closing a breaker is quick (a charged spring, about half a second) and its operation reports done when the breaker is closed and holding, or failed if it retrips on a persisting fault. Leaving the terminal does not matter. Follow the result at the breaker lamp, the state reading and the work order.' },
         { t: 'p', text: 'A fault on a hull conductor produces a short voltage sag on its sector bus. Controllers on that bus without their own hold-up capacitors brown out and restart on their stored default configurations (for example thermal.controller_b, THERM-SERVICE §6).' },
       ]),

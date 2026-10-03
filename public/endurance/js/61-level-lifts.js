@@ -228,7 +228,8 @@ window.__halcyonFile = "61-level-lifts.js";
     return leafCache[key] || (leafCache[key] = mk(512, leafFn(w, h, c0)));
   }
   const lampMesh = {};
-  function lampM(c) { return lampMesh[c] || (lampMesh[c] = mk(64, (mb) => { col(mb, c, 0.3, 0, 1, 0, NE); mb.box([0, 0, 0], [0.01, 0.04, 0.04]); })); }
+  const lampFn = (c) => (mb) => { col(mb, c, 0.3, 0, 1, 0, NE); mb.box([0, 0, 0], [0.01, 0.04, 0.04]); };
+  function lampM(c) { return lampMesh[c] || (lampMesh[c] = mk(64, lampFn(c))); }
   // Note: car door leaves in the cab frame (plane x = -0.95, inside the front wall), landing door leaves in the shaft frame at the deck or level floor (plane u = uDoor, inside the 0.2 m wall).
   function addLeaves(getBase, getAmt, w, h, dx, slide, c0) {
     const mesh = leafMesh(w, h, c0), mL = m4.create(), mR = m4.create(), t = m4.create();
@@ -241,28 +242,69 @@ window.__halcyonFile = "61-level-lifts.js";
   const camNear = (p, r) => { const c = H.camera && H.camera.pos; return !c || v3.distSq(c, p) < r * r; };
 
   // ---------------------------------------------------------------- call stations (CTL_BUTTON controls of 89-ops-bind; the lamp shows a registered call)
-  function stationFrame(q, end) {
+  function stationFrame(q, end, d) {
     const sh = q.sh, rho = end === 'deck' ? R : sh.rhoLevel;
-    const p = geo.cyl(wrapS(sh.sP + sh.button.u) / R, sh.yc + sh.button.d, rho);
+    const p = geo.cyl(wrapS(sh.sP + sh.button.u) / R, sh.yc + (d === undefined ? sh.button.d : d), rho);
     const up = geo.up(p), t = geo.tangent(p), x = v3.negate([0, 0, 0], t), z = v3.cross([0, 0, 0], x, up);
     return m4.fromBasis(m4.create(), x, up, z, p, 1);
   }
+  // Note: V-062 landing door kit (frame, floor indicator, lit call button): dims in metres in the landing frame (x out of the wall, y up, z along the wall); the thin frame of 30-ring portal() stays inside it.
+  const KIT = { jambZ: 0.685, jambHalf: 0.055, headY: 2.2, headHalfY: 0.1, headHalfZ: 0.74, front: 0.05, winY: 2.14, winZ: 0.24, labelY: 2.235, labelPx: 0.0075, plateHalf: [0.015, 0.15, 0.1] };
+  const callLampFn = (mb) => { col(mb, 0xffb347, 0.3, 0, 1, 0, NE); mb.box([0.0455, 0, 0], [0.0015, 0.04, 0.04]); };
+  const winLampFn = (mb) => { col(mb, 0x66e08a, 0.3, 0, 1, 0, NE); mb.box([0, 0, 0], [0.0015, 0.02, 0.055]); };
+  // Note: call station parts per landing in the landing frame: 'button' = plate, lit ring and button, 'door' = door kit (V-062); each(q, end) runs after each landing (check hook).
+  function stationsInto(mb, part, each) {
+    const K = H.ringKit;
+    for (const q of cars) {
+      for (const end of ['deck', 'level']) {
+        const y = q.sh.button.h;
+        if (part === 'button') {
+          mb.pushTransform(stationFrame(q, end));
+          mb.setColor(0x3a3f45, 0.5).setMat(0.6, 0, 0, ZR); mb.box([0.015, y, 0], KIT.plateHalf);
+          mb.setColor(0xffe7b8, 0.4).setMat(0, 0.5, 0, ZR); mb.box([0.032, y, 0], [0.004, 0.07, 0.07]);
+          mb.setColor(0x1c1f22, 0.7).setMat(0, 0, 0, ZR); mb.box([0.036, y, 0], [0.004, 0.05, 0.05]);
+          mb.setColor(0xd8dde2, 0.35).setMat(0.7, 0.05, 0, ZR); mb.box([0.047, y, 0], [0.012, 0.03, 0.03]);
+          mb.popTransform();
+        } else if (part === 'door') {
+          mb.pushTransform(stationFrame(q, end, 0));
+          mb.setColor(0x8a939b, 0.45).setMat(0.5, 0, 2, ZR);
+          for (const sg of [-1, 1]) mb.box([0.03, 1.05, sg * KIT.jambZ], [0.02, 1.05, KIT.jambHalf]);
+          mb.box([0.03, KIT.headY, 0], [0.02, KIT.headHalfY, KIT.headHalfZ]);
+          // Note: indicator windows (dim until the car is aimed at that stop) in a dark bezel, label above each; DECK on the viewer's left (viewer right = -z).
+          for (const sg of [-1, 1]) {
+            mb.setColor(0x14181c, 0.6).setMat(0.2, 0, 0, ZR); mb.box([KIT.front - 0.0005, KIT.winY, sg * KIT.winZ], [0.001, 0.035, 0.07]);
+            mb.setColor(0x2b2418, 0.4).setMat(0, 0.12, 0, ZR); mb.box([KIT.front + 0.0005, KIT.winY, sg * KIT.winZ], [0.0015, 0.025, 0.06]);
+          }
+          if (K && K.text) {
+            mb.setColor(0xf4f6f7, 0.5).setMat(0, 0.7, 0, ZR | DS);
+            STOPS.forEach((st, i) => K.text(mb, st, m4.fromBasis(m4.create(), [0, 0, -1], [0, 1, 0], [1, 0, 0], [KIT.front + 0.002, KIT.labelY, (i === 0 ? 1 : -1) * KIT.winZ], 1), KIT.labelPx, 0));
+          }
+          mb.popTransform();
+        }
+        if (each) each(q, end);
+      }
+    }
+    return mb;
+  }
   function buildStations() {
-    const mb = new H.MeshBuilder(4096);
-    const lamp = lampM(0xffb347);
+    const mb = new H.MeshBuilder(8192);
+    stationsInto(mb, 'button'); stationsInto(mb, 'door');
+    const lamp = mk(64, callLampFn), win = mk(64, winLampFn);
     for (const q of cars) {
       for (const end of ['deck', 'level']) {
         const F = stationFrame(q, end), y = q.sh.button.h, id = 'transport.level_' + q.row.id + '.landing_' + end + '.call_button';
-        mb.pushTransform(F);
-        mb.setColor(0x3a3f45, 0.5).setMat(0.6, 0, 0, ZR); mb.box([0.015, y, 0], [0.015, 0.14, 0.08]);
-        mb.setColor(0x1c1f22, 0.7).setMat(0, 0, 0, ZR); mb.box([0.034, y, 0], [0.004, 0.05, 0.05]);
-        mb.setColor(0xd8dde2, 0.35).setMat(0.7, 0.05, 0, ZR); mb.box([0.045, y, 0], [0.012, 0.03, 0.03]);
-        mb.popTransform();
         const M0 = m4.multiply(m4.create(), F, m4.fromTranslation(m4.create(), [0, y, 0]));
         q.lamps = q.lamps || {};
         q.lamps[end] = H.render.addDynamic({ mesh: lamp, bounds: lamp.bounds, castShadow: false, getModel: () => (called(q, end) && camNear(q.floor, 90) ? M0 : null) });
         const CT = H.ops && H.ops.controls, c = CT && CT.get(id);
         if (c) { c.pos = m4.transformPoint([0, 0, 0], M0, [0.05, 0, 0]); c.normal = m4.transformDir([0, 0, 0], M0, [1, 0, 0]); }
+        // Note: floor indicator: the lamp of a stop is green while the car stands at or is aimed at that stop (same rule as the cab indicator).
+        const FD = stationFrame(q, end, 0);
+        STOPS.forEach((st, i) => {
+          const Mw = m4.multiply(m4.create(), FD, m4.fromTranslation(m4.create(), [KIT.front + 0.002, KIT.winY, (i === 0 ? 1 : -1) * KIT.winZ]));
+          q.winLamps = q.winLamps || [];
+          q.winLamps.push(H.render.addDynamic({ mesh: win, bounds: win.bounds, castShadow: false, getModel: () => { const L = liftOf(q.k); return (q.at === st || (L && L.target === st)) && camNear(q.floor, 60) ? Mw : null; } }));
+        });
       }
     }
     H.render.addStatic({ mesh: mb.upload(), castShadow: false });
@@ -343,12 +385,14 @@ window.__halcyonFile = "61-level-lifts.js";
     }
     return null;
   }
-  function callTest() {
+  function callTest(eye, f) {
     const p = H.player.pos;
     for (const q of cars) {
       if (carInside(q, p)) continue;
       const end = landingEnd(q, p);
       if (!end) continue;
+      // Note: V-007/V-060: the prompt needs the landing door (1.1 m above the sill) inside the forward cone; without a look direction (probes) the old area rule holds.
+      if (eye && f) { const d = geo.cyl(q.doorTheta, q.sh.yc, (end === 'deck' ? R : q.sh.rhoLevel) - 1.1); if (!H.interact.faces(eye, f, d)) continue; }
       if (q.state === 'docked' && q.at === end) return null;
       const L = liftOf(q.k);
       if (L && L.service === 'independent') return { prompt: 'Lift in independent service', priority: 2, q, end };
@@ -373,13 +417,13 @@ window.__halcyonFile = "61-level-lifts.js";
       for (const q of cars) lerpM(q.rframe, q.prevFrame, q.frame, a);
     },
     // Note: test hook: re-pose every car from its machine without events (after a restore or a direct machine edit).
-    // Note: RR-8: wall-plane rectangles of the call stations (plate 0.16 m wide, 0.28 m high) for the wall-label overlap audit: centre, wall normal (out of the wall), horizontal axis along the wall, up axis.
+    // Note: RR-8: wall-plane rectangles of the call stations (plate 0.2 m wide, 0.3 m high) for the wall-label overlap audit: centre, wall normal (out of the wall), horizontal axis along the wall, up axis.
     signage() {
       const out = [];
       for (const q of cars) {
         for (const end of ['deck', 'level']) {
           const F = stationFrame(q, end), y = q.sh.button.h;
-          out.push({ kind: 'lift-call-station', lift: q.k, end, control: 'transport.level_' + q.row.id + '.landing_' + end + '.call_button', centre: m4.transformPoint([0, 0, 0], F, [0.03, y, 0]), normal: m4.transformDir([0, 0, 0], F, [1, 0, 0]), along: m4.transformDir([0, 0, 0], F, [0, 0, 1]), up: m4.transformDir([0, 0, 0], F, [0, 1, 0]), w: 0.16, h: 0.28 });
+          out.push({ kind: 'lift-call-station', lift: q.k, end, control: 'transport.level_' + q.row.id + '.landing_' + end + '.call_button', centre: m4.transformPoint([0, 0, 0], F, [0.03, y, 0]), normal: m4.transformDir([0, 0, 0], F, [1, 0, 0]), along: m4.transformDir([0, 0, 0], F, [0, 0, 1]), up: m4.transformDir([0, 0, 0], F, [0, 1, 0]), w: 2 * KIT.plateHalf[2], h: 2 * KIT.plateHalf[1] });
         }
       }
       return out;
@@ -389,6 +433,9 @@ window.__halcyonFile = "61-level-lifts.js";
     // Note: test hooks: the door leaf mesh and the shaft fittings (guide rails, pit buffer) drawn into a recording builder class.
     leafWith(MB) { return mk(512, leafFn(CAB.doorW / 2, CAB.doorH, 0xd8dbde), MB); },
     shaftWith(MB) { return shaftMesh(MB); },
+    // Note: test hook: the static call station part ('button' | 'door') drawn into a recording builder class, each(q, end) after each landing.
+    stationsWith(MB, part, each) { return stationsInto(new MB(8192), part, each); },
+    callLampWith(MB) { return mk(64, callLampFn, MB); },
     pitBuffer: PIT_BUFFER,
     poseNow() { for (const q of cars) { readMachine(q, 0); snap(q); const L = liftOf(q.k); if (L) { q.evDoor = L.m.cmd.door; q.evRun = L.m.brake < 0.999; q.evAt = q.at; q.lastAt = q.at; } } },
   };
@@ -441,7 +488,7 @@ window.__halcyonFile = "61-level-lifts.js";
       });
       H.interact.add({
         id: 'level-lift-call',
-        test: () => callTest(),
+        test: (eye, f) => callTest(eye, f),
         activate() { const o = callTest(); if (!o) return; pressBtn('transport.level_' + o.q.row.id + '.landing_' + o.end + '.call_button'); emit(o.q, 'called', { from: o.end }); },
       });
     },

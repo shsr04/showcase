@@ -1,6 +1,7 @@
 'use strict';
 // Note: floating role plates (console-role, station-role) must not overlap each other, checked in world space over every station; also checks door plates on both sides.
-// Note: evidence class: Source/geometry (real placement code via lib/ship-headless.cjs); not a walkthrough. Usage: node scripts/guided-label-overlap-check.cjs [--json]   (exit 1 on FAIL)
+// Note: evidence class: geometry/grid proof (real placement code via lib/ship-headless.cjs), not a walkthrough.
+// Note: usage: node scripts/guided-label-overlap-check.cjs [--json]   (exit 1 on FAIL)
 const { loadShip } = require('./lib/ship-headless.cjs');
 const JSON_OUT = process.argv.includes('--json');
 const SITES = new Set(['console-role', 'station-role']);

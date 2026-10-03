@@ -50,16 +50,18 @@ const legs = MUTATE ? (MUT.probeOnly ? [] : [LEGS[MUT.leg || 0]]) : LEGS;
 let failed = 0, firstFail = null;
 const ck = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); if (!cond) { failed++; if (!firstFail) firstFail = name; } };
 
-function resolveStop(W, spec, laneY = 0) {
+function resolveStop(W, spec) {
   let kind = 'fine', s = spec;
   if (s.startsWith('walk:')) { kind = 'walk'; s = s.slice(5); }
-  if (s.startsWith('lane:')) { const q = resolveStop(W, s.slice(5)).p; return { kind, p: { s: q.s, y: laneY, rho: W.R } }; }
+  if (s.startsWith('lane:')) { const q = resolveStop(W, s.slice(5)).p; return { kind, lane: true, p: { s: q.s, y: 0, rho: W.R } }; }
   const t = W.O.term.get(s);
   if (!t) throw new Error('unknown terminal ' + s);
   const c = W.H.geo.toCyl(t.stand);
   return { kind, p: { s: c.theta * W.R, y: c.y, rho: c.rho } };
 }
 
+// Note: a lane stop sits at the centre y of the belt half of the travel direction; other stops keep their own y.
+const onLane = (st, y) => (st.lane ? Object.assign({}, st, { p: Object.assign({}, st.p, { y }) }) : st);
 const lenOf = (W, pts) => { let l = 0; for (let i = 1; i < pts.length; i++) l += Math.hypot(W.wrap(pts[i].s - pts[i - 1].s), pts[i].y - pts[i - 1].y); return l; };
 // Note: path metres inside a belt unit (same lookup the floor drive uses).
 const beltM = (W, pts) => { let l = 0; for (let i = 1; i < pts.length; i++) if (W.H.beltDrive.at(pts[i].s, pts[i].y) >= 0) l += Math.hypot(W.wrap(pts[i].s - pts[i - 1].s), pts[i].y - pts[i - 1].y); return l; };
@@ -138,15 +140,15 @@ async function main() {
     ck('joint probe: ground speed within 15 m of the joint never below 90% of ' + p.ground + ' m/s (min ' + p.minV + ')', p.minV >= 0.9 * p.ground, p);
     ck('joint probe: no engine errors', W.H.errors.length === W.errorsBefore, W.H.errors.slice(0, 3).map(String));
   }
-  for (const def0 of legs) {
-    const def = def0;
+  for (const def of legs) {
     const t0 = Date.now();
     // Note: load errors of any product file throw inside boot (lib/geometry.cjs __halcyonFileError); engine errors are counted below.
     const W = await boot(MUT.patch ? { patch: MUT.patch } : {});
     const H = W.H;
     // Note: a lane stop is the centre of the belt half of the travel direction (never the y = 0 seam between the halves, where the two belts cancel and the walker crawls).
-    const dir0 = Math.sign(W.wrap(resolveStop(W, def.stops[def.stops.length - 1]).p.s - resolveStop(W, def.stops[0]).p.s)) || 1;
-    const stops = def.stops.map((s) => resolveStop(W, s, H.C.LANE.halves[dir0 > 0 ? 0 : 1].y));
+    const raw = def.stops.map((s) => resolveStop(W, s));
+    const dir0 = Math.sign(W.wrap(raw[raw.length - 1].p.s - raw[0].p.s)) || 1;
+    const stops = raw.map((st) => onLane(st, H.C.LANE.halves[dir0 > 0 ? 0 : 1].y));
     let pts = [];
     for (let i = 0; i < stops.length - 1; i++) {
       const a = stops[i], b = stops[i + 1], coarse = b.kind === 'walk';
@@ -172,7 +174,7 @@ async function main() {
       ck(tag + ': units fed 0 m/s give the same time as unfed (' + zero.sec + ' vs ' + off.sec + ' s)', zero.ok && Math.abs(zero.sec - off.sec) <= 0.5, zero);
     }
     for (const sp of def.speeds) {
-      const own = OWN[sp], B = H.C.BELT.speed, def = Object.assign({}, def0, def0.perSpeed && def0.perSpeed[sp]);
+      const own = OWN[sp], B = H.C.BELT.speed, bounds = Object.assign({}, def, def.perSpeed && def.perSpeed[sp]);
       const plain = dist / own, model = onBelt / (own + B) + (dist - onBelt) / own;
       const off = walkOnce(W, stops[0].p, pts, sp, 'off', legDir);
       const on = walkOnce(W, stops[0].p, pts, sp, 'on', legDir);
@@ -184,17 +186,17 @@ async function main() {
       ck(tag + ': belts-off walk finished without stall or fall', off.ok, off);
       ck(tag + ': belts-on walk finished without stall or fall (no stall)', on.ok, on);
       // Note: the unpowered leg time is the plain walk: path length / own speed; never faster (-6% -1 s), at most 6% + 1 s + the leg slack slower (corners, door waits).
-      ck(tag + ': belts-off time ' + off.sec + ' s in [' + (0.94 * plain - 1).toFixed(1) + ', ' + (1.06 * plain + 1 + def.slackS).toFixed(1) + '] s (plain walk ' + plain.toFixed(1) + ' s -6% -1 s .. +6% +1 s + slack ' + def.slackS + ' s)', off.sec >= 0.94 * plain - 1 && off.sec <= 1.06 * plain + 1 + def.slackS, { off: off.sec, plain, slackS: def.slackS });
-      ck(tag + ': belts help, on/off ratio ' + (ratio === null ? 'n/a' : ratio.toFixed(3)) + ' < ' + def.maxOnOffRatio[sp], ratio !== null && ratio < def.maxOnOffRatio[sp], { ratio, max: def.maxOnOffRatio[sp] });
+      ck(tag + ': belts-off time ' + off.sec + ' s in [' + (0.94 * plain - 1).toFixed(1) + ', ' + (1.06 * plain + 1 + bounds.slackS).toFixed(1) + '] s (plain walk ' + plain.toFixed(1) + ' s -6% -1 s .. +6% +1 s + slack ' + bounds.slackS + ' s)', off.sec >= 0.94 * plain - 1 && off.sec <= 1.06 * plain + 1 + bounds.slackS, { off: off.sec, plain, slackS: bounds.slackS });
+      ck(tag + ': belts help, on/off ratio ' + (ratio === null ? 'n/a' : ratio.toFixed(3)) + ' < ' + bounds.maxOnOffRatio[sp], ratio !== null && ratio < bounds.maxOnOffRatio[sp], { ratio, max: bounds.maxOnOffRatio[sp] });
       // Note: belts-on bound = share model + the measured planner corner loss of the leg (cornerS) + the belt entry ease (belt speed / drift ease = 1.33 s: the walker is eased up to the belt speed) + the post-belt corner time (exitS) + beltExtraS (the extra eases at gate joints on a long leg); the sum is printed, no percentage and no hidden slack.
-      const ease = H.C.BELT.speed / H.C.BELT.driftEase, bound = model + def.cornerS + ease + def.beltExtraS + def.exitS;
-      ck(tag + ': belts-on time ' + on.sec + ' s <= ' + bound.toFixed(1) + ' s (share model ' + model.toFixed(1) + ' + corners ' + def.cornerS + ' + belt ease ' + ease.toFixed(2) + ' + extra joint eases ' + def.beltExtraS + ' + post-belt ' + def.exitS + ')', on.ok && on.sec <= bound && on.sec >= 0.85 * model - 1, { on: on.sec, model, bound });
+      const ease = H.C.BELT.speed / H.C.BELT.driftEase, bound = model + bounds.cornerS + ease + bounds.beltExtraS + bounds.exitS;
+      ck(tag + ': belts-on time ' + on.sec + ' s <= ' + bound.toFixed(1) + ' s (share model ' + model.toFixed(1) + ' + corners ' + bounds.cornerS + ' + belt ease ' + ease.toFixed(2) + ' + extra joint eases ' + bounds.beltExtraS + ' + post-belt ' + bounds.exitS + ')', on.ok && on.sec <= bound && on.sec >= 0.85 * model - 1, { on: on.sec, model, bound });
       // Note: attribution of the loss against the model (measured per class): corners/doors off the belt, belt entry/exit ease on the belt, the diagonal wrong-direction half crossing.
       const offBeltOn = on.cls.off + on.cls.wrong, offBeltOff = off.cls.off + off.cls.wrong, beltModel = onBelt / (own + H.C.BELT.speed);
       console.log('BREAKDOWN ' + JSON.stringify({ leg: def.name, speed: sp, lossVsModelS: +(on.sec - model).toFixed(1), offBeltOnS: +offBeltOn.toFixed(1), offBeltOffRunS: +offBeltOff.toFixed(1), offBeltModelS: +((dist - onBelt) / own).toFixed(1), beltRightS: on.cls.right, beltModelS: +beltModel.toFixed(1), beltEaseS: +(on.cls.right - beltModel).toFixed(2) }));
-      ck(tag + ': belt part ' + on.cls.right + ' s <= ' + (beltModel + ease + def.beltExtraS + 0.5).toFixed(1) + ' s (belt model ' + beltModel.toFixed(1) + ' + ease ' + ease.toFixed(2) + ' + 0.5): entry/exit ease only', on.cls.right <= beltModel + ease + def.beltExtraS + 0.5, { right: on.cls.right, beltModel });
-      ck(tag + ': off-belt part ' + offBeltOn.toFixed(1) + ' s <= belts-off run ' + offBeltOff.toFixed(1) + ' s + ' + def.exitS + ' s post-belt corner', offBeltOn <= offBeltOff + def.exitS, { offBeltOn, offBeltOff });
-      if (def.wrongS !== undefined) ck(tag + ': time in the wrong-direction half ' + on.cls.wrong + ' s <= ' + def.wrongS + ' s (one crossing, steered across)', on.cls.wrong <= def.wrongS, { wrong: on.cls.wrong, max: def.wrongS });
+      ck(tag + ': belt part ' + on.cls.right + ' s <= ' + (beltModel + ease + bounds.beltExtraS + 0.5).toFixed(1) + ' s (belt model ' + beltModel.toFixed(1) + ' + ease ' + ease.toFixed(2) + ' + 0.5): entry/exit ease only', on.cls.right <= beltModel + ease + bounds.beltExtraS + 0.5, { right: on.cls.right, beltModel });
+      ck(tag + ': off-belt part ' + offBeltOn.toFixed(1) + ' s <= belts-off run ' + offBeltOff.toFixed(1) + ' s + ' + bounds.exitS + ' s post-belt corner', offBeltOn <= offBeltOff + bounds.exitS, { offBeltOn, offBeltOff });
+      if (bounds.wrongS !== undefined) ck(tag + ': time in the wrong-direction half ' + on.cls.wrong + ' s <= ' + bounds.wrongS + ' s (one crossing, steered across)', on.cls.wrong <= bounds.wrongS, { wrong: on.cls.wrong, max: bounds.wrongS });
     }
     console.log('leg wall s ' + ((Date.now() - t0) / 1000).toFixed(0));
     ck(def.name + ': no engine errors', H.errors.length === W.errorsBefore, H.errors.slice(0, 3).map(String));

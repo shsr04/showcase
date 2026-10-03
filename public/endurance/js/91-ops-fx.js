@@ -474,6 +474,8 @@ void main() {
   // ================================================================ fire stations
   let stationItems = [], stationObstZones = new Set();
   const GROUPS = 8;
+  // Note: V-037 the station cabinet stands KIT_H tall (was 1.98 m) so a plate on a neighbouring cabinet is seen over it from 3 m along the row; the model is drawn at 1.98 m and scaled by KIT_SY in y.
+  const KIT_H = 1.45, KIT_SY = KIT_H / 1.98, KIT_BOX = { hw: 0.26, hd: 0.46, cx: 0.05, h: KIT_H };
   function readStations() {
     const T = STN();
     const list = T && typeof T.list === 'function' ? call('stations.list', () => T.list(), []) : [];
@@ -500,7 +502,7 @@ void main() {
     if (moved) { th = moved.th; y = moved.y; yaw = moved.yaw; }
     const pos = H.geo.cyl(th, y, base);
     const m = H.geo.basis(pos, yaw);
-    const loc = (x, y, z) => H.m4.transformPoint([0, 0, 0], m, [x, y, z]);
+    const loc = (x, y, z) => H.m4.transformPoint([0, 0, 0], m, [x, y * KIT_SY, z]);
     const k = zone === 'ring' ? Math.floor(((th + TAU) % TAU) / (TAU / 6)) % 6 : zone === 'garden' ? 6 : 7;
     return {
       id: row.id, kind: row.kind === 'spill' ? 'spill' : 'fire', pos, yaw, zone, base, group: k, m, moved: !!moved, modelPos: p.slice(),
@@ -564,6 +566,7 @@ void main() {
     const RB = H.props && H.props.roundedBox ? (c, size, r) => H.props.roundedBox(mb, c, null, size, r, null, null, 1) : (c, size) => mb.box(c, size.map((x) => x / 2));
     const col = (hex, rough, metal = 0, em = 0) => mb.setColor(hex, rough).setMat(metal, em, 0);
     mb.pushTransform(st.m);
+    mb.pushTransform(H.m4.fromScale(H.m4.create(), 1, KIT_SY, 1));
     const body = st.kind === 'spill' ? 0xd8a300 : 0xc3241c;
     col(0x3a3f44, 0.6); mb.box([-0.02, 0.06, 0], [0.18, 0.06, 0.44]);
     col(body, 0.45, 0.1); RB([-0.03, 1.04, 0], [0.32, 1.84, 0.88], 0.025);
@@ -593,7 +596,7 @@ void main() {
       // Note: spill kits: yellow drums with absorbent and neutraliser, one drawn per kit up to two, in the bay where fire stations hold the extinguisher.
       for (let i = 0; i < Math.min(2, s.kit); i++) { col(0xe8c200, 0.55); mb.pushTransform(H.m4.fromTranslation(H.m4.create(), [0.2, 0.46, 0.28 - i * 0.16])); mb.cylinder(0.07, 0.34, 12, { y0: 0 }); col(0x1d1f22, 0.5); mb.cylinder(0.072, 0.03, 12, { y0: 0.34 }); mb.popTransform(); }
     } else if (s.kit > 0) { col(0x5c636a, 0.5, 0.2); RB([0.19, 0.5, -0.2], [0.14, 0.26, 0.34], 0.015); col(0xff7a1a, 0.4); mb.box([0.262, 0.5, -0.2], [0.003, 0.03, 0.17]); }
-    mb.popTransform();
+    mb.popTransform(); mb.popTransform();
   }
   let labelPanel = null, spillPanel = null;
   const drawLabelOf = (text, edge, ink) => (ctx, w, h) => {
@@ -608,7 +611,7 @@ void main() {
     let c = [0, 0, 0], n = 0;
     for (const st of list) {
       const m = st.m;
-      const P = (x, y, z) => H.m4.transformPoint([0, 0, 0], m, [x, y, z]);
+      const P = (x, y, z) => H.m4.transformPoint([0, 0, 0], m, [x, y * KIT_SY, z]);
       // Note: front face +X; width runs along local Z (right = −Z seen from the front).
       const bl = P(0.138, 1.822, 0.39), br = P(0.138, 1.822, -0.39), tr = P(0.138, 1.898, -0.39), tl = P(0.138, 1.898, 0.39);
       data.push(...bl, 0, 1, ...br, 1, 1, ...tr, 1, 0, ...bl, 0, 1, ...tr, 1, 0, ...tl, 0, 0);
@@ -657,7 +660,7 @@ void main() {
       if (st.zone !== 'ring' && st.zone !== 'garden') continue;
       const th = Math.atan2(st.pos[2], st.pos[0]);
       const s = (st.zone === 'ring' ? wrapS(th * R) : wrapS(th * C.GARDEN_RHO0)) + Math.cos(st.yaw) * 0.05;
-      const o = { type: 'box', s, y: st.pos[1] + Math.sin(st.yaw) * 0.05, hw: 0.26, hd: 0.46, angle: st.yaw, hMax: 2.0, tag: 'ops-fx-station' };
+      const o = { type: 'box', s, y: st.pos[1] + Math.sin(st.yaw) * 0.05, hw: KIT_BOX.hw, hd: KIT_BOX.hd, angle: st.yaw, hMax: KIT_BOX.h, tag: 'ops-fx-station' };
       if (st.zone === 'ring') o.rho0 = st.base;
       by[st.zone].push(o);
     }
@@ -1279,6 +1282,7 @@ void main() {
   // Note: read-only view for audio (breathing, mask), tests and debugging.
   H.opsFx = {
     get state() { return S; },
+    kitBox: KIT_BOX,
     get breath() { return S.breath; },
     get mask() { return S.mask; },
     holding: isHolding,

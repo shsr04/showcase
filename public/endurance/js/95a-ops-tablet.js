@@ -72,9 +72,11 @@ window.__halcyonFile = "95a-ops-tablet.js";
   };
 
   // ------------------------------------------------------------ link: the tablet has no radio; it attaches to the nearest placed terminal in the same room
+  // Note: the one terminal registry with placed stand points is OPS.ui.terminals (87-ops-ui.js); RC19-rc-4: the old OPS.consoles.terminals read never existed, so the tablet never linked.
+  T.terminals = () => (OPS.ui && OPS.ui.terminals ? safe(() => OPS.ui.terminals(), []) : []) || [];
   T.link = (eye, terminals) => {
     if (!eye) return null;
-    const list = terminals || (OPS.consoles && OPS.consoles.terminals ? safe(() => OPS.consoles.terminals(), []) : []) || [];
+    const list = terminals || T.terminals();
     let best = null;
     for (const t of list) {
       const p = t.stand || t.pos;

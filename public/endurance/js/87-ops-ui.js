@@ -346,8 +346,10 @@ window.__halcyonFile = "87-ops-ui.js";
   // ------------------------------------------------------------ helpers
   const C = H.C;
   const fmtT = (t) => (Number.isFinite(t) ? OPS.clock.fmt(t) : '—');
-  const fmtAge = (a) => (!Number.isFinite(a) ? '—' : a < 1 ? 'now' : a < 90 ? Math.round(a) + ' s' : a < 5400 ? Math.round(a / 60) + ' min' : a < 172800 ? (a / 3600).toFixed(1) + ' h' : Math.round(a / 86400) + ' d');
-  const fmtDur = (a) => { if (!Number.isFinite(a)) return '—'; a = Math.max(0, a); const h = Math.floor(a / 3600), m = Math.floor((a % 3600) / 60), s = Math.floor(a % 60); return (h ? h + ' h ' : '') + (h || m ? String(m).padStart(h ? 2 : 1, '0') + ' min ' : '') + (h ? '' : String(s).padStart(2, '0') + ' s'); };
+  // Note: V-066: a quantity and its unit are joined by a no-break space, so a narrow column never splits '47 min' across two lines.
+  const NB = '\u00a0';
+  const fmtAge = (a) => (!Number.isFinite(a) ? '—' : a < 1 ? 'now' : a < 90 ? Math.round(a) + NB + 's' : a < 5400 ? Math.round(a / 60) + NB + 'min' : a < 172800 ? (a / 3600).toFixed(1) + NB + 'h' : Math.round(a / 86400) + NB + 'd');
+  const fmtDur = (a) => { if (!Number.isFinite(a)) return '—'; a = Math.max(0, a); const h = Math.floor(a / 3600), m = Math.floor((a % 3600) / 60), s = Math.floor(a % 60); return (h ? h + NB + 'h ' : '') + (h || m ? String(m).padStart(h ? 2 : 1, '0') + NB + 'min ' : '') + (h ? '' : String(s).padStart(2, '0') + NB + 's'); };
   function fmtVal(v) {
     if (v === null || v === undefined) return '—';
     if (OPS.isQty(v)) return OPS.qtyFormat(v);
@@ -594,6 +596,9 @@ window.__halcyonFile = "87-ops-ui.js";
   #ops-ws .cws.on { display: flex; }
   #ops-ws button.cws { cursor: pointer; }
   #ops-ws .cws .n { margin-left: auto; font-weight: 400; opacity: 0.85; }
+  #ops-ws .cws > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #ops-ws .cws > .n { flex: 0 0 auto; }
+  @media (max-width: 1000px) { #ops-ws .cws .khint { display: none; } }
   #ops-ws .cw-emergency { background: #d93a2b; color: #fff; } #ops-ws .cw-warning { background: #f08c00; color: #1b2127; } #ops-ws .cw-caution { background: #f2cf1d; color: #1b2127; }
   #ops-ws .cws.flash { animation: cwblink 1s steps(1, end) infinite; }
   @keyframes cwblink { 50% { background: #fff; color: #1b2127; } }
@@ -1534,7 +1539,9 @@ window.__halcyonFile = "87-ops-ui.js";
     const redraw = rowFocus(() => RENDER.overview(main, t, true));
     const panels = renderFaults(t, fd, redraw);
     let hist;
-    if (!data || !Array.isArray(data.history)) hist = [G.note('C&W history is unavailable from the simulation.')];
+    // Note: V-029/V-067: no answer yet is a reading state; only an answer without a history list is unavailable.
+    if (!data) hist = [G.note('Reading C&W history from the simulation.')];
+    else if (!Array.isArray(data.history)) hist = [G.note('C&W history is unavailable from the simulation.')];
     // Note: an empty history omits the panel (no filler).
     else if (!data.history.length) hist = [];
     else {
@@ -1619,6 +1626,8 @@ window.__halcyonFile = "87-ops-ui.js";
     const t = OPS.term.get(terminalId);
     return t ? workDetailFor(t, null, operationId) : null;
   }
+  OPS.ui.fmtDur = fmtDur;
+  OPS.ui.fmtAge = fmtAge;
   OPS.ui.workRows = workRows;
   OPS.ui.workDetail = workDetail;
   // Note: one text map per row feeds both the first render and the in-place 1 Hz patch, so focus, selection and scroll survive refreshes.
@@ -1875,7 +1884,7 @@ window.__halcyonFile = "87-ops-ui.js";
     b.innerHTML = '';
     if (!L) return;
     b.appendChild(el('span', null, L.text));
-    b.appendChild(el('span', { class: 'n' }, (L.count > 1 ? L.count + ' active · ' : '') + (L.unacked ? L.unacked + ' not acknowledged' : 'all acknowledged · not cleared') + (b.tagName === 'BUTTON' && t ? ' · K: C&W' : '')));
+    b.appendChild(el('span', { class: 'n' }, (L.count > 1 ? L.count + ' active · ' : '') + (L.unacked ? L.unacked + ' not acknowledged' : 'all acknowledged · not cleared'), b.tagName === 'BUTTON' && t ? el('span', { class: 'khint' }, ' · K: C&W') : null));
   }
   RENDER.cw = (main, t, full) => {
     if (!full && busy()) return;
@@ -2674,7 +2683,7 @@ window.__halcyonFile = "87-ops-ui.js";
     body.appendChild(renderManual(man.find((d) => d.id === sel.man)));
     main.appendChild(G.stack(G.panel('Manuals held here', [lst]), body));
   };
-  // Note: catalogue groups are the registered owners of the codes (interface owner or subsystem, from the diagnostic registry), labelled with the interfaces that declare them, else their code families.
+  // Note: catalogue groups are the registered owners of the codes, headed by the owner's human title (OPS.diag.owner); an owner without a title falls back to its interfaces and code families.
   function errorGroups(codes) {
     const ifs = new Map();
     for (const c of OPS.catalog.list()) for (const e of [].concat(c.errors || [], ...Object.values(c.members || {}).map((m) => m.errors || []))) { if (!ifs.has(e)) ifs.set(e, new Set()); ifs.get(e).add(c.code); }
@@ -2690,7 +2699,7 @@ window.__halcyonFile = "87-ops-ui.js";
       for (const i of ifs.get(code) || []) g.ifaces.add(i);
     }
     const few = (set, n) => { const a = [...set]; return a.slice(0, n).join(', ') + (a.length > n ? ' and ' + (a.length - n) + ' more' : ''); };
-    return [...out.values()].sort((a, b) => a.key.localeCompare(b.key)).map((g) => Object.assign(g, { label: (g.ifaces.size ? 'Interfaces ' + few(g.ifaces, 3) + ' · ' : '') + 'codes ' + few(g.fams, 4) }));
+    return [...out.values()].sort((a, b) => a.key.localeCompare(b.key)).map((g) => Object.assign(g, { label: OPS.diag.owner(g.key) || ((g.ifaces.size ? 'Interfaces ' + few(g.ifaces, 3) + ' · ' : '') + 'codes ' + few(g.fams, 4)) }));
   }
   // Note: one "Error catalogue" heading for the view; groups and entries stay collapsed until Enter; a filter opens the groups it matches and a single match opens its entry; the filter is kept in the terminal selection so Back restores it.
   RENDER.errors = (main, t, full) => {
@@ -3212,8 +3221,8 @@ window.__halcyonFile = "87-ops-ui.js";
         col(0x6a7178, 0.5); mb.box([0.215, 1.08, 0.27], [0.015, 0.05, 0.025]);
       }
       mb.popTransform();
-      // Note: F4 role plate (PROGRAMS / MANUALS / machinery name) on top of the display post, readable from the room doorway.
-      if (!panel && H.ringKit && H.ringKit.consolePlate) H.ringKit.consolePlate(mb, c, base, t);
+      // Note: F4 role plate (PROGRAMS / MANUALS / machinery name) on top of the display post, readable from the room doorway; an equipment panel gets its header on the cabinet (V-047).
+      if (H.ringKit && H.ringKit.consolePlate) H.ringKit.consolePlate(mb, c, base, t);
       const sp = v3.add([0, 0, 0], pos, v3.scale([0, 0, 0], up, panel ? 1.44 : 1.4));
       v3.add(sp, sp, v3.scale([0, 0, 0], N, panel ? 0.212 : -0.33 + 0.03));
       const standD = panel ? 1.0 : 1.15;

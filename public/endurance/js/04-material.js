@@ -630,6 +630,25 @@ H.MeshBuilder = class MeshBuilder {
     this.pushVertex(c[0], c[1], c[2], n[0], n[1], n[2]);
     return this.pushTri(i, i + 1, i + 2);
   }
+  // Note: hexahedron from 8 corners p: 0-3 at -z (x-/x+ at the low edge, then x+/x- at the high edge), 4-7 the same at +z; six planar quads, outward normals.
+  hexa(p) {
+    const mid = [0, 1, 2].map((a) => p.reduce((s, q) => s + q[a], 0) / 8);
+    for (const f of [[0, 3, 2, 1], [4, 5, 6, 7], [0, 4, 7, 3], [1, 2, 6, 5], [0, 1, 5, 4], [3, 7, 6, 2]]) {
+      const [a, b, c, d] = f.map((i) => p[i]);
+      const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [d[0] - a[0], d[1] - a[1], d[2] - a[2]], n = H.v3.cross([0, 0, 0], e1, e2);
+      const len = Math.hypot(n[0], n[1], n[2]) || 1;
+      // Warning: a wrong corner order or a non-planar face must throw, never be auto-flipped into a plausible normal.
+      if (Math.abs(n[0] * (c[0] - a[0]) + n[1] * (c[1] - a[1]) + n[2] * (c[2] - a[2])) / len > 1e-4) throw new Error('hexa: face ' + f.join(',') + ' is not planar (corner order)');
+      if ((n[0] * (a[0] - mid[0]) + n[1] * (a[1] - mid[1]) + n[2] * (a[2] - mid[2])) / len <= 0) throw new Error('hexa: face ' + f.join(',') + ' faces inward (corner order)');
+      this.quad(a, b, c, d);
+    }
+    return this;
+  }
+  // Note: position and normal of vertex i as stored (after the active transform), for checks and tools; no layout knowledge outside the builder.
+  vertexAt(i) {
+    const o = i * 8, f = this.f32;
+    return [f[o], f[o + 1], f[o + 2], f[o + 3], f[o + 4], f[o + 5]];
+  }
   // Note: axis-aligned box in local space (use setTransform/pushTransform or the basis argument to orient it).
   box(center, half, basis) {
     if (basis) this.pushTransform(basis);

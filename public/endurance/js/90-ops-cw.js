@@ -426,6 +426,11 @@ window.__halcyonFile = "90-ops-cw.js";
     return { tone, chime: S.chime, alive: true };
   }
   const CLS_TEXT = { emergency: 'EMERGENCY', warning: 'WARNING', caution: 'CAUTION' };
+  // Note: V-018: a location segment already named by the label as a whole word is dropped ("HULL IMPACT" + "HULL · SECTOR 4" reads "SECTOR 4"; a lone "HULL" vanishes).
+  function whereTail(label, where) {
+    const words = String(label).toUpperCase().split(/[^A-Z0-9]+/), segs = String(where).split(' · '), keep = segs.filter((g) => !words.includes(g.trim().toUpperCase()));
+    return keep.join(' · ');
+  }
   // Note: one line for panels and console strips, most severe first; flash = that class still has an unacknowledged alarm.
   function line() {
     const list = active();
@@ -434,7 +439,7 @@ window.__halcyonFile = "90-ops-cw.js";
     const flash = list.some((x) => x.cls === a.cls && !x.acked);
     const label = DEF[a.code] ? DEF[a.code].label : a.code;
     const more = list.length - 1;
-    return { cls: a.cls, flash, id: a.id, text: CLS_TEXT[a.cls] + ' · ' + label + (a.where ? ' · ' + a.where : ''), title: a.title, count: list.length, more, unacked: list.filter((x) => !x.acked).length };
+    return { cls: a.cls, flash, id: a.id, text: CLS_TEXT[a.cls] + ' · ' + label + (a.where && whereTail(label, a.where) ? ' · ' + whereTail(label, a.where) : ''), title: a.title, count: list.length, more, unacked: list.filter((x) => !x.acked).length };
   }
   // Note: true while an emergency is annunciated for either compartment a gate bounds (gate door lamps flash red).
   function gateEmergency(gi) {

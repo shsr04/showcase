@@ -61,7 +61,8 @@ H.ops = (() => {
     return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s;
   };
   ops.fmtNum = trimNum;
-  ops.qtyFormat = (q, unit) => (q ? trimNum(ops.qtyIn(q, unit)) + ' ' + (unit || q.u || DIMS[q.q].base) : '—');
+  // Note: V-029: number and unit are joined by U+00A0 so a quantity never wraps between them; qtyParse accepts \s, which includes it.
+  ops.qtyFormat = (q, unit) => (q ? trimNum(ops.qtyIn(q, unit)) + '\u00a0' + (unit || q.u || DIMS[q.q].base) : '—');
   // Note: parses "90 s", "20 min", "-5 degC"; returns null if the text is not a quantity (or not of dim when given).
   ops.qtyParse = (text, dim) => {
     const m = /^\s*(-?\d+(?:\.\d+)?(?:e-?\d+)?)\s*([A-Za-z%/0-9]+)\s*$/.exec(String(text));
@@ -477,6 +478,7 @@ H.ops = (() => {
   // ------------------------------------------------------------ diagnostics (stable catalogue codes, separate execution ids)
   const diagDefs = new Map();
   const diagLog = [];
+  const diagOwners = new Map(Object.entries({ core: 'Ops core and dispatch', lang: 'Ops language', plant: 'Power plant and breakers', services: 'Ship services', 'c12-lifts': 'Lifts', 'c31-belts': 'Moving belts', flight: 'Flight and docking', cw: 'Caution and warning', damage: 'Structure and damage' }));
   let diagSeq = 0;
   ops.diag = {
     define(d) {
@@ -487,6 +489,8 @@ H.ops = (() => {
     },
     get: (code) => diagDefs.get(code) || null,
     defs: () => [...diagDefs.values()],
+    // Note: RC19-rc-3: the human title of a diagnostic owner (chapter key); a new owner needs a title here, guided-ui-layout-check fails otherwise.
+    owner(id, title) { if (title) diagOwners.set(id, String(title)); return diagOwners.get(id) || null; },
     // Note: e = {code, detail?, device?, terminal?, program?, rev?, run?, step?, member?, arg?, expected?, got?, refs?}; returns the logged entry.
     raise(e) {
       const def = diagDefs.get(e.code);

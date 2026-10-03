@@ -168,7 +168,8 @@ window.__halcyonFile = "95-ops-controls.js";
   const BELT_Y = 0.55, BELT_END_IN = 9, BELT_ALT = [2, -2, 4, -4, 6, -6, 8, -8, 12, -12, 16, -16];
   const beltPose = (row, s, alt) => {
     const sg = row.y < 0 ? -1 : 1, base = { s: ((s % (2 * Math.PI * H.C.R_FLOOR)) + 2 * Math.PI * H.C.R_FLOOR) % (2 * Math.PI * H.C.R_FLOOR), y: sg * (H.C.LANE.passage + BELT_Y), n: [0, -sg], base: H.C.R_FLOOR };
-    return { fixed: base, fixedAlt: alt ? BELT_ALT.map((d) => Object.assign({}, base, { s: base.s + d })) : [] };
+    // Note: V-016: lane-edge stations stand free (walkway behind them), so their header is drawn on both faces.
+    return { fixed: base, fixedAlt: alt ? BELT_ALT.map((d) => Object.assign({}, base, { s: base.s + d })) : [], free: true };
   };
   const beltTag = (row) => 'BELT ' + (row.n + 1);
   const beltLamp = (row) => devLamp(row.id, 'state', (v) => v === 'running' || v === 'starting');
@@ -490,16 +491,27 @@ window.__halcyonFile = "95-ops-controls.js";
   }
   // Note: plate layout constants live above the public API so headless callers (stations(), drawPlateDebug) never hit the temporal dead zone.
   const CELL_W = 0.17, CELL_H = 0.19, HD = 0.14, PLATE_Y = 1.24;
+  // Note: V-054: LEGEND_FIT = share of the cell width a legend line may use; fitLegend returns the font string shrunk (never below 60 %) until the line fits maxW.
+  const LEGEND_FIT = 0.94;
+  function fitLegend(ctx, str, font0, px, wt, fam, maxW) {
+    ctx.font = font0;
+    const w = str ? ctx.measureText(str).width : 0;
+    return w > maxW && maxW > 0 ? `${wt} ${Math.max(Math.round(px * 0.6), Math.floor((px * maxW) / w))}px ${fam}` : font0;
+  }
+  // Note: RM19-4: the one source of the cabinet top and legend plate height (stations(), placement, mesh builder, drawPlate, drawPlateDebug).
+  const cabinetTop = (st) => PLATE_Y + (st.rows * CELL_H) / 2 + 0.14, plateH = (st) => st.rows * CELL_H + 0.08, HEADER_ROOM = 0.41;
   // Note: the physical reach of a plate, shared by the aim test and the Ops tablet: inside the station envelope (wide boards widen it) and on the front side of the plate.
   const reachDist = (eye, st) => { const w = 2 + (st.hw || 0); return (eye[0] - st.pos[0]) ** 2 + (eye[1] - st.pos[1]) ** 2 + (eye[2] - st.pos[2]) ** 2 <= w * w; };
   const reachSide = (eye, st, p) => (p[0] - eye[0]) * st.normal[0] + (p[1] - eye[1]) * st.normal[1] + (p[2] - eye[2]) * st.normal[2] <= 0;
   OPS.panelControls = {
+    aimed: () => (pick ? { id: pick.c.id, station: pick.st.id, model: aimRingModel(zoneCode(pick.st.pz), m4.create()) } : null),
+    aimTest: (eye, look) => { interactTest(eye, look); return OPS.panelControls.aimed(); },
     reachDist, reachSide,
-    stations: () => STATIONS.map((s) => ({ dbg: s.dbg || null, id: s.id, label: s.label, anchor: s.anchor, bus: s.bus, placed: !!s.pos, fixed: !!s.fixed, wallClear: s.wallClear === undefined ? null : s.wallClear, pos: s.pos || null, normal: s.normal || null, stand: s.standPos || null, s: s.s, y: s.y, base: s.base, hw: s.hw || null, top: PLATE_Y + (s.rows * CELL_H) / 2 + 0.14, rows: s.rows, pz: s.pz || 'ring', controls: s.controls.map((c) => c.id) })),
+    stations: () => STATIONS.map((s) => ({ dbg: s.dbg || null, id: s.id, label: s.label, anchor: s.anchor, bus: s.bus, placed: !!s.pos, fixed: !!s.fixed, wallClear: s.wallClear === undefined ? null : s.wallClear, pos: s.pos || null, normal: s.normal || null, stand: s.standPos || null, s: s.s, y: s.y, base: s.base, hw: s.hw || null, top: cabinetTop(s), free: !!s.free, style: s.style || null, rows: s.rows, pz: s.pz || 'ring', controls: s.controls.map((c) => c.id) })),
     list: () => [...ALL.values()].filter((c) => !c.missing).map((c) => ({ id: c.id, kind: c.kind, station: c.station.id, label: c.label, values: c.values || null, guard: !!c.guard, pos: c.pos || null, foreign: !!c.foreign, adopted: !!c.adopt })),
     operate,
     // Note: test seam: returns draw(ctx, o) that paints the plate of station `id` into a 2D context with relProbe = o.rel (a release view) and reports {w, h, sx, sy} in canvas px and px per m.
-    drawPlateDebug: (id) => { const st = STATIONS.find((q) => q.id === id); if (!st) return null; return (ctx, o = {}) => { const W = st.hw * 2 - 0.024, ph = st.rows * CELL_H + 0.08, w = Math.round(512 * (W + 0.024) / 0.9), h = Math.round((w * ph) / W), saved = relProbe; relProbe = o.rel ? () => o.rel : saved; try { drawPlate(ctx, w, h, null, { st }); } finally { relProbe = saved; } return { w, h, sx: w / W, sy: h / ph }; }; },
+    drawPlateDebug: (id) => { const st = STATIONS.find((q) => q.id === id); if (!st) return null; return (ctx, o = {}) => { const W = st.hw * 2 - 0.024, ph = plateH(st), w = Math.round(512 * (W + 0.024) / 0.9), h = Math.round((w * ph) / W), saved = relProbe; relProbe = o.rel ? () => o.rel : saved; try { drawPlate(ctx, w, h, null, { st }); } finally { relProbe = saved; } return { w, h, sx: w / W, sy: h / ph }; }; },
     lamp: (id) => { const c = ALL.get(id); return c ? lampOf(c) : null; },
     // Note: G4: { state: ready|accepted|busy|blocked|failed|completed, text, lamp 0|1|2, since, detail, event } for any registered control, or null.
     status: (id) => { const c = ALL.get(id); return c && !c.foreign && !c.missing ? Object.assign({}, statusOf(c)) : null; },
@@ -706,7 +718,7 @@ window.__halcyonFile = "95-ops-controls.js";
     const door = r ? [r.door === null || r.door === undefined ? r.sc : r.door, r.y1 - 1.5 * r.inw + r.inw * 1.4] : null;
     let tries = 0;
     st.dbg = [];
-    const topH = PLATE_Y + (st.rows * CELL_H) / 2 + 0.55;
+    const topH = cabinetTop(st) + HEADER_ROOM;
     // Note: G18: first pass keeps the cabinet and its header clear of wall labels and displays; the second pass drops that rule so no station is ever left unplaced.
     for (const strict of [true, false]) for (const c of ordered) {
       if (tries > (strict ? 24 : 48)) break;
@@ -801,7 +813,7 @@ window.__halcyonFile = "95-ops-controls.js";
       st.pos = pos;
       st.normal = v3.normalize([0, 0, 0], v3.add([0, 0, 0], v3.scale([0, 0, 0], H.geo.tangent(pos), st.n[0]), [0, st.n[1], 0]));
       st.standPos = H.geo.cyl((st.s + st.n[0] * 0.75) / R, st.y + st.n[1] * 0.75, st.base);
-      const W = st.hw * 2, top = PLATE_Y + (st.rows * CELL_H) / 2 + 0.14;
+      const W = st.hw * 2, top = cabinetTop(st);
       mb.pushTransform(M);
       // Note: slim floor cabinet in the consoles' white/grey palette with the orange accent line; control plate on its face.
       col(0x8d949b, 0.55); mb.box([0, 0.04, 0], [HD - 0.01, 0.04, st.hw - 0.01]);
@@ -810,7 +822,7 @@ window.__halcyonFile = "95-ops-controls.js";
       col(0xc9d0d6, 0.4); RBX([0, top + 0.012, 0], [HD * 2 + 0.02, 0.024, W + 0.02], 0.006);
       col(0xff7a1a, 0.4, 0, 0.3); mb.box([HD + 0.001, top - 0.03, 0], [0.002, 0.005, st.hw * 0.8]);
       // Note: legend plate frame (the lit legend sheet is the H.panel quad in front of it).
-      const ph = st.rows * CELL_H + 0.08;
+      const ph = plateH(st);
       col(0x3a4046, 0.5, 0.3); mb.box([HD + 0.001, PLATE_Y, 0], [0.002, ph / 2 + 0.012, st.hw - 0.012]);
       st.controls.forEach((c) => {
         if (c.missing) return;
@@ -835,6 +847,7 @@ window.__halcyonFile = "95-ops-controls.js";
       });
       mb.popTransform();
       // Note: F4 header plate with the station name above the cabinet (not on fire call points).
+      st.faceLow = PLATE_Y - plateH(st) / 2 - 0.012;
       if (st.style !== 'callpoint' && PZ === 'ring' && H.ringKit && H.ringKit.stationPlate) H.ringKit.stationPlate(mb, st, top);
       const ang = Math.atan2(st.n[0], -st.n[1]);
       H.phys.addObstacles(PZ, [{ type: 'box', s: st.s, y: st.y, hw: st.hw, hd: HD, angle: ang, hMax: top + 0.05, rho0: st.base, tag: 'ops-controls' }]);
@@ -866,6 +879,10 @@ window.__halcyonFile = "95-ops-controls.js";
     const cover = perZone((mb) => { mb.setColor(0xc8312a, 0.4).setMat(0, 0, 0); mb.box([0.03, 0, 0], [0.018, 0.04, 0.04]); mb.setColor(0xe8eaec, 0.4); mb.box([0.0485, 0.0, 0.0], [0.0006, 0.004, 0.03]); });
     const ax = [1, 0, 0];
     const R0 = m4.create(), T0 = m4.create();
+    // Note: V-054: an emissive ring (AIM_RING) marks the control the view points at; one shared dynamic per render zone, placed at the aimed control by the station frame.
+    const ringM = perZone((mb) => { for (let i = 0; i < 16; i++) { mb.pushTransform(m4.fromAxisAngle(m4.create(), [1, 0, 0], (i / 16) * 2 * Math.PI)); mb.setColor(0xff7a1a, 0.3).setMat(0, 0.9, 0); mb.box([0.004, 0, AIM_RING], [0.0015, 0.0025, 0.0075]); mb.popTransform(); } });
+    const aimModel = m4.create();
+    for (const z of new Set(list.map((q) => zoneCode(q.st.pz)))) H.render.addDynamic({ mesh: ringM(z), castShadow: false, getModel: () => aimRingModel(z, aimModel) });
     for (const { c, st, p } of list) {
       const M = st.M, zc = zoneCode(st.pz);
       const base = m4.multiply(m4.create(), M, m4.fromTranslation(m4.create(), p));
@@ -897,7 +914,7 @@ window.__halcyonFile = "95-ops-controls.js";
     // Note: an unsupplied plate is an unlit engraved sheet; brightness stays near the room's reflected light.
     pn.brightness = on ? 0.9 : 0.16;
     ctx.fillStyle = '#e9edf0'; ctx.fillRect(0, 0, w, h);
-    const W = st.hw * 2 - 0.024, ph = st.rows * CELL_H + 0.08, sx = w / W, sy = h / ph;
+    const W = st.hw * 2 - 0.024, ph = plateH(st), sx = w / W, sy = h / ph;
     const S = S2 || H.panel.STYLE;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     st.controls.forEach((c) => {
@@ -905,9 +922,10 @@ window.__halcyonFile = "95-ops-controls.js";
       const p = cellPos(st, c.cell);
       const cx = w / 2 - p[2] * sx, cy = h / 2 - (p[1] - PLATE_Y) * sy;
       const [l1, l2] = c.legend.split('|');
-      ctx.fillStyle = S.ink; ctx.font = `600 ${Math.round(0.017 * sy)}px ${S.sans}`;
+      // Note: V-054: a legend line never runs wider than its cell (LEGEND_FIT of the cell width): the font shrinks until the line fits, so neighbouring legends never touch.
+      ctx.fillStyle = S.ink; ctx.font = fitLegend(ctx, l1, `600 ${Math.round(0.017 * sy)}px ${S.sans}`, 0.017 * sy, 600, S.sans, CELL_W * sx * LEGEND_FIT);
       ctx.fillText(l1, cx, cy - 0.066 * sy);
-      ctx.fillStyle = S.dim; ctx.font = `500 ${Math.round(0.014 * sy)}px ${S.sans}`;
+      ctx.fillStyle = S.dim; ctx.font = fitLegend(ctx, l2 || '', `500 ${Math.round(0.014 * sy)}px ${S.sans}`, 0.014 * sy, 500, S.sans, CELL_W * sx * LEGEND_FIT);
       if (l2) ctx.fillText(l2, cx, cy + 0.07 * sy);
       // Note: G4: a push-button shows its persistent state word between lamp ring and legend; other controls list it in the bottom strip.
       const sw = on && c.kind === 'button' ? STATUS_WORD[(view.stat.get(c.id) || {}).state] : null;
@@ -980,6 +998,12 @@ window.__halcyonFile = "95-ops-controls.js";
   // Note: priority 8: a control is a small deliberate aim target, so it wins over nearby pick-ups and the console screen.
   const offer = { prompt: '', priority: 8 };
   let pick = null;
+  // Note: V-054: radius (m) of the aimed-control ring; the plate model matrix of the aimed control, or null when nothing is aimed in render zone z.
+  const AIM_RING = 0.046;
+  function aimRingModel(z, out) {
+    if (!pick || !pick.c.local || zoneCode(pick.st.pz) !== z) return null;
+    return m4.multiply(out, pick.st.M, m4.fromTranslation(m4.create(), pick.c.local));
+  }
   const tmp = [0, 0, 0];
   function interactTest(eye, look) {
     pick = null;
