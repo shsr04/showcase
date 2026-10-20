@@ -289,7 +289,7 @@ window.__halcyonFile = "84-ops-services.js";
     },
   });
   O.catalog.define({
-    code: 'COM_RX', version: 1, title: 'Communications receiver interface', manual: 'IF-COM-RX-001', manualRev: 2, owner: 'services',
+    code: 'COM_RX', version: 1, title: 'Communications receiver interface', manual: 'IF-COM-RX-001', manualRev: 3, owner: 'services',
     doc: 'Receives packages from a relay during a contact opportunity and writes them to a reception archive. Needs supply, cooling below the software trip (thermal.controller_b high_temp_trip) and the fixed front-end cut-out, dish pointing, the relay band and archive space when the contact is open.',
     members: {
       receive: {
@@ -317,14 +317,14 @@ window.__halcyonFile = "84-ops-services.js";
     members: {
       front_end: { kind: 'setting', type: 'BOOL', cap: 'comms', default: 'FALSE', doc: 'Front-end power request: TRUE warms the receiver up and holds it ready (3.5 kW into loop B).' },
       dish_track: { kind: 'setting', type: 'BOOL', cap: 'comms', default: 'FALSE', doc: 'TRUE: dish K1 slews to and tracks the relay endpoint; FALSE: it parks and drifts off.' },
-      next_package: { kind: 'setting', type: 'TEXT', cap: 'comms', default: 'none', doc: 'Relay package (queue key) to take at the next 0.5 MB block boundary of the running transfer; the paused package keeps its acknowledged blocks. Cleared when taken; none clears it.' },
+      next_package: { kind: 'setting', type: 'TEXT', cap: 'comms', default: 'none', doc: 'Relay offer (offer id) to take at the next 0.5 MB block boundary of the running transfer; the paused package keeps its acknowledged blocks. Cleared when taken; none clears it.' },
       await_contact: { kind: 'op', cap: 'comms', result: 'OP<RX_WAIT>', params: { contact: { type: 'OP<OPPORTUNITY>', required: false, doc: 'Opportunity handle (default: the contact of the calling program\'s reception request).' }, lead: { type: 'DURATION', required: false, doc: 'Complete this long before the predicted opening.' } }, doc: 'done when the contact is open or its predicted opening is within lead; failed E-COM-0601 when it closes or becomes unreachable first.', errors: ['E-COM-0601'] },
       transfer: { kind: 'op', cap: 'comms', result: 'OP<RX_TRANSFER>', params: { contact: { type: 'OP<OPPORTUNITY>', required: false, doc: 'Opportunity handle (default: that of the reception request).' }, destination: { type: 'RX_STORE', required: false, doc: 'Archive (default: that of the reception request).' } }, doc: 'Locks when the contact is open, the front end ready, the dish on the endpoint and the carrier in band; takes relay blocks at the link rate (first the top of the relay queue, later next_package) and stores the package. done: complete package stored; failed: the stored fraction is reported.', errors: ['E-COM-0601', 'E-COM-0602', 'E-COM-0603', 'E-COM-0604', 'E-COM-0605', 'E-COM-0606'] },
       transferring: { kind: 'obs', type: 'BOOL', doc: 'Locked and taking blocks.' },
-      package: { kind: 'obs', type: 'TEXT', doc: 'Relay queue key of the package being taken, or none.' },
-      package_rank: { kind: 'obs', type: 'NUM', doc: 'Relay priority rank of that package (lower is more urgent; 99 none).' },
-      relay_top: { kind: 'obs', type: 'TEXT', doc: 'Queue key of the most urgent package queued at relay A, or none.' },
-      relay_top_rank: { kind: 'obs', type: 'NUM', doc: 'Its rank (99 when the queue is empty).' },
+      package: { kind: 'obs', type: 'TEXT', doc: 'Offer id of the relay offer being taken, or none.' },
+      package_rank: { kind: 'obs', type: 'NUM', doc: 'Position of that offer in the relay order (0 is first; 99 none).' },
+      relay_top: { kind: 'obs', type: 'TEXT', doc: 'Offer id at the front of the relay order (class, deadline, partial, creation time), or none.' },
+      relay_top_rank: { kind: 'obs', type: 'NUM', doc: 'Its position in the relay order (0 when the queue holds an offer, 99 when it is empty).' },
     },
   });
   O.catalog.define({
@@ -1717,7 +1717,7 @@ window.__halcyonFile = "84-ops-services.js";
       if (powered(id + '.dock') && r.battery < def.capKWh) r.battery = Math.min(def.capKWh, r.battery + (1.5 * dt) / 3600);
     } else { r.state = 'idle'; drain(id, DRAW.idle, dt); }
   }
-  // Note: visible physical condition from the model (robots see damage, not software state).
+  // Note: sensor-only text: a damage statement needs a condition reading; without one the line says the condition was not observed.
   function conditionText(eid) {
     const e = O.equip.get(eid);
     if (!e) return eid + ': not found at site';
@@ -1739,7 +1739,7 @@ window.__halcyonFile = "84-ops-services.js";
     if (s.leak || s.leakRate) extra.push('fluid leak');
     if (typeof s.condition === 'string') extra.push(s.condition);
     const alive = O.equip.alive(eid);
-    return eid + ': ' + (g === undefined ? 'no visible damage' : g <= 0.15 ? 'destroyed' : g < 0.9 ? 'damaged (visible, est. ' + Math.round(g * 100) + ' % serviceable)' : 'no visible damage') + (extra.length ? ' · ' + extra.join(', ') : '') + ' · indicator lamps ' + (alive ? 'lit' : 'dark');
+    return eid + ': ' + (g === undefined ? 'condition not observed (no damage reading at this equipment)' : g <= 0.15 ? 'destroyed' : g < 0.9 ? 'damaged (visible, est. ' + Math.round(g * 100) + ' % serviceable)' : 'no visible damage') + (extra.length ? ' · ' + extra.join(', ') : '') + ' · indicator lamps ' + (alive ? 'lit' : 'dark');
   }
   function writeInspection(id, j) {
     const n = j.kind === 'survey' ? ++S.seq.survey : ++S.seq.insp;
@@ -1797,6 +1797,8 @@ window.__halcyonFile = "84-ops-services.js";
     const rec = O.records.add(r);
     S.dynRecords[r.id] = JSON.parse(JSON.stringify(Object.assign({}, r, { copies: undefined })));
     S.copies[r.id] = rec.copies;
+    // Note: receipts stay live on the saved copy so a receipt appended after the add is persisted.
+    S.dynRecords[r.id].receipts = rec.receipts;
     return rec;
   }
   function copyState(r, c) {
@@ -1837,7 +1839,7 @@ window.__halcyonFile = "84-ops-services.js";
       if (!r.copies || !r.copies.length || S.lost[r.id] !== undefined) continue;
       if (r.copies.every((c) => c.ok === false || !storeIntact(c.store))) {
         S.lost[r.id] = now();
-        if (r.evidence || S.dynRecords[r.id]) O.diag.raise({ code: 'E-REC-0703', device: r.copies[0].store, detail: r.id + ' (' + (r.title || '') + '): no usable copy remains', record: r.id });
+        O.diag.raise({ code: 'E-REC-0703', device: r.copies[0].store, detail: r.id + ' (' + (r.title || '') + '): no usable copy remains', record: r.id });
         H.events.emit('ops-record-lost', { id: r.id, t: now() });
       }
     }
@@ -1939,7 +1941,7 @@ window.__halcyonFile = "84-ops-services.js";
       const n = (S.seq.app[dest + '.' + pre] = (S.seq.app[dest + '.' + pre] || 0) + 1);
       const id = dest + '.' + pre + '_' + String(n).padStart(4, '0');
       const t = typeof r.t === 'number' ? r.t : now();
-      addRecord({ id, type: r.type || 'RECORD', title: r.title || id, category: r.category || 'observatory', evidence: !!r.evidence, location: RSTORES[dest].room, readAt: r.readAt || null, data: Object.assign({ text: r.body || '', sizeMB: size }, r.data || {}), copies: [{ store: dest, ok: true, t }], provenance: { source: r.source || 'unknown', t, note: r.note || '' } });
+      addRecord({ id, type: r.type || 'RECORD', title: r.title || id, category: r.category || 'observatory', location: RSTORES[dest].room, readAt: r.readAt || null, data: Object.assign({ text: r.body || '', sizeMB: size }, r.data || {}), copies: [{ store: dest, ok: true, t }], provenance: { source: r.source || 'unknown', t, note: r.note || '' }, origin: r.origin, producedAt: r.producedAt, producedUncertaintyS: r.producedUncertaintyS });
       return { ok: true, id };
     },
   };
@@ -1952,9 +1954,10 @@ window.__halcyonFile = "84-ops-services.js";
   const BAND_RATE = { S: 0.016, X: 0.1, 'Ka-1': 0.25, 'Ka-2': 0.6 };
   const CUTOUT_C = 58, CUTOUT_RESET_C = 50;
   // Note: relay A forwards in acknowledged 0.5 MB blocks; resume and priority changes happen only at block boundaries.
-  const RX_BLOCK_MB = 0.5;
+  // Note: the acknowledged block size is traffic policy data (O.traffic.config); 0.5 MB when the policy is absent.
+  const rxBlockMB = () => (O.traffic && O.traffic.config().ackBlockBytes / 1e6) || 0.5;
   const BULK_MODES = ['off', 'after_essential'];
-  function freshRx() { return { band: 'Ka-2', mode: 'standby', inhibited: false, cutout: false, warm: 0, point: 35, lock: false, rate: 0, integrity: 1, antenna: 1, tempFallback: 19, frontEnd: false, dishTrack: false, nextKey: null, xfer: null, waits: [], nextPackage: 0, lastReceivedMB: 0, partial: {}, bulk: 'off' }; }
+  function freshRx() { return { band: 'Ka-2', mode: 'standby', inhibited: false, cutout: false, warm: 0, point: 35, lock: false, rate: 0, integrity: 1, antenna: 1, tempFallback: 19, frontEnd: false, dishTrack: false, nextKey: null, xfer: null, waits: [], lastReceivedMB: 0, partial: {}, bulk: 'off' }; }
   let rxTherm = null;
   function rxTemp() {
     if (rxTherm && typeof rxTherm.tempC === 'function') { try { const v = rxTherm.tempC(); if (Number.isFinite(v)) return v; } catch (e) { /* Note: fall back to the local lumped model. */ } }
@@ -1996,9 +1999,9 @@ window.__halcyonFile = "84-ops-services.js";
     if (f === 'next_package') return O.sample(x.nextKey || 'none', RX);
     if (f === 'transferring') return O.sample(!!(x.xfer && x.lock), RX);
     if (f === 'package') return O.sample(x.xfer && x.xfer.key ? x.xfer.key : 'none', RX);
-    if (f === 'package_rank') return O.sample(x.xfer && x.xfer.rank !== undefined ? x.xfer.rank : 99, RX);
-    if (f === 'relay_top') { const t = relayTop(); return O.sample(t ? t.key : 'none', RX); }
-    if (f === 'relay_top_rank') { const t = relayTop(); return O.sample(t ? t.rank || 0 : 99, RX); }
+    if (f === 'package_rank') { const k = x.xfer && x.xfer.key, q = relayQueueNow(), i = k && q ? q.findIndex((v) => v.offerId === k) : -1; return O.sample(i < 0 ? 99 : i, RX); }
+    if (f === 'relay_top') { const t = relayTop(); return O.sample(t ? t.offerId : 'none', RX); }
+    if (f === 'relay_top_rank') { const t = relayTop(); return O.sample(t ? t.position : 99, RX); }
     return null;
   }
   function rxSet(n, v, o) {
@@ -2058,10 +2061,12 @@ window.__halcyonFile = "84-ops-services.js";
     return rejectOp(o, 'R-DEV-0009', RX, 'unsupported');
   }
   const relayCache = { t: -1, q: null };
-  function relayTop() {
+  function relayQueueNow() {
     if (relayCache.t !== now()) { relayCache.t = now(); relayCache.q = relayOffers(); }
-    return relayCache.q ? relayCache.q[0] || null : null;
+    return relayCache.q;
   }
+  // Note: the top of the relay order is index 0 of the traffic queue; no rank number exists.
+  const relayTop = () => { const q = relayQueueNow(); return q ? q[0] || null : null; };
   const oppClosed = (c) => !c || !!c.flags.closed || ['closed', 'unreachable', 'failed', 'rejected'].includes(c.status);
   const oppOpen = (c) => !!c && !oppClosed(c) && (!!c.flags.open || c.status === 'open');
   function oppEstOpen(c) { const d = (c && c.data) || {}; for (const k of ['open', 'estOpen', 'eta', 'start']) if (typeof d[k] === 'number') return d[k]; if (d.window && typeof d.window.open === 'number') return d.window.open; return null; }
@@ -2087,66 +2092,69 @@ window.__halcyonFile = "84-ops-services.js";
     if (o) { O.op.update(o, { note: text }); if (code) raise(code, o, RX, text); }
     entryNote(j.job, text);
   }
-  function packageFor(n) {
-    let pkg = null;
-    try { if (O.content && typeof O.content.packageFor === 'function') pkg = O.content.packageFor(n); } catch (e) { pkg = null; }
-    return pkg || { title: 'Relay A forward · block ' + n, body: '(package content unavailable)', sizeMB: 40 };
+  // Note: traffic context of the receiver: live partial bytes per offer, the offer in transfer, room in the archive and the bulk request.
+  function trafficCtx(dest) {
+    const x = S.rx, j = x.xfer;
+    const d = (j && j.dest) || dest || 'records.incoming';
+    const partial = {};
+    for (const [k, mb] of Object.entries(x.partial || {})) partial[k] = mb * 1e6;
+    if (j && j.key) partial[j.key] = Math.max(partial[j.key] || 0, j.gotMB * 1e6);
+    return { t: now(), bulk: x.bulk === 'after_essential', receiving: j && j.key ? j.key : null, partial, storeFreeBytes: RSTORES[d] ? Math.max(0, (RSTORES[d].capMB - storeUsed(d)) * 1e6) : undefined };
   }
-  // Note: relay A forward queue by priority (CONTENT/PLOT relayQueue); without it the relay sends its packages in order.
-  function relayOffers() {
-    const C = O.content;
-    if (!C || typeof C.relayQueue !== 'function' || typeof C.relayTake !== 'function') return null;
-    let q = null;
-    try { q = C.relayQueue({ bulk: S.rx.bulk === 'after_essential' }); } catch (e) { q = null; }
-    return Array.isArray(q) ? q.filter((v) => v && v.key).sort((a, b) => (a.rank || 0) - (b.rank || 0)) : null;
-  }
+  // Note: relay A forward queue: the traffic policy orders the startable offers (class, deadline, partial, creation, id).
+  function relayOffers() { return O.traffic ? O.traffic.queue(trafficCtx()) : null; }
   function rxStartPackage(j, o, offer) {
     const x = S.rx;
-    let n = null;
-    if (offer) { try { n = O.content.relayTake(offer.key); } catch (e) { n = null; } }
-    if (!Number.isFinite(n)) { n = x.nextPackage; offer = null; }
-    j.pkg = n; j.key = offer ? offer.key : null; j.rank = offer ? offer.rank || 0 : undefined; j.bulk = !!(offer && offer.bulk); j.quality = undefined;
-    const pk = packageFor(n); j.sizeMB = pk.sizeMB > 0 ? pk.sizeMB : 40;
-    j.startMB = j.gotMB = Math.min(j.sizeMB * 0.999, (x.partial && x.partial[n]) || 0);
-    if (j.gotMB > 0) { O.op.update(o, { note: 'resuming package ' + n + ' at ' + O.fmtNum(j.gotMB) + ' of ' + O.fmtNum(j.sizeMB) + ' MB' }); entryNote(j.job, 'resuming package ' + n + ' at ' + O.fmtNum(j.gotMB) + ' of ' + O.fmtNum(j.sizeMB) + ' MB'); }
+    if (!offer) return false;
+    j.pkg = j.key = offer.offerId; j.rank = offer.position; j.bulk = offer.class === 'bulk'; j.quality = undefined;
+    const ds = O.sources.dataset(offer.datasetId);
+    j.label = ds ? ds.title : offer.offerId;
+    j.sizeMB = Math.max(offer.bytes, 1) / 1e6;
+    j.startMB = j.gotMB = Math.min(j.sizeMB * 0.999, (x.partial && x.partial[j.key]) || 0);
+    if (j.gotMB > 0) { O.op.update(o, { note: 'resuming ' + j.label + ' at ' + O.fmtNum(j.gotMB) + ' of ' + O.fmtNum(j.sizeMB) + ' MB' }); entryNote(j.job, 'resuming ' + j.label + ' at ' + O.fmtNum(j.gotMB) + ' of ' + O.fmtNum(j.sizeMB) + ' MB'); }
+    return true;
   }
-  function rxFirstOffer() { const q = relayOffers(); return q ? q[0] || { key: 'carrier', rank: 99 } : null; }
-  // Note: a package requested through next_package takes over at a block boundary; the paused package keeps its acknowledged blocks.
+  function rxFirstOffer() { const q = relayOffers(); return q ? q[0] || null : null; }
+  // Note: nothing startable: the next unit does not fit the archive (E-COM-0606), or relay A holds nothing for this contact (done, no record).
+  function rxNothing(j, o) {
+    const x = S.rx;
+    const pend = O.traffic ? O.traffic.pending(trafficCtx(j.dest)) : [];
+    const full = pend.find((v) => v.reason === O.traffic.reasons().store);
+    const res = { record: null, receivedMB: 0, fraction: 0 };
+    entryFacts(j.job).result = res;
+    const list = pend.map((v) => v.offerId + ' (' + v.reason + ')').join(', ');
+    if (full) failOp(o, 'E-COM-0606', RX, j.dest + ' full: the next unit of ' + full.offerId + ' (' + O.fmtNum(full.unitBytes / 1e6) + ' MB) does not fit · pending: ' + list, res);
+    else { const txt = 'relay A has nothing startable for this contact' + (list ? ' · pending: ' + list : ''); O.op.update(o, { status: 'done', progress: 1, result: res, note: txt }); entryNote(j.job, txt, 1); }
+    j.phase = 'ended';
+    x.xfer = null; x.lock = false; x.rate = 0;
+  }
+  // Note: an offer requested through next_package takes over at a block boundary; the paused offer keeps its acknowledged blocks.
   function rxSwitch(j, o, edge) {
     const want = S.rx.nextKey;
     if (!want || want === j.key) { if (want) S.rx.nextKey = null; return false; }
-    const q = relayOffers(), offer = q && q.find((v) => v.key === want);
+    const q = relayOffers(), offer = q && q.find((v) => v.offerId === want);
     S.rx.nextKey = null;
-    if (!offer) { rxJobNote(j, 'nokey' + want, 'next_package ' + want + ' is not queued at relay A; transfer continues with ' + (j.key || 'package ' + j.pkg)); return false; }
+    if (!offer) { rxJobNote(j, 'nokey' + want, 'next_package ' + want + ' is not queued at relay A; transfer continues with ' + (j.label || j.key)); return false; }
     if (!S.rx.partial) S.rx.partial = {};
-    S.rx.partial[j.pkg] = edge;
-    const txt = (j.bulk ? 'bulk ' : '') + 'package ' + j.pkg + ' paused at ' + O.fmtNum(edge) + ' of ' + O.fmtNum(j.sizeMB) + ' MB (block boundary): next_package ' + want + ' requested';
+    S.rx.partial[j.key] = edge;
+    O.sources.setPartial(j.key, Math.round(edge * 1e6));
+    const txt = (j.bulk ? 'bulk ' : '') + j.label + ' paused at ' + O.fmtNum(edge) + ' of ' + O.fmtNum(j.sizeMB) + ' MB (block boundary): next_package ' + want + ' requested';
     O.op.update(o, { note: txt }); entryNote(j.job, txt);
     rxStartPackage(j, o, offer);
     return true;
   }
+  // Note: the record is the received part of the dataset: whole frames that arrived, with the byte fraction; nothing is cut out of prose.
   function writePackage(j, complete) {
-    const pkg = packageFor(j.pkg);
-    const frac = clamp(j.gotMB / j.sizeMB, 0, 1);
-    const body = String(pkg.body || '');
-    const cut = complete ? body : body.slice(0, Math.floor(body.length * frac)) + '\n\n[transfer incomplete: ' + O.fmtNum(j.gotMB) + ' of ' + O.fmtNum(j.sizeMB) + ' MB received (' + Math.round(frac * 100) + ' %); remainder not received]';
-    const rid = 'records.incoming.rx_' + String(++S.seq.rx).padStart(4, '0');
-    const rec = addRecord({
-      id: rid, type: 'RX_PACKAGE', title: (complete ? '' : '[partial ' + Math.round(frac * 100) + ' %] ') + pkg.title, category: 'comms', evidence: true, location: 'Operations Centre · COMMS',
-      data: { text: cut, package: j.pkg, sizeMB: Math.round(j.gotMB * 10) / 10, packageMB: j.sizeMB, receivedMB: Math.round(j.gotMB * 10) / 10, fraction: frac, complete, contact: j.contact, band: S.rx.band, quality: j.quality === undefined ? 1 : Math.round(j.quality * 100) / 100 },
-      copies: [{ store: j.dest, ok: true, t: now() }], provenance: { source: RX, t: now(), note: 'received on contact ' + j.contact + (complete ? '' : ' · incomplete') },
-      readAt: ['term.ops.main', 'term.ops.alt', 'term.comms.prog', 'info.haven', 'info.labs', 'info.medical'],
-    });
-    if (complete) S.rx.nextPackage = j.pkg + 1;
-    return rec;
+    return O.sources.deliver(j.key, { t: now(), holder: j.dest, via: RX, contact: j.contact, bytesReceived: Math.round(j.gotMB * 1e6), complete });
   }
   function rxJobEnd(j, o, ok, code, detail) {
     const x = S.rx;
     let rec = null;
-    if (j.gotMB - (j.startMB || 0) > 0.01) rec = writePackage(j, ok);
+    if (ok || j.gotMB - (j.startMB || 0) > 0.01) rec = writePackage(j, ok);
     if (!x.partial) x.partial = {};
-    // Note: the relay resends from the last acknowledged block, so a partial package resumes at a block boundary.
-    if (ok) delete x.partial[j.pkg]; else if (j.pkg !== null) x.partial[j.pkg] = Math.floor(j.gotMB / RX_BLOCK_MB + 1e-9) * RX_BLOCK_MB;
+    // Note: the relay resends from the last acknowledged block, so a partial offer resumes at a block boundary.
+    if (ok) delete x.partial[j.key];
+    else if (j.key) { x.partial[j.key] = Math.floor(j.gotMB / rxBlockMB() + 1e-9) * rxBlockMB(); O.sources.setPartial(j.key, Math.round(x.partial[j.key] * 1e6)); }
     x.lastReceivedMB = j.gotMB;
     const res = { record: rec ? rec.id : null, receivedMB: j.gotMB, fraction: ok ? 1 : j.sizeMB ? j.gotMB / j.sizeMB : 0 };
     const f = entryFacts(j.job);
@@ -2172,6 +2180,8 @@ window.__halcyonFile = "84-ops-services.js";
     const j = x.xfer;
     const o = j && O.op.get(j.op);
     if (j && (!o || O.op.finished(o))) x.xfer = null;
+    // Note: on an open contact the transfer picks its offer first (the relay keeps queued blocks, so an interrupted offer resumes); with nothing startable the job ends here.
+    if (x.xfer && x.xfer.pkg === null && oppOpen(O.op.get(x.xfer.contact))) { x.xfer.opened = true; if (!rxStartPackage(x.xfer, o, rxFirstOffer())) rxNothing(x.xfer, o); }
     if (x.xfer) {
       const c = O.op.get(j.contact);
       if (oppClosed(c)) {
@@ -2181,8 +2191,6 @@ window.__halcyonFile = "84-ops-services.js";
       } else if (oppOpen(c)) {
         j.opened = true;
         const geom = endpointGeom(c);
-        // Note: the relay keeps queued blocks, so a package interrupted on an earlier pass resumes where it stopped.
-        if (j.pkg === null) rxStartPackage(j, o, rxFirstOffer());
         if (!pw) rxJobNote(j, 'unpowered', 'receiver has no supply', 'E-COM-0602');
         if (x.inhibited) rxJobNote(j, 'trip' + Math.floor(x.inhibitAt || 0), 'reception inhibited: receiver at ' + rxTemp().toFixed(1) + ' degC above the software trip on thermal.controller_b', 'E-COM-0603');
         if (x.cutout) rxJobNote(j, 'cut' + Math.floor(x.cutoutAt || 0), 'front-end hardware cut-out at ' + rxTemp().toFixed(1) + ' degC', 'E-COM-0607');
@@ -2191,7 +2199,7 @@ window.__halcyonFile = "84-ops-services.js";
         const linkUp = geom.rate === null ? geom.elevation === null || geom.elevation > 3 : geom.rate > 0;
         const canLock = x.frontEnd && rxReady() && carrier && x.point < needPoint && x.antenna > 0.2 && linkUp;
         if (rxReady() && !carrier) rxJobNote(j, 'band' + x.band, 'no carrier in band ' + x.band + ' (relay forward traffic uses ' + geom.band + ')');
-        if (canLock && !x.lock) { x.lock = true; j.phase = 'transferring'; O.op.update(o, { note: 'signal lock · transferring (' + j.sizeMB + ' MB)' }); entryNote(j.job, 'signal lock · transferring package ' + j.pkg + ' (' + j.sizeMB + ' MB)'); }
+        if (canLock && !x.lock) { x.lock = true; j.phase = 'transferring'; O.op.update(o, { note: 'signal lock · transferring (' + O.fmtNum(j.sizeMB) + ' MB)' }); entryNote(j.job, 'signal lock · transferring ' + j.label + ' (' + O.fmtNum(j.sizeMB) + ' MB)'); }
         if (!canLock && x.lock) { x.lock = false; j.phase = 'acquiring'; O.op.update(o, { note: 'lock lost after ' + O.fmtNum(j.gotMB) + ' MB' }); entryNote(j.job, 'lock lost after ' + O.fmtNum(j.gotMB) + ' MB'); }
         if (x.lock) {
           if (!storeOnline(j.dest)) { rxJobNote(j, 'dest', j.dest + ' unavailable; received data cannot be stored', 'E-COM-0606'); x.rate = 0; }
@@ -2204,7 +2212,7 @@ window.__halcyonFile = "84-ops-services.js";
             const free = RSTORES[j.dest] ? RSTORES[j.dest].capMB - storeUsed(j.dest) : Infinity;
             const prevMB = j.gotMB;
             j.gotMB = Math.min(j.sizeMB, j.gotMB + (x.rate / 8) * dt);
-            const edge = Math.floor(j.gotMB / RX_BLOCK_MB) * RX_BLOCK_MB;
+            const edge = Math.floor(j.gotMB / rxBlockMB()) * rxBlockMB();
             if (j.gotMB >= free) { j.gotMB = Math.max(0, free); rxJobEnd(j, o, false, 'E-COM-0606', j.dest + ' full'); }
             else if (j.gotMB >= j.sizeMB - 1e-6) rxJobEnd(j, o, true);
             else {
@@ -2726,7 +2734,7 @@ window.__halcyonFile = "84-ops-services.js";
     nodes: () => Object.values(NODES).map((n) => Object.assign({}, n)),
   };
   O.comms = Object.assign(O.comms || {}, {
-    receiver: () => { const x = S.rx; const tr = tripSetting(); const j = x.xfer; return { id: RX, mode: rxModeText(), temperatureC: rxTemp(), trip: tr.limit, tripEnabled: tr.enabled, tripSource: tr.src, inhibited: x.inhibited, cutout: x.cutout, ready: rxReady(), lock: x.lock, pointingDeg: x.point, rateMbit: x.rate, band: x.band, frontEnd: !!x.frontEnd, dishTrack: !!x.dishTrack, nextPackage: x.nextPackage, nextKey: x.nextKey || null, job: j ? j.job || j.op : null, transferOp: j ? j.op : null, queue: Object.entries(S.entry).filter(([oid, e]) => e.dev === RX && (!j || oid !== j.job) && O.op.get(oid) && !O.op.finished(O.op.get(oid))).map(([oid]) => oid), integrity: x.integrity, antenna: x.antenna, bulk: x.bulk || 'off', partial: Object.assign({}, x.partial), transfer: j && j.pkg !== null ? { package: j.pkg, key: j.key || null, gotMB: j.gotMB, sizeMB: j.sizeMB, rank: j.rank === undefined ? null : j.rank, bulk: !!j.bulk } : null }; },
+    receiver: () => { const x = S.rx; const tr = tripSetting(); const j = x.xfer; return { id: RX, mode: rxModeText(), temperatureC: rxTemp(), trip: tr.limit, tripEnabled: tr.enabled, tripSource: tr.src, inhibited: x.inhibited, cutout: x.cutout, ready: rxReady(), lock: x.lock, pointingDeg: x.point, rateMbit: x.rate, band: x.band, frontEnd: !!x.frontEnd, dishTrack: !!x.dishTrack, nextKey: x.nextKey || null, job: j ? j.job || j.op : null, transferOp: j ? j.op : null, queue: Object.entries(S.entry).filter(([oid, e]) => e.dev === RX && (!j || oid !== j.job) && O.op.get(oid) && !O.op.finished(O.op.get(oid))).map(([oid]) => oid), integrity: x.integrity, antenna: x.antenna, bulk: x.bulk || 'off', partial: Object.assign({}, x.partial), transfer: j && j.pkg !== null ? { package: j.pkg, key: j.key || null, gotMB: j.gotMB, sizeMB: j.sizeMB, rank: j.rank === undefined ? null : j.rank, bulk: !!j.bulk } : null }; },
     packages: () => O.records.list((r) => r.type === 'RX_PACKAGE').map((r) => ({ id: r.id, title: r.title, package: r.data.package, fraction: r.data.fraction, complete: r.data.complete, receivedMB: r.data.receivedMB, t: r.provenance.t, status: recordStatus(r.id) })),
   });
   O.docking = { state: () => { const d = JSON.parse(JSON.stringify(S.dock)); for (const p of Object.keys(PORT_LOCK)) { const v = lockOf(p); if (v) Object.assign(d.ports[p] = d.ports[p] || {}, { state: v.state, seal: v.seal, pressureKPa: v.pressureKPa, cycling: v.cycling }); } return d; } };
@@ -2755,6 +2763,7 @@ window.__halcyonFile = "84-ops-services.js";
     return true;
   }
   O.services = {
+    addRecord,
     addNetCtl,
     entryProven,
     netRead: (id, f) => netRead(id, f),

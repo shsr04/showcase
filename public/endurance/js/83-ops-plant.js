@@ -590,9 +590,10 @@ window.__halcyonFile = "83-ops-plant.js";
         const k = r.k;
         const sensorOk = def.sensorAlive ? def.sensorAlive() : alive();
         if (!sensorOk) { const last = S.samples[k]; return last ? Object.assign({}, last, { quality: 'stale' }) : ops.sample(null, id, 'none', -Infinity); }
-        let v = fn(), q = 'good', note;
-        if (v && typeof v === 'object' && '__v' in v) { q = v.q || 'good'; note = v.note; v = v.__v; }
-        const s = ops.sample(wrapVal(m, v), id, q, ops.clock.t, note);
+        let v = fn(), q = 'good', note, sampleT;
+        if (v && typeof v === 'object' && '__v' in v) { q = v.q || 'good'; note = v.note; sampleT = v.t; v = v.__v; }
+        // Note: an observation derived from another sensor carries that sample's own time (obs result field t).
+        const s = ops.sample(wrapVal(m, v), id, q, sampleT !== undefined ? sampleT : ops.clock.t, note);
         S.samples[k] = s;
         return s;
       },
@@ -3567,6 +3568,12 @@ window.__halcyonFile = "83-ops-plant.js";
     }
   }
   const RADMON = {};
+  // Note: a reading derived from a sensor inherits that sensor's value, time and quality (a dead or unpowered monitor is stale or none, never good).
+  function derivedFrom(sensorId, field) {
+    const d = ops.equip.get(sensorId), s = d && d.impl && d.impl.read ? d.impl.read(field) : null;
+    if (!s) return { __v: null, q: 'none', t: -Infinity, note: sensorId + ' unavailable' };
+    return { __v: s.v, q: s.quality, t: s.t, note: s.note };
+  }
 
   // ================================================================ PLAYER hazards and SHIP LOSS
   function compartmentAt(p) {
@@ -5555,7 +5562,7 @@ window.__halcyonFile = "83-ops-plant.js";
     addDev('rad.refuge.home_core', {
       label: 'Home Core refuge (Haven A)', code: 'RAD_REF', sector: 0, room: 'Home Core · Haven A', subsystem: 'radiation', host: 'ctl.lifesupport', docTerminal: 'doc.lifesupport',
       power: { bus: 's1', circuit: 'eclss', kW: 2, priority: 1 }, alive: () => REG.get('rad.refuge.home_core').load.powered(),
-      obs: { sealed: () => partSealed('bnd.home_core_portal'), dose_rate: () => S.radmon['rad.mon.core'].rate },
+      obs: { sealed: () => partSealed('bnd.home_core_portal'), dose_rate: () => derivedFrom('rad.mon.core', 'dose_rate') },
       settings: { mode: { get: () => S.refuge.mode, set: (v) => setRefuge(v) } },
     });
     registerHazards();

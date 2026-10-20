@@ -61,7 +61,7 @@ function broken(name, why) { console.error('MUTANT-ERROR ' + name + ': ' + (why 
 function unknown(name, known) { broken(name, 'unknown mutant "' + name + '"; known: ' + known.join(', ')); }
 // Note: shared name gate for scripts that run their own check body: `__list__` prints the names and exits 0, an unknown name exits 2, a known one returns.
 function checkName(name, known) {
-  if (name === LIST_NAME) { console.log('MUTANTS ' + JSON.stringify(known)); process.exit(0); }
+  if (name === LIST_NAME) { console.log('MUTANTS ' + JSON.stringify(known.filter(Boolean))); process.exit(0); }
   if (!known.includes(name)) unknown(name, known);
 }
 // Note: shared verdict for scripts that run their own check body: any failed property kills the mutant, none lets it survive.
@@ -78,7 +78,7 @@ function mutantArg(argv, flag) {
 // Note: single-mutant driver. fn() returns {failed: number of failed properties, detail}; an ERR_ASSERTION throw counts as a failed property; anything else (anchor, crash) is exit 2.
 async function runMutant(name, known, fn) {
   // Note: the name `__list__` prints the known names and exits 0 (guided-mutant-contract-check.cjs compares them with the manifest).
-  if (name === LIST_NAME) { console.log('MUTANTS ' + JSON.stringify(known)); process.exit(0); }
+  if (name === LIST_NAME) { console.log('MUTANTS ' + JSON.stringify(known.filter(Boolean))); process.exit(0); }
   if (!known.includes(name)) unknown(name, known);
   let r;
   try { r = await fn(); } catch (e) {

@@ -420,7 +420,7 @@ window.__halcyonFile = "86-ops-content.js";
 
   // ============================================================ MANUALS: operations (doc.ops)
   man({
-    id: 'OPS-LANG', rev: 8, title: 'Ops language reference', kind: 'language', terminal: 'doc.ops',
+    id: 'OPS-LANG', rev: 9, title: 'Ops language reference', kind: 'language', terminal: 'doc.ops',
     covers: { errors: ['R-REF-0001', 'R-IF-0002', 'R-CAP-0003'] },
     sections: [
       S(1, 'Source layout', `Ops is the station programming language. Everything the station's software decides is written in it: what a button does, queues and dispatch, sequencing, regulation, retries, recovery and software protections. A source holds one program and ends with END.
@@ -591,6 +591,7 @@ An event reaches only the bindings and ON triggers installed for its source. Eac
 Only an execution with the same operands counts as a repeat: two lifts may request at once, the same button pressed twice meets the policy. CANCEL ends the program, not the machinery: operations already issued continue.
 
 Stopping physical work always has its own path: a program bound to a stop control, or an automatic condition, which issues the equipment's own stop or cancel operation. Closing the editor, a WAIT timeout, saving new source or losing a terminal connection stops nothing. Software protections are editable; mechanical protections and physical limits keep acting as built.`),
+      S(15, 'Plans', `A saved program has a plan: the ordered list of operations it will issue, with its trigger and its arguments, taken from the saved text and the revisions it depends on. The plan names the program revision. It is not a record of what ran.\n\nA plan is resolved when it is triggered. AT and EVERY give a next start time. WHEN, EDGE, LEVEL and a binding give no time: the plan shows unknown, resolved when triggered. A value that is only known at run time stays unknown; the plan does not guess it. A saved plan is stale when the program or a dependency has a newer revision.`),
     ],
   });
 
@@ -1118,7 +1119,7 @@ mode needs the lifesupport capability (Life Support programming terminal). power
   });
 
   man({
-    id: 'RAD-REFUGE', rev: 5, title: 'Radiation environment and refuges', kind: 'service', terminal: 'doc.lifesupport', canonical: true,
+    id: 'RAD-REFUGE', rev: 6, title: 'Radiation environment and refuges', kind: 'service', terminal: 'doc.lifesupport', canonical: true,
     covers: { interfaces: ['RAD_MON@1', 'ENV_MON@1'] },
     legacy: { '1': 'operation', '2': 'controls', '3': 'before-starting' },
     sections: [
@@ -1132,7 +1133,7 @@ mode needs the lifesupport capability (Life Support programming terminal). power
       C('before-starting', 'Before starting', [
         { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
           ['Storm warning', 'The warning display at Ops, Alt Ops or the Flight Director console. At a programming terminal read env.solar_monitor.status.', 'No warning at your console: nothing tells you. The status "proton_event" starts the storm rule after 60 s.'],
-          ['Shield door', 'The door state of bnd.home_core_portal at the Flight Director console (RAD_REF).', 'A closed shield door blocks the way in until it is opened. Shelter does not seal when the door will not close (E-RAD-0803).'],
+          ['Shield door', 'The door state of bnd.home_core_portal at the Flight Director console (RAD_REF).', 'Shelter does not seal when the door will not close (E-RAD-0803). The door seals air and dose only. It is not a barrier: a closed door does not stop a person walking through the portal.'],
           ['Backup air unit', 'ECLSS-B (lss.eclss_b) supplied and in auto (ECLSS-SERVICE).', 'The Home Core air stays on its current unit when ECLSS-B cannot take it.'],
           ['Ring dose rate, for release only', 'The ring radiation monitor that release_refuge reads (RAD_MON).', 'Above the limit: release_refuge keeps the refuge sealed.'],
           ['Haven A provisions', 'The Haven A stores and check-in records, read at the Haven A records terminal. Each record shows the date of its last entry.', 'A record is not a present reading. Haven A is designed with independent air handling for 72 h, a water reserve, a sealed food reserve and dosimeter chargers; the quantities held now are in those records only.'],
@@ -1150,13 +1151,14 @@ mode needs the lifesupport capability (Life Support programming terminal). power
       C('procedure', 'Procedure', [
         { t: 'steps', items: [
           'Read the warning at Ops, Alt Ops or the Flight Director console.',
-          'Enter Haven A by the HOME CORE · HAVEN A portal on the ring deck of sector 1. If the shield door is already closed, open it first (Flight Director console, RAD_REF).',
+          'Enter Haven A by the HOME CORE · HAVEN A portal on the ring deck of sector 1. The portal is not blocked by the shield door state.',
           'At the Haven A shelter controls press HAVEN A · SHELTER, unless the storm rule has already run. Work shows shelter_refuge.',
-          'After the event, when the ring dose rate is safe, press HAVEN A · RELEASE. Work shows release_refuge.',
+          'After the event, when a good ring reading is below 100 uSv/h, press HAVEN A · RELEASE. Work shows release_refuge.',
         ] },
       ]),
       C('during-work', 'During work', [
-        { t: 'p', text: 'shelter_refuge sets the mode, waits 60 s and reads whether the refuge is sealed. Leaving the terminal is safe: the procedure and the refuge rules keep running. release_refuge does not unseal while the ring dose rate is above the limit, so a press during the event leaves the refuge sealed. A closed shield door blocks the way in until it is opened.' },
+        { t: 'p', text: 'shelter_refuge sets the mode, waits 60 s and reads whether the refuge is sealed. Leaving the terminal is safe: the procedure and the refuge rules keep running. release_refuge does not unseal while the ring dose rate is above the limit, so a press during the event leaves the refuge sealed.' },
+        { t: 'p', text: 'The refuge reads its dose rate from the sample of the ring radiation monitor. A reading that is unknown, stale or from a damaged monitor is not safe. The refuge then stays sealed. The criterion for release is a good ring dose rate below 100 uSv/h.' },
       ]),
       C('completion', 'Completion', [
         { t: 'list', items: [
@@ -1170,7 +1172,7 @@ mode needs the lifesupport capability (Life Support programming terminal). power
           ['Refuge not sealed (E-RAD-0803)', 'The state and supply of the shield door bnd.home_core_portal.', 'Clear the door or restore its supply, then press HAVEN A · SHELTER again.'],
           ['Monitor saturated (E-RAD-0802)', 'The reading sits at the detector upper range, 10 mSv/h.', 'The true dose rate may be higher. Stay in the refuge.'],
           ['Dose-rate alarm (E-RAD-0801)', 'The monitor of the volume you are in (RAD_MON); the monitor reads only what its detector responds to.', 'Go to Haven A and press HAVEN A · SHELTER.'],
-          ['RELEASE leaves the refuge sealed', 'The ring dose rate and the solar monitor status.', 'Wait until the ring rate is safe, then press HAVEN A · RELEASE again.'],
+          ['RELEASE leaves the refuge sealed', 'The ring dose rate (limit 100 uSv/h), its sample time and quality, and the solar monitor status. An unknown or stale reading counts as not safe.', 'Wait until a good ring reading is below 100 uSv/h, then press HAVEN A · RELEASE again.'],
         ] },
       ]),
       C('reference', 'Technical reference', [
@@ -1707,11 +1709,11 @@ Observations: port_a, port_b, hull_airlock (ENUM pressurised/vented/cycling/part
   });
 
   man({
-    id: 'DOCK-SERVICE', rev: 4, title: 'Spindle ports and hull access', kind: 'service', terminal: 'doc.docking',
+    id: 'DOCK-SERVICE', rev: 5, title: 'Spindle ports and hull access', kind: 'service', terminal: 'doc.docking',
     covers: { interfaces: ['DCK_CTL@1'] },
     sections: [
       S(1, 'Ports', `Despun spindle (−Y): hangar with the docked shuttle, four docking ports (A and B on the sequencer; C and D manual, capped), transfer collar synchronised with the ring, EVA base with suitports. Ring: HULL ACCESS · ROBOTS / CARGO airlock (hull_airlock) for robots and cargo only.`),
-      S(2, 'Sequences and missions', `Port sequences run on docking.sequencer (ctl.docking). Every cycle is logged with its requesting console. Missions send robots.hull_crawler_c out through the vented hull airlock: hull_survey_s6, hull_survey_s4 (lower hull sector 4), radiator_survey_b (radiator group B panels), spindle_survey. Vent the airlock first (cycle hull_airlock); the crawler opens and closes the outer hatch bnd.hull_door_6_outer as it passes, and the mission repressurises the airlock when it is back. A survey observes and reports; it does not repair.`),
+      S(2, 'Sequences and missions', `Port sequences run on docking.sequencer (ctl.docking). Every cycle is logged with its requesting console. Missions send robots.hull_crawler_c out through the vented hull airlock: hull_survey_s6, hull_survey_s4 (lower hull sector 4), radiator_survey_b (radiator group B panels), spindle_survey. Vent the airlock first (cycle hull_airlock); the crawler opens and closes the outer hatch bnd.hull_door_6_outer as it passes, and the mission repressurises the airlock when it is back. A survey observes and reports; it does not repair. A survey statement comes from a sensor reading only. Where the equipment has a damage reading, the record gives it. Where it has none, the record says condition not observed. It does not say undamaged, and it does not certify or seal anything.`),
       S(3, 'Port log', `The port log is held on store.ops_servers with a copy in store.havend. See the log record at Operations for the most recent entries.`),
       S(4, 'Airlock parts', `Each port and the hull airlock is a lock volume between two pressure-seated hatches: inner (cabin side) and outer (space or docking interface), a vent valve to space, an equalisation valve from the cabin and a depress pump that returns lock air to the cabin. The parts are separate BND_CTL / PUMP_CTL devices at the Life Support and docking terminals; their software interlocks (interlock_enabled, dp_limit) belong to each part (BND_CTL manual). The sequence checks itself: a hatch that closes without its seal, a vacuum hold that sees the pressure rise more than 1 kPa or a lock that cannot be matched to the cabin stops the cycle with the valves closed. A damaged outer seal leaks the lock to space; with the inner hatch closed the cabin keeps its pressure.`),
     ],
@@ -1719,11 +1721,11 @@ Observations: port_a, port_b, hull_airlock (ENUM pressurised/vented/cycling/part
 
   // ============================================================ MANUALS: operations (doc.ops) comms, flight, network, lifts
   ifMan('COM_RX', {
-    rev: 2,
+    rev: 3,
     title: 'Communications receiver interface', terminal: 'doc.ops', equipment: ['comms.receiver_b'], ops: ['receive'],
     purpose: `COM_RX is the interface of a comms receiver chain: antenna pointing, low-noise front-end, demodulator and the archive writer. receive() records one contact opportunity into an RX_STORE archive.`,
     operation: `The receiver powers its front-end about two minutes before the opportunity opens, locks to the carrier when geometry allows, and writes received frames to the destination as they arrive. The front-end dissipates heat into its cooling loop (receiver B: thermal loop B). If loop B outlet temperature passes the software trip on thermal.controller_b the receiver is inhibited; the fixed front-end cut-out acts at 58 degC and resets at 50 degC (THERM-SERVICE §7).\n\nWhat is recorded is what actually arrived. An interrupted reception leaves a partial record; nothing is filled in.`,
-    params: `receive · contact (OP<OPPORTUNITY>, required): the handle returned by COM_PLAN.next_window. Use the RESULT name from that step.\nreceive · destination (RX_STORE, required): archive record, e.g. records.incoming.\nband (ENUM S/X/Ka-1/Ka-2): receive band. Receiver B front-end rates S 0.016, X 0.1, Ka-1 0.25, Ka-2 0.6 Mbit/s, never above the relay link capacity; Ka bands need pointing within 0.2 deg. Relay A forward traffic uses Ka-2 in acknowledged 0.5 MB blocks: essential bundles (text, headers, reduced previews, at most 8 MB) take a few minutes; an interrupted package is stored as a partial and resumes from its last block on a later pass.\nbulk (ENUM off/after_essential, default off): optional full-resolution plates held at relay A. after_essential requests them only when no essential bundle is queued; an essential bundle queued meanwhile takes over at the next block boundary and the plate resumes later.\nmode (ENUM standby/warming/active/inhibited/cut-out/unpowered/damaged), link_rate, received: observations.\ntemperature, lock, pointing_error, ready: observations.`,
+    params: `receive · contact (OP<OPPORTUNITY>, required): the handle returned by COM_PLAN.next_window. Use the RESULT name from that step.\nreceive · destination (RX_STORE, required): archive record, e.g. records.incoming.\nband (ENUM S/X/Ka-1/Ka-2): receive band. Receiver B front-end rates S 0.016, X 0.1, Ka-1 0.25, Ka-2 0.6 Mbit/s, never above the relay link capacity; Ka bands need pointing within 0.2 deg. Relay A forward traffic uses Ka-2 in acknowledged 0.5 MB blocks; one transfer chunk is at most 8 MB, so a larger dataset arrives as several chunks; an interrupted offer is stored as a partial (the frames that arrived whole) and resumes from its last block on a later pass.\nbulk (ENUM off/after_essential, default off): optional full-resolution plates held at relay A. after_essential requests them only when no other offer is startable; an offer of a higher class queued meanwhile takes over at the next block boundary and the plate resumes later.\nmode (ENUM standby/warming/active/inhibited/cut-out/unpowered/damaged), link_rate, received: observations.\ntemperature, lock, pointing_error, ready: observations.`,
     example: `READ comms.receiver_b.temperature INTO rx_t\nREAD comms.receiver_b.ready INTO ready\n\n(see receive_next_package at the Comms programming terminal)`,
     prereq: `Opportunity open; antenna pointing available; receiver powered from power.bus.s1; front-end cooled by loop B (supply at baseline); archive writable.`,
     effects: `Front-end heat load of several kilowatts on loop B while receiving. Archive space used.`,
@@ -1809,7 +1811,7 @@ uplink (TEXT): the neighbour the node uses as its uplink (primary or the pre-cab
   });
 
   man({
-    id: 'COMMS-SERVICE', rev: 11, title: 'Communications chain service manual', kind: 'service', terminal: 'doc.ops', canonical: true,
+    id: 'COMMS-SERVICE', rev: 12, title: 'Communications chain service manual', kind: 'service', terminal: 'doc.ops', canonical: true,
     covers: { interfaces: ['COM_RX@1', 'COM_PLAN@1'], equipment: ['comms.receiver_b', 'comms.relay_a'] },
     legacy: { '1': 'background', '2': 'before-starting', '3': 'controls', '4': 'completion', '5': 'procedure.contact-windows', '6': 'during-work.relay-queue' },
     sections: [
@@ -1837,10 +1839,10 @@ uplink (TEXT): the neighbour the node uses as its uplink (primary or the pre-cab
         { t: 'h', n: 'programs', text: 'Programs and settings on ctl.comms' },
         { t: 'table', columns: ['Item', 'Trigger', 'Effect'], rows: [
           ['reception_sequence', 'the RECEIVE event of comms.receiver_b', 'Waits until the contact opens or is within 150 s of opening (warm_lead), switches the front-end on, tracks the relay with dish K1, transfers into the archive, then stands the dish and the front-end down.'],
-          ['relay_priority (rule)', 'while receiver B takes a package and relay A queues a more urgent one', 'Requests the more urgent package at the next block boundary (see Relay queue under During work).'],
+          ['relay_priority (rule)', 'while receiver B takes an offer and the front of the relay order is another offer', 'Requests the front offer at the next block boundary; the paused offer keeps its blocks (see Relay queue under During work).'],
           ['relay_housekeeping (rule every 30 min)', 'time', 'Reads the relay range and the next opening and logs them; commands nothing.'],
           ['band (COM_RX setting)', 'set in a program', 'S, X, Ka-1 or Ka-2, default Ka-2. Relay A forward traffic uses Ka-2.'],
-          ['bulk (COM_RX setting)', 'set in a program', 'off (default) or after_essential: optional bulk blocks held at relay A are requested only when no essential package is queued.'],
+          ['bulk (COM_RX setting)', 'set in a program', 'off (default) or after_essential: offers of class bulk held at relay A are requested only when no other offer is startable.'],
         ] },
       ]),
       C('procedure', 'Procedure', [
@@ -1862,7 +1864,7 @@ uplink (TEXT): the neighbour the node uses as its uplink (primary or the pre-cab
         { t: 'h', n: 'partial', text: 'Continue a partial package' },
         { t: 'steps', items: [
           'In records.incoming open the record whose title begins [partial N %]; it states the received and the total size.',
-          'At the next contact press RECEIVE · NEXT CONTACT again. The reception starts with the most urgent queued package; a package cut short resumes from its last acknowledged 0.5 MB block when it is taken again, and the work detail notes resuming package N.',
+          'At the next contact press RECEIVE · NEXT CONTACT again. The reception starts with the front of the relay order (Relay queue); a package cut short resumes from its last acknowledged 0.5 MB block when it is taken again, and the work detail notes resuming package N.',
           'Repeat until the record has no [partial] prefix.',
         ] },
       ]),
@@ -1870,13 +1872,20 @@ uplink (TEXT): the neighbour the node uses as its uplink (primary or the pre-cab
         { t: 'list', items: [
           'Handle: forecast, open, then closed (or unreachable when a manoeuvre removes the contact).',
           'Receiver mode: standby, warming (120 s warm-up; the program starts it 150 s before the opening), then active. The work detail then reports signal lock and transferring.',
-          'Rate: the Ka-2 front-end of receiver B gives at most 0.6 Mbit/s (S 0.016, X 0.1, Ka-1 0.25), never above the relay link capacity: about 13 s per MB. An essential bundle (up to 8 MB) takes about 2 min or more, a 12.6 MB bulk plate about 3 min or more; noise above 40 degC, pointing error and damage slow it. Relay A sends 0.5 MB blocks and the receiver acknowledges each.',
+          'Rate: the Ka-2 front-end of receiver B gives at most 0.6 Mbit/s (S 0.016, X 0.1, Ka-1 0.25), never above the relay link capacity: about 13 s per MB. A chunk of 8 MB takes about 2 min or more; a dataset larger than one chunk is sent as several chunks; noise above 40 degC, pointing error and damage slow it. Relay A sends 0.5 MB blocks and the receiver acknowledges each.',
           'Where to look: the work detail at the Comms programming terminal, and mode, lock, link_rate and received of comms.receiver_b.',
           'Leaving the terminal is safe: the reception runs on ctl.comms.',
           'There is no stop control for a reception. It ends when the package is complete, when the contact closes or when a fault stops it; whatever arrived is stored.',
         ] },
-        { t: 'h', n: 'relay-queue', text: 'Relay queue and priority' },
-        { t: 'p', text: 'Relay A sends by priority: time-critical index blocks first, then essential bundles, then optional bulk plates, and those only when receiver B requests them (COM_RX bulk). Priority changes take effect at block boundaries: the relay_priority rule requests a more urgent package, the receiver changes over at the next 0.5 MB block and the paused package keeps its acknowledged blocks. The queue contents are read at run time (RX_DRV relay_top and relay_top_rank), not listed here.' },
+        { t: 'h', n: 'relay-queue', text: 'Relay queue' },
+        { t: 'p', text: 'Relay A orders its offers by four keys. The class and the deadline come from the offer itself. No name or number of a package is ranked.' },
+        { t: 'table', columns: ['Key', 'Rule'], rows: [
+          ['Class', 'safety, then deadline-bound, then routine, then bulk. Bulk offers are sent only when receiver B requests them (COM_RX bulk).'],
+          ['Deadline', 'The earliest deadline first; an offer with a deadline comes before one without. A missed deadline is recorded on the offer. Its class stays and it stays queued.'],
+          ['Partial', 'An offer already part received comes before one not started. It resumes from its last acknowledged block; the frames that arrived are kept.'],
+          ['Creation', 'The earlier offer first; the offer id breaks a tie.'],
+        ] },
+        { t: 'p', text: 'A transfer chunk is at most 8 MB per offer. The limit is configurable data, not a fixed rule. A larger dataset is several chunks. The receiver acknowledges every 0.5 MB block. The relay_priority rule requests the front offer; the receiver changes over at the next block boundary. An offer whose next chunk does not fit the archive waits, with its reason. The order is read at run time (RX_DRV relay_top and package_rank), not listed here.' },
       ]),
       C('completion', 'Completion', [
         { t: 'list', items: [
@@ -2113,11 +2122,12 @@ Standing next to a control therefore never lets you issue what the subsystem ter
   });
 
   man({
-    id: 'RECORDS', rev: 2, title: 'Record stores and replication', kind: 'service', terminal: 'doc.ops',
+    id: 'RECORDS', rev: 3, title: 'Record stores and replication', kind: 'service', terminal: 'doc.ops',
     covers: {},
     sections: [
       S(1, 'Stores', `store.datahall_a   Home Core data hall A\nstore.ops_servers  Operations Centre servers\nstore.havend       Haven D data hall\nstore.observatory  Observatory plate and log store\nstore.medical      Medical Centre records\nstore.labs         Science Wing lab store\nstore.haven_a      Haven A shelter store`, true),
       S(2, 'Replication', `Ops servers copy new records to data hall A (after 5 min) and Haven D (after 15 min); data hall A and Haven D mirror each other. The observatory, medical and lab stores copy new records to data hall A in the weekly archive run (Sundays 03:00; the last completed run was D206). Haven A keeps its shelter log locally.\n\nRecords marked restricted by their author are excluded from replication. From D199 several notebooks, logs and plate sets were marked restricted; they exist only in the store where they were written. Panel logs (room bookings, check-in boards) are local to their panel store.\n\nREC_STORE.copy_record copies a record from a store that holds it to another store (Sector Computers terminal). A record whose every copy is lost cannot be recovered by any command.`),
+      S(3, 'Provenance and copy states', `Every record carries these fields: producer (who made it), produced (when and with what clock uncertainty), received (when this store took it), holders (the stores that hold a copy), claims (what the record says about itself, not verified), revision and receipts. A copy keeps the produced time and the content identity of the original. Receiving or copying does not change them.\n\nA copy is in one of these states. Received: complete and verified. Partial: part of the data arrived; the rest can be taken at a later contact. Absent at source: the producer no longer holds it, so no later contact brings it. Corrupt: the data arrived and failed verification. Lost copy: a holder was lost; the record stays available while another holder remains. The states are different. A partial copy is not corrupt, and a lost copy is not an absent source.`),
     ],
   });
 
@@ -3058,111 +3068,15 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
       },
     ],
   };
+  O.audit.register('events', { list: () => content.scenario.events, required: ['id', 'kind'] });
 
   // ============================================================ COMMS PACKAGES
-  // Note: titles name the frames a package carries; SERVICES prefixes "[partial NN %]" only when a transfer was interrupted.
-  const PACKAGES = [
-    {
-      title: 'RX · relay A forward · frames 1, 2, 5 of 11',
-      sizeMB: 41.6,
-      body: P([
-        'ROUTING   buoy gateway G-2 → relay A forward · block 7F-0412',
-        'ORIGIN    endpoint 7F (not in ship registry)',
-        'FRAMES    1, 2, 5 of 11 received · 3, 4 missing at relay',
-        'FORMAT    Endurance science archive frame, revision 6',
-        '',
-        'FRAME 1   index header',
-        '  set name        CALLIOPE-3 / THALIA LIMB SERIES',
-        '  requested by    P. IONESCU · request R-0931 · D203 22:40',
-        '  delivery        by relay, on schedule',
-        '',
-        'FRAME 2   plate list (excerpt)',
-        '  TL-118  Thalia south limb   exposure 40 s   D204',
-        '  TL-119  Thalia south limb   exposure 40 s   D205',
-        '  TL-120  Thalia south limb   exposure 40 s   D209',
-        '',
-        'FRAME 5   operator note (text, truncated at relay)',
-        '  "…same position on all three plates. It is not on our side of the',
-        '  optics. Asked Julien to hold the next window for the full set and',
-        '  to keep the relay forward open. If this arrives after we',
-      ]),
-    },
-    {
-      title: 'RX · relay A forward · frames 3, 4, 6 of 11',
-      sizeMB: 58.2,
-      body: P([
-        'ROUTING   buoy gateway G-2 → relay A forward · block 7F-0413',
-        'ORIGIN    endpoint 7F (not in ship registry)',
-        'FRAMES    3, 4, 6 of 11 received',
-        '',
-        'FRAME 3   plate TL-120, reduced',
-        '  target   Thalia south limb, 1.8 px above terminator',
-        '  source   point, unresolved, steady over 40 s',
-        '  spectrum narrow emission at 1.42 GHz band edge, not thermal',
-        '',
-        'FRAME 4   relay A housekeeping',
-        '  forward queue   3 blocks held for Endurance since D210 03:10',
-        '  retries         Endurance receiver B did not acknowledge',
-        '',
-        'FRAME 6   crew message header only (body not in this set)',
-        '  from     A. OKAFOR',
-        '  to       ALL HANDS · copy Haven D',
-        '  subject  "Tonight, briefing room. Bring the children."',
-        '  sent     D209 20:12',
-      ]),
-    },
-    {
-      title: 'RX · relay A forward · frames 7, 8 of 11',
-      sizeMB: 37.9,
-      body: P([
-        'ROUTING   buoy gateway G-2 → relay A forward · block 7F-0414',
-        'ORIGIN    endpoint 7F (not in ship registry)',
-        'FRAMES    7, 8 of 11 received · 9 corrupt (CRC)',
-        '',
-        'FRAME 7   docking port log extract',
-        '  port B   cycle requested   D210 03:02   by ctl.docking (local)',
-        '  port B   inner hatch open  D210 03:05',
-        '  port B   outer hatch       no record',
-        '',
-        'FRAME 8   dosimetry summary, Haven A badges',
-        '  badges read           26 of 26 adult',
-        '  last read             D210 02:58',
-        '  dose since D209 18:00 within normal range',
-        '',
-        'FRAME 9   unreadable',
-      ]),
-    },
-    {
-      title: 'RX · relay A forward · frames 10, 11 of 11',
-      sizeMB: 22.4,
-      body: P([
-        'ROUTING   buoy gateway G-2 → relay A forward · block 7F-0415',
-        'ORIGIN    endpoint 7F (not in ship registry)',
-        'FRAMES    10, 11 of 11 received · 9 still missing',
-        '',
-        'FRAME 10  schedule (text)',
-        '  window     every relay pass while geometry permits',
-        '  listen     receiver B, band Ka-2',
-        '  reply      not requested',
-        '',
-        'FRAME 11  closing block',
-        '  "Frame 9 will be repeated."',
-        '  signature field present · signature key not in ship keyring',
-      ]),
-    },
-  ];
-  // Note: after the authored set, later contacts carry only the relay carrier and a repeat index; content never invents a completed story.
-  content.packageFor = (n) => {
-    const i = Math.max(0, Math.floor(n || 0));
-    if (i < PACKAGES.length) return Object.assign({ index: i }, PACKAGES[i]);
-    return { index: i, title: 'RX · relay A forward · carrier and index only', sizeMB: 0.4, body: P(['ROUTING   relay A forward', 'ORIGIN    endpoint 7F (not in ship registry)', 'FRAMES    none queued · index repeats block 7F-0415', 'NOTE      frame 9 repeat not present in this pass']) };
-  };
-  content.packageCount = PACKAGES.length;
+  // Note: the relay forward packages are seeded datasets of 94a-ops-source.js (O.sources); content holds no package data and no packageFor.
 
   // ============================================================ OBSERVATION TEXTS
   // Note: targets per FLIGHT: calliope_day, calliope_night, aurora, rings, thalia, relay_a, deep_field, solar_corona (+ ring_s4, debris); ctx = {t, instrument, durationS, quality 0..1, pointingDeg, snr, orbitPhaseDeg, inEclipse}.
   const OBS = {
-    thalia: (c) => ({ title: 'Thalia · visible and near-IR', body: P(['Disk resolved, ' + c.phase + '. Cratered highlands; dark smooth plain across the southern hemisphere.', 'South limb: ' + (c.q > 0.55 ? 'faint point source 1.8 px above the terminator, steady over the exposure. Position agrees with plate TL-120 (D209) within 0.3 px. Not present on the calibration star frames taken before and after.' : c.q > 0.3 ? 'possible point source near the terminator, at the noise limit. Position uncertain by several pixels.' : 'nothing above noise at this exposure and pointing error.'), c.foot]) }),
+    // Note: modelled targets (85-ops-flight.js target models) have no authored sentence; their record text is generated from typed measurements.
     calliope_day: (c) => ({ title: 'Calliope-3 · day side survey strip', body: P(['Cloud bands at 20–35° N; a storm cell over the western ocean about 900 km across.', 'Sea glint 12° off the subsolar point. Island arc along the equator, no change against archive plates.', c.q > 0.5 ? 'Ocean colour: chlorophyll-like absorption band along the eastern shelf, stronger than the D180 archive plate.' : 'Colour channels saturated by glint; no ocean colour retrieval.', c.foot]) }),
     calliope_night: (c) => ({ title: 'Calliope-3 · night side', body: P(['Lightning flicker in the western storm cell, 3–6 flashes per second.', c.q > 0.5 ? 'Bioluminescent patches along the eastern shelf, pulsing with a period of about 40 min. Pattern matches the D196 lab note (N. Petrova).' : 'Faint diffuse glow along the eastern shelf; period not resolved in this exposure.', c.foot]) }),
     aurora: (c) => ({ title: 'Calliope-3 · auroral oval', body: P(['Auroral oval visible over the south pole, green-dominated.', c.q > 0.5 ? 'Substorm brightening in the midnight sector during the exposure.' : 'Oval structure not resolved.', c.foot]) }),
@@ -3233,7 +3147,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
   const ONE = (store, t) => [{ store, t }];
   const pad = (x, n) => String(x).padEnd(n);
   rec({
-    id: 'records.crew.roster', type: 'ROSTER', title: 'Crew roster · Endurance', category: 'roster', evidence: false,
+    id: 'records.crew.roster', type: 'ROSTER', title: 'Crew roster · Endurance', category: 'roster',
     location: 'Home Core · Haven A', readAt: ['info.haven', 'info.medical', 'term.ops.main', 'term.ops.alt'],
     provenance: { source: 'ship personnel register', t: at(201, 9, 0), note: 'Last edit D201 (cabin change, U. Kimura). Register does not record presence.' },
     copies: ALL_STORES(at(201, 9, 0)),
@@ -3243,35 +3157,35 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
   // ------------------------------------------------------------ schedules (still running, still naming absent crew)
   const sectionNames = (k) => content.CREW.filter((c) => c.section === k).map((c) => c.short).join(', ');
   rec({
-    id: 'records.schedule.ops_watch', type: 'SCHEDULE', title: 'Operations watch schedule · rotation R-7', category: 'schedule', evidence: false,
+    id: 'records.schedule.ops_watch', type: 'SCHEDULE', title: 'Operations watch schedule · rotation R-7', category: 'schedule',
     location: 'Operations Centre · OPERATIONS', readAt: ['term.ops.main', 'term.ops.alt', 'info.haven'],
     provenance: { source: 'ctl.ops watch planner', t: at(200, 12, 0), note: 'Rotation R-7 generated D200; repeats every 5 days until replaced.' },
     copies: OPSR(at(200, 12, 0)),
     data: { rotation: [1, 2, 3, 4, 5].map((k) => ({ section: k, members: sectionNames(k) })), text: ['WATCH ROTATION R-7 · three watches per ship day · two on console, others on call', '', 'WATCH  06:00–14:00  14:00–22:00  22:00–06:00', 'day 1  S1           S2           S3', 'day 2  S4           S5           S1', 'day 3  S2           S3           S4', 'day 4  S5           S1           S2', 'day 5  S3           S4           S5', '', ...[1, 2, 3, 4, 5].map((k) => 'S' + k + '  ' + sectionNames(k)), '', 'Rotation day 1 = D200. The planner continues the rotation until a new one is issued.', 'Handover acknowledgements since D210 06:00: none.'].join('\n') },
   });
   rec({
-    id: 'records.schedule.briefing_room', type: 'SCHEDULE', title: 'BRIEFING room bookings', category: 'schedule', evidence: true,
+    id: 'records.schedule.briefing_room', type: 'SCHEDULE', title: 'BRIEFING room bookings', category: 'schedule',
     location: 'Operations Centre · BRIEFING', readAt: ['term.ops.main', 'term.ops.alt'],
     provenance: { source: 'Ops Centre room booking panel', t: at(209, 20, 14), note: 'Booking panel log.' },
     copies: ONE('store.ops_servers', at(209, 20, 14)),
     data: { text: ['BRIEFING · BOOKINGS', '', 'D207 09:00–10:00  weekly ops review          M. Lindqvist', 'D208 15:00–16:30  R-0931 plate review        P. Ionescu', 'D209 11:00–11:30  port B log review         W. Hale', 'D209 21:00–23:00  ALL HANDS                 A. Okafor   booked D209 20:14', 'D210 09:00–10:00  weekly ops review          M. Lindqvist   (recurring)', 'D217 09:00–10:00  weekly ops review          M. Lindqvist   (recurring)'].join('\n') },
   });
   rec({
-    id: 'records.schedule.medical_checks', type: 'SCHEDULE', title: '28-day medical check calendar', category: 'schedule', evidence: false,
+    id: 'records.schedule.medical_checks', type: 'SCHEDULE', title: '28-day medical check calendar', category: 'schedule',
     location: 'Home Core · Medical Centre', readAt: ['info.medical'],
     provenance: { source: 'clinic scheduler', t: at(199, 8, 30), note: 'Hearing screening added D199.' },
     copies: ONE('store.medical', at(199, 8, 30)),
     data: { text: ['28-DAY CHECKS · DUE LIST (scheduler view)', '', 'Checks are due 28 days after the last recorded examination.', 'Due dates on or before today are shown as OVERDUE by the scheduler.', '', 'D214  R. Tanaka · C. Duval · Q. Laurent', 'D215  A. Okafor · S. Obi (paediatric)', 'D216  N. Petrova · H. Kowalski', 'D218  M. Lindqvist · G. Rossi · A. Silva (paediatric)', 'D220  J. Moreau · Y. Chen · U. Kimura', 'D222  remaining crew per record', '', 'Added D199: hearing screening (audiogram, 125–8000 Hz) at every check.'].join('\n') },
   });
   rec({
-    id: 'records.schedule.learning_room', type: 'SCHEDULE', title: 'Learning room timetable', category: 'schedule', evidence: false,
+    id: 'records.schedule.learning_room', type: 'SCHEDULE', title: 'Learning room timetable', category: 'schedule',
     location: 'Home Core · learning room', readAt: ['info.haven'],
     provenance: { source: 'learning room panel', t: at(198, 17, 0), note: 'Posted by U. Kimura.' },
     copies: ONE('store.haven_a', at(198, 17, 0)),
     data: { text: ['LEARNING ROOM · WEEK PLAN (repeats)', '', '08:30  maths               Ana, Rune         U. Kimura', '08:30  reading             Mira, Sola        C. Duval', '10:00  garden science      all               D. Mensah (Wednesdays in the garden)', '11:00  orbital mechanics   Rune              H. Kowalski', '13:30  art · music         all               U. Kimura', '15:00  free study / library', '', 'Friday: Rune presents his Thalia project at the observatory.'].join('\n') },
   });
   rec({
-    id: 'records.schedule.galley', type: 'SCHEDULE', title: 'Galley rota and meal times', category: 'schedule', evidence: false,
+    id: 'records.schedule.galley', type: 'SCHEDULE', title: 'Galley rota and meal times', category: 'schedule',
     location: 'Crew Commons · GALLEY', readAt: ['info.haven'],
     provenance: { source: 'galley panel', t: at(205, 7, 0), note: 'Rota week 30.' },
     copies: ONE('store.haven_a', at(205, 7, 0)),
@@ -3280,7 +3194,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
 
   // ------------------------------------------------------------ logs
   rec({
-    id: 'records.log.ops_watch', type: 'LOG', title: 'Operations watch log (last entries)', category: 'log', evidence: true,
+    id: 'records.log.ops_watch', type: 'LOG', title: 'Operations watch log (last entries)', category: 'log',
     location: 'Operations Centre · OPERATIONS', readAt: ['term.ops.main', 'term.ops.alt'],
     provenance: { source: 'Ops main console watch log', t: at(210, 2, 10), note: 'No entries after D210 02:10.' },
     copies: OPSR(at(210, 2, 10)),
@@ -3297,14 +3211,14 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
     ].join('\n') },
   });
   rec({
-    id: 'records.log.haven_a_checkin', type: 'LOG', title: 'Haven A check-in board', category: 'log', evidence: true,
+    id: 'records.log.haven_a_checkin', type: 'LOG', title: 'Haven A check-in board', category: 'log',
     location: 'Home Core · Haven A (shelter commons)', readAt: ['info.haven'],
     provenance: { source: 'Haven A check-in board', t: at(209, 23, 50), note: 'Board state as last written.' },
     copies: ONE('store.haven_a', at(209, 23, 50)),
     data: { text: ['HAVEN A · CHECK-IN', '', 'D209 23:41  30 / 30 checked in', ...content.CREW.map((c) => '  ' + pad(c.short, 14) + 'IN   D209 ' + ['23:04', '23:07', '23:12', '23:15', '23:18', '23:21', '23:24', '23:28', '23:31', '23:33', '23:36', '23:38', '23:41'][content.CREW.indexOf(c) % 13]), '', 'Check-out entries: none.', 'Dosimeter chargers: 26 badges docked D210 02:58, removed D210 03:00.'].join('\n') },
   });
   rec({
-    id: 'records.log.docking_ports', type: 'LOG', title: 'Docking port log (spindle)', category: 'log', evidence: true,
+    id: 'records.log.docking_ports', type: 'LOG', title: 'Docking port log (spindle)', category: 'log',
     location: 'Hull Access', readAt: ['term.ops.main', 'term.ops.alt'],
     provenance: { source: 'docking.sequencer', t: at(210, 3, 6), note: 'Sequencer event log.' },
     copies: OPSR(at(210, 3, 6)),
@@ -3322,7 +3236,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
     ].join('\n') },
   });
   rec({
-    id: 'records.log.comms_rx', type: 'LOG', title: 'Comms reception log · relay A forward', category: 'comms', evidence: true,
+    id: 'records.log.comms_rx', type: 'LOG', title: 'Comms reception log · relay A forward', category: 'comms',
     location: 'Operations Centre · COMMS', readAt: ['term.ops.main', 'term.ops.alt'],
     provenance: { source: 'ctl.comms reception log', t: at(210, 3, 8), note: 'Marked restricted by J. Moreau D208; not replicated.' },
     copies: ONE('store.ops_servers', at(210, 3, 8)),
@@ -3339,7 +3253,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
   });
   // Note: G-2 deployment record; ordinary replication from the Ops servers (RECORDS §2), written long before the restricted period.
   rec({
-    id: 'records.log.buoy_g2_deploy', type: 'LOG', title: 'Deployment record · buoy gateway G-2 (entry probe EP-4)', category: 'comms', evidence: false,
+    id: 'records.log.buoy_g2_deploy', type: 'LOG', title: 'Deployment record · buoy gateway G-2 (entry probe EP-4)', category: 'comms',
     location: 'Operations Centre · COMMS', readAt: ['term.ops.main', 'term.ops.alt', 'info.labs'],
     provenance: { source: 'ctl.comms endpoint registry (commissioning entry)', t: at(150, 6, 30), note: 'Written at commissioning; replicated to data hall A and Haven D.' },
     copies: [{ store: 'store.ops_servers', t: at(150, 6, 30) }, { store: 'store.datahall_a', t: at(150, 6, 35) }, { store: 'store.havend', t: at(150, 6, 45) }],
@@ -3357,7 +3271,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
     ].join('\n') },
   });
   rec({
-    id: 'records.log.maintenance', type: 'LOG', title: 'Maintenance work orders (extract)', category: 'log', evidence: false,
+    id: 'records.log.maintenance', type: 'LOG', title: 'Maintenance work orders (extract)', category: 'log',
     location: 'Fabrication Hall', readAt: ['term.ops.main', 'term.ops.alt'],
     provenance: { source: 'maintenance planner', t: at(206, 16, 0), note: '' },
     copies: REPL(at(206, 16, 0)),
@@ -3372,7 +3286,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
   });
   // Note: in-world evidence of the common-mode risk: the dated waiver that let both loop B links share one conduit.
   rec({
-    id: 'records.design.dw_0317_04', type: 'DESIGN_WAIVER', title: 'Design waiver DW-0317-04 · loop B control link separation', category: 'design', evidence: false,
+    id: 'records.design.dw_0317_04', type: 'DESIGN_WAIVER', title: 'Design waiver DW-0317-04 · loop B control link separation', category: 'design',
     location: 'Machine Hall 1 · engineering office', readAt: ['term.ops.main', 'term.ops.alt', 'doc.thermal'],
     provenance: { source: 'engineering change register (WO-3317 package)', t: at(137, 15, 40), note: 'Approved before the D138 retrofit start; not revisited since.' },
     copies: REPL(at(137, 15, 40)),
@@ -3392,14 +3306,14 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
     ].join('\n') },
   });
   rec({
-    id: 'records.log.eclss_daily', type: 'LOG', title: 'ECLSS daily check log', category: 'log', evidence: false,
+    id: 'records.log.eclss_daily', type: 'LOG', title: 'ECLSS daily check log', category: 'log',
     location: 'ECLSS-A · Air Revitalization', readAt: ['term.ops.main', 'term.ops.alt'],
     provenance: { source: 'ctl.lifesupport eclss_daily_check', t: at(213, 6, 30), note: 'Automated check runs daily; sign-off field is manual.' },
     copies: REPL(at(213, 6, 30)),
     data: { text: ['D208 06:30  O2 24.1 %  CO2 0.31 kPa  RH 43 %  pass   signed L. Castillo', 'D209 06:30  O2 24.0 %  CO2 0.30 kPa  RH 42 %  pass   signed L. Castillo', 'D210 06:30  O2 24.1 %  CO2 0.27 kPa  RH 41 %  pass   sign-off pending (duty: L. Castillo)', 'D211 06:30  O2 24.2 %  CO2 0.24 kPa  RH 41 %  pass   sign-off pending (duty: L. Castillo)', 'D212 06:30  O2 24.2 %  CO2 0.21 kPa  RH 40 %  pass   sign-off pending (duty: L. Castillo)', 'D213 06:30  O2 24.3 %  CO2 0.20 kPa  RH 40 %  pass   sign-off pending (duty: L. Castillo)', '', 'Note (automated): CO2 trend below crew-occupied baseline since D210.'].join('\n') },
   });
   rec({
-    id: 'records.log.stores_audit', type: 'LOG', title: 'Spares vault audit D172', category: 'log', evidence: false,
+    id: 'records.log.stores_audit', type: 'LOG', title: 'Spares vault audit D172', category: 'log',
     location: 'Spares Vault · Deck −2', readAt: ['term.stores', 'term.stores.vault'],
     provenance: { source: 'stores audit (O. Walsh)', t: at(172, 15, 0), note: 'Manual count.' },
     copies: REPL(at(172, 15, 0)),
@@ -3408,35 +3322,35 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
 
   // ------------------------------------------------------------ messages
   rec({
-    id: 'records.msg.okafor_all_hands', type: 'MESSAGE', title: 'Message · A. Okafor to all hands, D209 20:12', category: 'message', evidence: true,
+    id: 'records.msg.okafor_all_hands', type: 'MESSAGE', title: 'Message · A. Okafor to all hands, D209 20:12', category: 'message',
     location: 'Operations Centre', readAt: ['term.ops.main', 'term.ops.alt', 'info.haven'],
     provenance: { source: 'ship messaging', t: at(209, 20, 12), note: 'Header retained; body sent with retention "none".' },
     copies: OPSR(at(209, 20, 12)),
     data: { text: ['FROM     A. OKAFOR', 'TO       ALL HANDS · copy Haven D', 'SUBJECT  Tonight, briefing room. Bring the children.', 'SENT     D209 20:12', '', 'BODY     not retained (sender set retention: none)'].join('\n') },
   });
   rec({
-    id: 'records.msg.moreau_ionescu', type: 'MESSAGE', title: 'Message · J. Moreau to P. Ionescu, D208 13:25', category: 'message', evidence: true,
+    id: 'records.msg.moreau_ionescu', type: 'MESSAGE', title: 'Message · J. Moreau to P. Ionescu, D208 13:25', category: 'message',
     location: 'Science Wing · SCIENCE OFFICES', readAt: ['info.labs'],
     provenance: { source: 'ship messaging', t: at(208, 13, 25), note: 'Marked restricted by sender.' },
     copies: ONE('store.labs', at(208, 13, 25)),
     data: { text: ['FROM     J. MOREAU', 'TO       P. IONESCU', 'SUBJECT  7F blocks', '', 'Petra — moved all 7F blocks to the lab store and cleared them from incoming. They are in our own archive frame format, rev 6, same as your plate sets. Your request number is in the index header of one of them. I have not sent anything with that number over the relay. Can we look together before the review? Not on the Ops servers please.', '— J.'].join('\n') },
   });
   rec({
-    id: 'records.msg.kimura_parents', type: 'MESSAGE', title: 'Message · U. Kimura to parents, D207 16:40', category: 'message', evidence: false,
+    id: 'records.msg.kimura_parents', type: 'MESSAGE', title: 'Message · U. Kimura to parents, D207 16:40', category: 'message',
     location: 'Home Core · learning room', readAt: ['info.haven'],
     provenance: { source: 'ship messaging', t: at(207, 16, 40), note: '' },
     copies: ONE('store.haven_a', at(207, 16, 40)),
     data: { text: ['FROM     U. KIMURA', 'TO       Okafor/Obi, Haddad/Farouk, Ribeiro/Silva, Sørensen/Eriksen', 'SUBJECT  sleep', '', 'Mira and Sola both told me today they were woken by "the humming" again, at the same time as last week. Ana says she hears nothing. Rune has started timing it and says it comes every forty minutes. I have asked Samir to include the children in the hearing screening. Please keep a note if yours wake.'].join('\n') },
   });
   rec({
-    id: 'records.msg.brandt_haddad', type: 'MESSAGE', title: 'Message · E. Brandt to S. Haddad, D199 18:05', category: 'message', evidence: false,
+    id: 'records.msg.brandt_haddad', type: 'MESSAGE', title: 'Message · E. Brandt to S. Haddad, D199 18:05', category: 'message',
     location: 'Home Core · Medical Centre', readAt: ['info.medical'],
     provenance: { source: 'ship messaging', t: at(199, 18, 5), note: '' },
     copies: ONE('store.medical', at(199, 18, 5)),
     data: { text: ['FROM     E. BRANDT', 'TO       S. HADDAD', 'SUBJECT  acoustic survey WO-3361', '', 'Accelerometers on the core bulkheads and in Haven A for two nights. Nothing below 200 Hz above the usual pump and spin lines at the times people logged. If there is a tone it is not in the structure. Microphones in two cabins also flat. Sorry.'].join('\n') },
   });
   rec({
-    id: 'records.msg.rune_project', type: 'MESSAGE', title: 'Note · R. Eriksen, Thalia project draft', category: 'message', evidence: false,
+    id: 'records.msg.rune_project', type: 'MESSAGE', title: 'Note · R. Eriksen, Thalia project draft', category: 'message',
     location: 'Home Core · learning room', readAt: ['info.haven'],
     provenance: { source: 'learning room tablet', t: at(208, 21, 30), note: 'Draft, not submitted.' },
     copies: ONE('store.haven_a', at(208, 21, 30)),
@@ -3460,14 +3374,14 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
     ['R. Eriksen', 196, 'paediatric · height 165 cm · audiogram (D206): normal'],
   ];
   rec({
-    id: 'records.medical.checks', type: 'MED_REC', title: 'Medical records · last recorded examinations', category: 'medical', evidence: true,
+    id: 'records.medical.checks', type: 'MED_REC', title: 'Medical records · last recorded examinations', category: 'medical',
     location: 'Home Core · Medical Centre', readAt: ['info.medical'],
     provenance: { source: 'clinic record system', t: at(208, 17, 0), note: 'Values are as recorded at each examination; no examination has been recorded since D208. Marked restricted D205 (S. Haddad).' },
     copies: ONE('store.medical', at(208, 17, 0)),
     data: { text: ['LAST RECORDED EXAMINATION PER PERSON (extract)', 'Each line: name · date of examination · recorded values. Values are historical.', '', ...MED.map(([n, d, v]) => pad(n, 14) + 'D' + d + '  ' + v), '', 'Other crew: last examinations D186–D208, no findings recorded.', 'Audiogram summary (clinic, S. Haddad, D208): 125 Hz notch in 9 of 24 screened, including 2 of 4 children. Not consistent with noise exposure. Referred to nobody (no audiologist aboard).'].join('\n') },
   });
   rec({
-    id: 'records.medical.haddad_notes', type: 'MED_REC', title: 'Clinical notes · S. Haddad, D199–D209', category: 'medical', evidence: true,
+    id: 'records.medical.haddad_notes', type: 'MED_REC', title: 'Clinical notes · S. Haddad, D199–D209', category: 'medical',
     location: 'Home Core · Medical Centre', readAt: ['info.medical'],
     provenance: { source: 'clinic notes (S. Haddad)', t: at(209, 19, 40), note: 'Marked restricted by S. Haddad D202; not replicated.' },
     copies: ONE('store.medical', at(209, 19, 40)),
@@ -3483,7 +3397,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
 
   // ------------------------------------------------------------ lab notebooks
   rec({
-    id: 'records.lab.chen_sr44', type: 'LAB_NB', title: 'Lab notebook · Y. Chen · sample SR-44', category: 'lab', evidence: true,
+    id: 'records.lab.chen_sr44', type: 'LAB_NB', title: 'Lab notebook · Y. Chen · sample SR-44', category: 'lab',
     location: 'Containment Suite · Deck −2', readAt: ['info.labs'],
     provenance: { source: 'containment lab notebook (Y. Chen)', t: at(208, 18, 20), note: 'Marked restricted by Y. Chen D203.' },
     copies: ONE('store.labs', at(208, 18, 20)),
@@ -3498,7 +3412,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
     ].join('\n') },
   });
   rec({
-    id: 'records.lab.petrova_shelf', type: 'LAB_NB', title: 'Lab notebook · N. Petrova · eastern shelf', category: 'lab', evidence: true,
+    id: 'records.lab.petrova_shelf', type: 'LAB_NB', title: 'Lab notebook · N. Petrova · eastern shelf', category: 'lab',
     location: 'Science Wing · SCIENCE OFFICES', readAt: ['info.labs'],
     provenance: { source: 'planetary science notebook (N. Petrova)', t: at(207, 10, 0), note: '' },
     copies: [{ store: 'store.labs', t: at(207, 10, 0) }, { store: 'store.datahall_a', t: at(206, 3, 0) }],
@@ -3511,7 +3425,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
     ].join('\n') },
   });
   rec({
-    id: 'records.lab.aziz_blank', type: 'LAB_NB', title: 'Lab notebook · Z. Aziz · SR-44 chemistry', category: 'lab', evidence: false,
+    id: 'records.lab.aziz_blank', type: 'LAB_NB', title: 'Lab notebook · Z. Aziz · SR-44 chemistry', category: 'lab',
     location: 'Science Wing · MICROSCOPY', readAt: ['info.labs'],
     provenance: { source: 'chemistry notebook (Z. Aziz)', t: at(205, 14, 0), note: '' },
     copies: [{ store: 'store.labs', t: at(205, 14, 0) }, { store: 'store.datahall_a', t: at(206, 3, 0) }],
@@ -3520,7 +3434,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
 
   // ------------------------------------------------------------ observatory
   rec({
-    id: 'records.observatory.ionescu_log', type: 'OBS_LOG', title: 'Observing log · P. Ionescu · R-0931', category: 'observatory', evidence: true,
+    id: 'records.observatory.ionescu_log', type: 'OBS_LOG', title: 'Observing log · P. Ionescu · R-0931', category: 'observatory',
     location: 'LABS · SECTOR 2 : RING DECK / OBSERVATORY / CONTROL ROOM / IONESCU LOG', readAt: ['info.labs'],
     provenance: { source: 'observatory log (P. Ionescu)', t: at(209, 16, 10), note: 'Plates and log marked restricted by P. Ionescu D205 (NOTICE-SCI-11); not replicated.' },
     copies: ONE('store.observatory', at(209, 16, 10)),
@@ -3540,28 +3454,28 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
 
   // ------------------------------------------------------------ paper and local records (unique, in place)
   rec({
-    id: 'records.paper.watch_rest_clipboard', type: 'NOTICE', title: 'Clipboard · WATCH REST', category: 'notice', evidence: true, medium: 'paper',
+    id: 'records.paper.watch_rest_clipboard', type: 'NOTICE', title: 'Clipboard · WATCH REST', category: 'notice', medium: 'paper',
     location: 'Operations Centre · WATCH REST', readAt: [],
     provenance: { source: 'handwritten, unsigned', t: at(209, 22, 30), note: 'Paper; exists only here.' },
     copies: [],
     data: { text: ['(handwriting)', '', 'Briefing ended 22:20.', 'A. says: nobody is to go alone.', 'Children with us.', 'Haven A by midnight.', 'Leave the lights on.'].join('\n') },
   });
   rec({
-    id: 'records.paper.learning_room_drawing', type: 'NOTICE', title: 'Drawing · learning room wall', category: 'notice', evidence: false, medium: 'paper',
+    id: 'records.paper.learning_room_drawing', type: 'NOTICE', title: 'Drawing · learning room wall', category: 'notice', medium: 'paper',
     location: 'Home Core · learning room', readAt: [],
     provenance: { source: 'crayon on paper, signed "Sola"', t: at(207, 14, 0), note: 'Paper.' },
     copies: [],
     data: { text: ['A ring with a round garden in the middle. A small moon with a yellow dot on its edge.', 'Wavy lines drawn from the dot to the ring.', 'Written underneath: "the moon is singing"'].join('\n') },
   });
   rec({
-    id: 'records.paper.clinic_board', type: 'NOTICE', title: 'Clinic board · tone log', category: 'medical', evidence: true, medium: 'paper',
+    id: 'records.paper.clinic_board', type: 'NOTICE', title: 'Clinic board · tone log', category: 'medical', medium: 'paper',
     location: 'Home Core · Medical Centre', readAt: [],
     provenance: { source: 'whiteboard, several hands', t: at(209, 8, 0), note: 'Whiteboard; exists only here.' },
     copies: [],
     data: { text: ['LOW TONE · write time + where', '', '00:40 cabin H-05   01:20 H-12   01:20 F-01   02:00 H-12   02:00 H-09', '02:40 H-05   03:20 F-01   00:40 Haven A   01:20 H-23 (no, not me — UK)', '… (31 entries D199–D202, then wiped and restarted)', '02:40 H-01   02:40 H-09   03:20 H-12', '', 'Bottom corner, different pen: "same every night — ask Petra about Thalia"'].join('\n') },
   });
   rec({
-    id: 'records.paper.telescope_hall_note', type: 'NOTICE', title: 'Note taped to the derotator console', category: 'observatory', evidence: true, medium: 'paper',
+    id: 'records.paper.telescope_hall_note', type: 'NOTICE', title: 'Note taped to the derotator console', category: 'observatory', medium: 'paper',
     location: 'Observatory · TELESCOPE HALL', readAt: [],
     provenance: { source: 'handwritten, P. Ionescu', t: at(209, 16, 20), note: 'Paper.' },
     copies: [],
@@ -3569,7 +3483,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
   });
 
   // ------------------------------------------------------------ posted notices (records at information terminals)
-  const notice = (id, title, loc, readAt, store, t, source, text) => rec({ id, type: 'NOTICE', title, category: 'notice', evidence: false, location: loc, readAt, provenance: { source, t }, copies: store ? ONE(store, t) : [], data: { text } });
+  const notice = (id, title, loc, readAt, store, t, source, text) => rec({ id, type: 'NOTICE', title, category: 'notice', location: loc, readAt, provenance: { source, t }, copies: store ? ONE(store, t) : [], data: { text } });
   notice('records.notice.haven_drill', 'Notice · shelter drill (Haven A)', 'Home Core · Haven A (shelter commons)', ['info.haven'], 'store.haven_a', at(194, 9, 0), 'Haven A notice panel',
     'SHELTER DRILL · first Monday of each month, 10:00\nOn the amber beacon: go to the nearest shelter or Haven A. Check in on the board. Dosimeters on the chargers.\nFamilies: children check in with a parent.\nNext drill: D221 10:00.');
   notice('records.notice.medical_hearing', 'Notice · hearing screening', 'Home Core · Medical Centre', ['info.medical'], 'store.medical', at(199, 9, 0), 'clinic notice panel',
@@ -3583,28 +3497,28 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
 
   // ------------------------------------------------------------ further evidence and station records
   rec({
-    id: 'records.log.alt_ops', type: 'LOG', title: 'Alternate Operations log · Haven D', category: 'log', evidence: true,
+    id: 'records.log.alt_ops', type: 'LOG', title: 'Alternate Operations log · Haven D', category: 'log',
     location: 'Haven D · Alt Ops', readAt: ['term.ops.alt'],
     provenance: { source: 'Alt Ops console log', t: at(210, 3, 1), note: 'Local log; not replicated.' },
     copies: ONE('store.havend', at(210, 3, 1)),
     data: { text: ['D209 20:13  copy of all-hands message received.', 'D209 23:10  Alt Ops unmanned per commander; console left on monitoring.', 'D210 03:01  local session opened. User field empty. Command: none. Session closed D210 03:01.'].join('\n') },
   });
   rec({
-    id: 'records.log.containment_doors', type: 'LOG', title: 'Containment Suite door log', category: 'log', evidence: true,
+    id: 'records.log.containment_doors', type: 'LOG', title: 'Containment Suite door log', category: 'log',
     location: 'Containment Suite · Deck −2', readAt: ['info.labs'],
     provenance: { source: 'containment access controller', t: at(208, 18, 30), note: 'Access controller log; restricted D203.' },
     copies: ONE('store.labs', at(208, 18, 30)),
     data: { text: ['D203 14:22  G2 glove breach alarm · Y. Chen to Q1', 'D204 09:10  Q1 released · signatures 1 of 2 (S. Haddad)', 'D206 02:40  pressure-step door PS-2 cycled · no badge', 'D208 18:30  Y. Chen out · G2 sealed'].join('\n') },
   });
   rec({
-    id: 'records.log.suit_shop', type: 'LOG', title: 'Suit shop inventory', category: 'log', evidence: true,
+    id: 'records.log.suit_shop', type: 'LOG', title: 'Suit shop inventory', category: 'log',
     location: 'Fabrication Hall · suit shop', readAt: ['term.stores', 'term.stores.vault'],
     provenance: { source: 'suit shop inventory panel', t: at(212, 0, 0), note: 'Automatic daily count.' },
     copies: REPL(at(212, 0, 0)),
     data: { text: ['EVA SUITS · daily count', 'spindle EVA base suitports   6 / 6 docked', 'suit shop racks               4 / 4 (2 in maintenance)', 'last suit use: D140 (WO-3317 inspection, R. Tanaka)'].join('\n') },
   });
   rec({
-    id: 'records.log.teleop_f7', type: 'LOG', title: 'Teleop · float F-7 and probe OP-3 telemetry', category: 'lab', evidence: true,
+    id: 'records.log.teleop_f7', type: 'LOG', title: 'Teleop · float F-7 and probe OP-3 telemetry', category: 'lab',
     location: 'Science Wing · TELEOP SUITE', readAt: ['info.labs'],
     provenance: { source: 'teleop telemetry archive', t: at(206, 2, 40), note: '' },
     copies: [{ store: 'store.labs', t: at(206, 2, 40) }, { store: 'store.datahall_a', t: at(206, 3, 0) }],
@@ -3612,21 +3526,21 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
   });
 
   rec({
-    id: 'records.log.haven_d_checkin', type: 'LOG', title: 'Haven D check-in board', category: 'log', evidence: true,
+    id: 'records.log.haven_d_checkin', type: 'LOG', title: 'Haven D check-in board', category: 'log',
     location: 'Haven D · Alt Ops', readAt: ['term.ops.alt'],
     provenance: { source: 'Haven D check-in board', t: at(209, 23, 45), note: 'Board state as last written.' },
     copies: ONE('store.havend', at(209, 23, 45)),
     data: { text: ['HAVEN D · CHECK-IN', '', 'D209 23:45  0 / 30 checked in', 'Board note: "all to Haven A tonight — A.O."', 'Dosimeter chargers: 12 badges docked (spares).'].join('\n') },
   });
   rec({
-    id: 'records.log.cold_room', type: 'LOG', title: 'Pantry · cold room inventory', category: 'log', evidence: false,
+    id: 'records.log.cold_room', type: 'LOG', title: 'Pantry · cold room inventory', category: 'log',
     location: 'Crew Commons · PANTRY · COLD ROOM', readAt: ['info.haven'],
     provenance: { source: 'cold room panel', t: at(213, 23, 0), note: 'Automatic daily count.' },
     copies: ONE('store.haven_a', at(213, 23, 0)),
     data: { text: ['D208  intake 41 kg (harvest)   draw 63 kg (galley)', 'D209  intake 38 kg              draw 58 kg', 'D210  intake 44 kg              draw 0 kg', 'D211  intake 40 kg              draw 0 kg', 'D212  intake 36 kg              draw 0 kg', 'D213  intake 42 kg              draw 0 kg', '', 'Capacity used 71 %. Rotation reminder: oldest trays D199 (lettuce) past shelf life.'].join('\n') },
   });
   rec({
-    id: 'records.msg.walsh_okafor', type: 'MESSAGE', title: 'Message · O. Walsh to A. Okafor, D209 21:58', category: 'message', evidence: true,
+    id: 'records.msg.walsh_okafor', type: 'MESSAGE', title: 'Message · O. Walsh to A. Okafor, D209 21:58', category: 'message',
     location: 'Operations Centre', readAt: ['term.ops.main', 'term.ops.alt'],
     provenance: { source: 'ship messaging', t: at(209, 21, 58), note: 'Sent during the all-hands booking.' },
     copies: OPSR(at(209, 21, 58)),
@@ -3646,9 +3560,148 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
   const warned = new Set();
   const warnOnce = (k, msg) => { if (!warned.has(k)) { warned.add(k); H.warn(msg); } };
   // Note: service manuals register in init; interface manuals in lateInit under the id the catalogue names, so INSPECT and the index agree.
+  // ============================================================ MANUALS: time, plates, shelter watch, sources (registered at late init: thresholds come from the analysis profile registry)
+  // Note: every threshold, limit and formula figure of the plate pages is read from O.analysis profiles; no figure is typed here.
+  function profileBlocks() {
+    const A = O.analysis, out = [];
+    for (const p of (A && A.profiles ? A.profiles() : [])) {
+      const rows = (A.thresholds(p.id) || []).map((r) => [r.label, r.text]);
+      out.push({ t: 'h', n: 'profile-' + p.id, text: p.title || p.id });
+      out.push({ t: 'table', gen: 'thresholds', profile: p.id, columns: ['Condition', 'Rule'], rows });
+    }
+    return out;
+  }
+  function positionText() {
+    const A = O.analysis, ps = A && A.profiles ? A.profiles() : [];
+    return ps.map((p) => {
+      const u = p.uncertaintyModel || {}, f = Object.entries(u.instrumentFactor || {}).map(([k, v]) => k + ' ' + v + ' times coarser').join(', ');
+      return (p.title || p.id) + ': 1 sigma offset = ' + u.baseSigma + ' px × √(' + u.refDurationS + ' s / exposure) × (1 + error / ' + u.pointingRefDeg + ' deg) / quality' + (f ? '; ' + f : '') + '. N consistent plates reduce the uncertainty by √N; offsets within ' + p.consistencySigma + ' sigma of each other are consistent.';
+    }).join(' ');
+  }
+  function lateManuals() {
+    return [
+      {
+        id: 'TIME-SYNC', rev: 4, title: 'Ship time distribution and timestamps', kind: 'service', terminal: 'doc.ops',
+        sections: [
+          S(1, 'Master clock', 'ctl.ops supplies ship time and calendar from two caesium references; drift is below 1e-11.'),
+          SDocTable(2, 'Who stamps what', ['Clock class', 'Stamps', 'Uncertainty'], [
+            ['Controller clock', 'Saves, runs, rule firings and received control events; controllers resync every 10 min', 'under 5 ms'],
+            ['Receiver clock', 'Receiver records', 'under 20 ms'],
+            ['Observatory shutter clock', 'Observatory plates', 'under 50 ms'],
+            ['External ingress', 'Records arriving from the buoy gateway G-2', 'under 0.5 s'],
+            ['AT rule start', 'Start of a scheduled rule', 'within 1 s'],
+          ]),
+          S(3, 'Comparing timestamps', 'Cross-clock order requires a difference beyond the combined uncertainty: 2 s for receptions or plates against scheduled runs, 2.5 s for G-2 against aboard events. A difference inside the combined uncertainty gives no order.'),
+        ],
+      },
+      {
+        id: 'OBS-PLATES', rev: 3, title: 'Plate quality, positions and bracketed series', kind: 'service', terminal: 'doc.science', store: 'store.observatory', canonical: true,
+        covers: { interfaces: ['SCI_OBS@1'] },
+        legacy: { '1': 'completion.products', '2': 'completion.quality', '3': 'completion.position', '4': 'procedure', '5': 'procedure.schedules' },
+        sections: [
+          C('operation', 'Operation', [
+            { t: 'p', text: 'Take bracketed plate series of a target with the telescope (calibration plates around one to four target plates), judge each plate by quality and position uncertainty, and start series at stamped clock times (bracketed_series, SCI_DET).' },
+          ]),
+          C('before-starting', 'Before starting', [
+            { t: 'p', text: 'The exposure conditions of OBS-OPS apply to every plate: supply, observable target, settled pointing, writable archive.' },
+            { t: 'table', columns: ['Condition to check', 'Where and how to check', 'Blocking indication'], rows: [
+              ['Detector below −40 degC', 'READ science.telescope.detector_temperature at the Observatory programming terminal.', 'The exposure waits (E-SCI-0302); a warm detector also lowers plate quality.'],
+              ['Calibration target observable', 'READ science.telescope.observable for deep_field.', 'The series waits at its calibration step.'],
+              ['Archive writable', 'records.observatory_plates on store.observatory has supply and free space.', 'The plate is not stored (E-SCI-0305).'],
+              ['Scheduled series: the plan', 'The saved AT rule on ctl.science. Its plan names the program revision and the trigger time (TIME-SYNC §3).', 'A revision saved after a start is a different plan. A trigger that is not AT or EVERY shows unknown, resolved when triggered.'],
+            ] },
+          ]),
+          C('controls', 'Controls', [
+            { t: 'p', text: 'The buttons are on the Telescope exposure panel beside the Observatory programming terminal in the CONTROL ROOM.' },
+            { t: 'table', columns: ['Control', 'Bound procedure', 'Effect'], rows: [
+              ['BRACKET · COMPACT', 'bracketed_series (target = thalia, plates = 2)', 'Calibration plate, two Thalia plates, calibration plate.'],
+              ['BRACKET · LONG', 'bracketed_series (target = thalia, plates = 4)', 'Calibration plate, four Thalia plates, calibration plate.'],
+              ['EXPOSURE · STOP', 'observation_abort', 'Ends the exposure in progress with a partial record (OBS-OPS).'],
+            ] },
+            { t: 'h', n: 'settings', text: 'Procedure settings' },
+            { t: 'table', columns: ['Setting', 'Default', 'Meaning'], rows: [
+              ['target', 'thalia', 'Target of the plates.'],
+              ['calibrator', 'deep_field', 'Target of the calibration plates.'],
+              ['plates', '2', 'Number of target plates, 1 to 4.'],
+              ['exposure', '40 s', 'Integration of each target plate.'],
+              ['calibration', '20 s', 'Integration of each calibration plate.'],
+              ['settle_limit', '20 min', 'Longest wait of one exposure for pointing and visibility.'],
+              ['archive', 'records.observatory_plates', 'Destination of every plate.'],
+            ] },
+          ]),
+          C('procedure', 'Procedure', [
+            { t: 'steps', items: [
+              'Check the conditions under Before starting.',
+              'At the Telescope exposure panel press BRACKET · COMPACT (two Thalia plates) or BRACKET · LONG (four).',
+              'Follow the run in Work. The series takes a calibration plate, the Thalia plates one after another, then a calibration plate. Each exposure waits for pointing below 0.05 deg; allow several minutes.',
+              'When the run ends, open the plate records in DOC Records.',
+            ] },
+            { t: 'h', n: 'schedules', text: 'Scheduled series' },
+            { t: 'p', text: 'AT rules on ctl.science start at stamped times (TIME-SYNC §3). A plan is resolved when it is triggered: an AT or EVERY rule shows its next start; a WHEN, EDGE or LEVEL rule shows unknown. Rehearse on deep_field first to verify calibration and to budget cryocooler and mount time.' },
+            { t: 'p', text: 'HOLD · FULL SET (COMMS-SERVICE) shows the configured gap between its receptions. The gap is data of the program, not a fixed value. A reception counts as ready before an exposure only when it is ready more than the timing margin below before the acquisition starts; a difference equal to the margin is short.' },
+          ]),
+          C('during-work', 'During work', [
+            { t: 'p', text: 'bracketed_series runs its exposures in order and waits for each plate record. Work shows the active step. Leaving the terminal is safe. Plates 3 and 4 are taken only when plates asks for them.' },
+          ]),
+          C('completion', 'Completion', [
+            { t: 'list', items: [
+              'Every plate of the series is stored in the archive.',
+              'The series is bracketed when a good calibration plate precedes the first and another follows the last complete target plate.',
+              'A plate is usable for position when it meets every condition of its profile (Quality threshold).',
+            ] },
+            { t: 'h', n: 'products', text: 'Plate products' },
+            { t: 'p', text: 'Plate records carry typed measurements: target, quantity, value, uncertainty, window, exposure, pointing error and quality, and the plan or operation that produced them (lineage). deep_field frames calibrate photometry.' },
+            { t: 'h', n: 'quality', text: 'Quality threshold' },
+            { t: 'p', text: 'The conditions below are generated from the analysis profile registry. A plate that fails one is inconclusive and names the condition it failed. Quality is lowered by a warm detector (the telescope needs it below −40 degC) and by sunlit geometry; the survey imager has a lower base quality.' },
+            ...profileBlocks(),
+            { t: 'h', n: 'position', text: 'Position uncertainty' },
+            { t: 'p', text: positionText() + ' Timestamp uncertainty is in TIME-SYNC §3.' },
+            { t: 'h', n: 'forecast', text: 'Forecast comparison' },
+            { t: 'p', text: 'A forecast is a received record with predicted values, each with a subject, a quantity, a window, a value and an uncertainty. A plate agrees with a prediction when subject, quantity and window match and the values agree within the combined uncertainty. A forecast that referenced a plan matches only that plan identity. Comparing is local analysis: it changes no source data and no record.' },
+          ]),
+          C('troubleshooting', 'Troubleshooting', [
+            { t: 'table', columns: ['Symptom', 'Check', 'Remedy'], rows: [
+              ['Plate record reads INCONCLUSIVE', 'The condition the record names against the profile conditions: detector_temperature, partial integration, sunlit geometry.', 'Cool the detector (THERM-SERVICE) and repeat the series.'],
+              ['No position given although quality is high', 'pointing_error and exposure: the uncertainty may be at or above the sigma limit of the profile.', 'Settle the platform; use longer exposures or BRACKET · LONG.'],
+              ['Plates disagree beyond the consistency limit', 'Calibration plates before and after; instrument artefacts (OBS-OPS).', 'Treat the offset as unconfirmed; repeat the series.'],
+              ['Series waits between plates or ends at a step', 'target_visible and pointing_error for that step; settle_limit.', 'See OBS-OPS Troubleshooting; the step ends when settle_limit passes.'],
+              ['Plate times conflict with a received record', 'The clock uncertainties of the plate and of the reception.', 'Compare only beyond the combined uncertainty (TIME-SYNC §3).'],
+            ] },
+          ]),
+          C('reference', 'Technical reference', [
+          ], { reference: ['SCI_DET'], errors: ['E-SCI-0302', 'E-SCI-0303', 'E-SCI-0304', 'E-SCI-0305'] }),
+        ],
+      },
+      {
+        id: 'WATCH-PLAN', rev: 4, title: 'Shelter watch: consoles, host procedures and failure behaviour', kind: 'service', terminal: 'doc.lifesupport',
+        covers: { interfaces: ['RAD_REF@1'] },
+        sections: [
+          S(1, 'Existing shelter controls', 'Prepare and Save routines (procedures and automatic programs) at the specialist programming terminals. To change what a control starts or with which operands, edit its binding on the Ops tablet at the control (OPS-TABLET §6). At Haven A, the existing SHELTER and RELEASE controls invoke shelter_refuge or release_refuge for rad.refuge.home_core; installed refuge rules perform automatic service actions.'),
+          S(2, 'Host procedures', 'Work runs on subsystem hosts: science, comms, lighting, water and life support; coordinate by AT schedule, reachable condition or received DONE event (OPS-LANG §13).'),
+          S(3, 'Failure behaviour', 'A failed or timed-out procedure stops issuing instructions, not machinery; encode required recovery as its own step or rule. Leaving optional science idle and the economical configuration in place is a valid failure plan.'),
+          S(4, 'Returning to normal', 'release_refuge checks the ring dose and solar monitors before unsealing. An unknown or stale reading keeps the refuge sealed (RAD-REFUGE). Post-watch lighting or water can wait on the same safe condition. Example:'),
+          S(5, 'Example', 'RULE post_watch_lights\n\nSETTINGS\n  refuge : RAD_REF = rad.refuge.home_core\n\nTRIGGER\n  WHEN refuge.sealed = FALSE\n    FOR 5 min\n  EDGE\n  REPEAT IGNORE\n\nSTEPS\n  010  RUN set_light_schedule\n         lights = lighting.garden\n         schedule = always\n         level = 80 %\nEND\n\nEDGE: the rule fires when the refuge unseals, not while it stays open, so it does not relight the garden every evaluation. Saving it while the refuge is already open starts nothing (OPS-LANG §8).', true),
+        ],
+      },
+      {
+        id: 'SOURCES', rev: 1, title: 'Sources and terms · datasets, producers, manifests and forecasts', kind: 'service', terminal: 'doc.ops',
+        sections: [
+          S(1, 'Terms', 'A record or dataset is the stored content. A producer is the instrument, program or outside party that made it. A manifest lists what an offer carries: its class, its size, its chunks and its deadline. A forecast is a received record that states predicted values for a later time. A local plan is the list of operations a saved program will issue, with its trigger and arguments.'),
+          SDocTable(2, 'Where each is read', ['Term', 'Fact', 'Read at'], [
+            ['Dataset', 'Its content identity does not change when it is received or copied.', 'RECORDS §3'],
+            ['Producer', 'Recorded once, at production. A copy keeps it.', 'RECORDS §3'],
+            ['Manifest', 'Class, size, chunks and deadline of an offer; no name is ranked.', 'COMMS-SERVICE, Relay queue'],
+            ['Forecast', 'Compared locally; the comparison changes no source data.', 'OBS-PLATES, Forecast comparison'],
+            ['Local plan', 'Resolved when triggered; unknown stays unknown.', 'OPS-LANG §15'],
+          ]),
+        ],
+      },
+    ];
+  }
   function registerDocs(phase) {
     if (phase === 'init') { for (const d of MANUALS) if (!d.code) O.docs.add(d); return; }
     if (done.docs) return;
+    if (!done.lateManuals && O.analysis && O.analysis.profiles) { for (const d of lateManuals()) if (!O.docs.get(d.id, d.rev)) O.docs.add(d); done.lateManuals = true; }
     const taken = new Set(MANUALS.filter((d) => !d.code).map((d) => d.id));
     for (const d of MANUALS) {
       if (!d.code) continue;
@@ -3860,7 +3913,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
       done.baselines = true;
     }
     if (!done.records) {
-      for (const r of RECORDS) O.records.add(Object.assign({ evidence: false }, r, { copies: (r.copies || []).map((c) => Object.assign({ ok: true }, c)) }));
+      for (const r of RECORDS) O.records.add(Object.assign({}, r, { copies: (r.copies || []).map((c) => Object.assign({ ok: true }, c)) }));
       // Note: every content record also declares the generic RECORD type so REC_STORE.copy_record accepts it.
       for (const r of RECORDS.concat(BASELINES)) { const e = O.entity.get(r.id); if (e && !e.types.includes('RECORD')) e.types.push('RECORD'); }
       done.records = true;

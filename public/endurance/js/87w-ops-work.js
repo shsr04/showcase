@@ -22,6 +22,7 @@ window.__halcyonFile = "87w-ops-work.js";
     return c;
   };
   W.categories = () => CATS.map((c) => ({ id: c.id, label: c.label, executorKind: c.executorKind, entries: c.entries.map((e) => Object.assign({}, e)) }));
+  O.audit.register('work', { list: () => W.categories(), required: ['id', 'label', 'entries'] });
   // Note: extra conditions other owners may contribute: {id, applies(ctx), evaluate(ctx) -> {label, state: met|unmet|unknown, detail, source, links}}.
   const CONDS = [];
   W.addCondition = (c) => { if (c && c.id && typeof c.evaluate === 'function') { const i = CONDS.findIndex((x) => x.id === c.id); if (i >= 0) CONDS.splice(i, 1); CONDS.push(c); } };
@@ -193,7 +194,8 @@ window.__halcyonFile = "87w-ops-work.js";
     entries: [{ iface: 'COM_RX', member: 'receive' }],
     verbs: { receive: 'Receive' }, roles: { contact: 'Contact', destination: 'Destination' },
     name: () => 'Contact reception',
-    progress(ctx) { const o = ctx.observe(ctx.executor, 'received'); return o.sample && o.known ? { done: plain(o.sample.v), unit: 'MB', label: 'Data received', sampledAt: o.sample.t, quality: o.sample.quality, source: o.sample.src } : null; },
+    // Note: C-015: the label is the derived reception phase (waiting, warming, pointing, receiving, partial, stored, failed); the figure stays the receiver's measured MB.
+    progress(ctx) { const o = ctx.observe(ctx.executor, 'received'); const st = O.reception ? safe(() => O.reception.status(), null) : null; return o.sample && o.known ? { done: plain(o.sample.v), unit: 'MB', of: st && st.transfer ? Math.round(st.transfer.totalBytes / 1e5) / 10 : undefined, label: st ? st.label : 'Data received', sampledAt: o.sample.t, quality: o.sample.quality, source: o.sample.src } : null; },
   });
   W.define({
     id: 'transfer', label: 'Record copy', executorKind: 'transfer service',

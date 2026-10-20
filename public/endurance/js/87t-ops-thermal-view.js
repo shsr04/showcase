@@ -358,7 +358,7 @@ window.__halcyonFile = "87t-ops-thermal-view.js";
       G().row('Physical control', f.control ? f.control.legend : 'No control', f.control && f.control.room || null, { indent: 1 }),
       G().row('Binding', f.binding ? f.binding.id + ' r' + f.binding.rev + ' · ' + f.binding.operands.map((x) => x[0] + ' = ' + x[1]).join(' · ') : '—', null, { indent: 1 }),
       G().note(f.note)));
-    return G().panel('Fabricate CL-2 module', rows);
+    return G().panel('Fabricate module', rows);
   }
   // Note: self-refreshing view of OPS.thermview.summary for one terminal; patches at most once a second, only while attached; opts.view 'diagnosis' | 'links' | 'all'.
   function mount(termId, opts) {

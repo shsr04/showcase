@@ -437,22 +437,142 @@ H.ops = (() => {
   }
   ops.nodeAlive = nodeAlive;
 
+  // ------------------------------------------------------------ identity (content hash independent of ids, copies and receipts)
+  // Note: canon = stable JSON (sorted keys, no undefined, non-finite numbers as null); hash = 128-bit four-lane FNV-1a, not cryptographic.
+  function canon(v, depth) {
+    depth = depth || 0;
+    if (depth > 64) return '"~deep"';
+    if (v === null || v === undefined) return 'null';
+    const t = typeof v;
+    if (t === 'number') return Number.isFinite(v) ? String(v === 0 ? 0 : v) : 'null';
+    if (t === 'boolean') return v ? 'true' : 'false';
+    if (t === 'string') return JSON.stringify(v);
+    if (Array.isArray(v)) return '[' + v.map((x) => (typeof x === 'function' ? 'null' : canon(x, depth + 1))).join(',') + ']';
+    if (t === 'object') {
+      const keys = Object.keys(v).sort().filter((k) => v[k] !== undefined && typeof v[k] !== 'function');
+      return '{' + keys.map((k) => JSON.stringify(k) + ':' + canon(v[k], depth + 1)).join(',') + '}';
+    }
+    return 'null';
+  }
+  const HASH_PRIME = [16777619, 16777633, 16777639, 16777669];
+  const HASH_SEED = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35];
+  function hash(str) {
+    const h = HASH_SEED.slice();
+    const s = String(str);
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      for (let k = 0; k < 4; k++) h[k] = Math.imul(h[k] ^ (c + k * 131), HASH_PRIME[k]);
+    }
+    for (let k = 0; k < 4; k++) { h[k] ^= h[(k + 1) & 3] >>> 13; h[k] = Math.imul(h[k] ^ (h[k] >>> 15), 0x2c1b3c6d); h[k] ^= h[k] >>> 16; }
+    return h.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('');
+  }
+  // Note: identity subset of a record; the record id (may be a packet id), copies, holders, receipts, provenance, origin and revision are NOT content.
+  function recordContent(r) {
+    return { type: r.type, title: r.title, target: r.target === undefined ? null : r.target, data: r.data === undefined ? null : r.data };
+  }
+  ops.ident = {
+    canon: (v) => canon(v),
+    hash,
+    contentId: (v) => 'c-' + hash(canon(v)),
+    recordContent,
+    recordContentId: (r) => ops.ident.contentId(recordContent(r)),
+    // Note: stable id from production facts only; never from a packet id or reception time.
+    stableId: (prefix, p) => String(prefix || 'id') + '-' + hash(canon({ producer: p.producer === undefined ? null : p.producer, producedAt: p.producedAt === undefined ? null : p.producedAt, contentId: p.contentId, revision: p.revision || 1 })),
+  };
+
+  // ------------------------------------------------------------ audit census (category registry; generality check reads it)
+  // Note: register(category, {list: () => items, required: ['origin.kind', ...], check?: (item) => string[]}); a required path is missing when its value is undefined.
+  const auditCats = new Map();
+  const pathVal = (o, p) => p.split('.').reduce((x, k) => (x === null || x === undefined ? undefined : x[k]), o);
+  ops.audit = {
+    register(category, spec) { auditCats.set(category, Object.assign({ list: () => [], required: [] }, spec)); },
+    categories: () => [...auditCats.keys()],
+    census() {
+      const categories = {};
+      let total = 0;
+      for (const [name, c] of auditCats) {
+        const items = c.list() || [];
+        const violations = [];
+        for (const it of items) {
+          const idOf = (x) => (x && (x.id || x.name)) || '?';
+          const miss = c.required.filter((p) => pathVal(it, p) === undefined);
+          if (c.check) { try { miss.push(...(c.check(it) || [])); } catch (e) { miss.push('check threw ' + e.message); } }
+          if (miss.length) violations.push({ id: idOf(it), missing: miss });
+        }
+        categories[name] = { count: items.length, violations };
+        total += violations.length;
+      }
+      return { categories, violations: total };
+    },
+  };
+  // Note: lazy lists, so the registries below may be defined later in this file or in later files.
+  ops.audit.register('parts', { list: () => (ops.equip ? ops.equip.list() : []), required: ['id', 'label', 'kind'] });
+  ops.audit.register('controls', { list: () => (ops.controls && ops.prog ? ops.controls.list().concat(ops.prog.list((p) => p.kind === 'binding')) : []), required: ['id', 'kind'] });
+  ops.audit.register('connections', { list: () => (ops.net ? ops.net.edges : []), required: ['id', 'a', 'b'] });
+  ops.audit.register('handlers', { list: () => (ops.native ? ops.native.handlers() : []), required: ['key', 'phase', 'decl.resp', 'decl.what'], check: (h) => (/story|plot|campaign|beat/i.test(h.key + ' ' + ((h.decl && h.decl.what) || '')) ? ['declaration names a story, plot, campaign or beat'] : []) });
+
   // ------------------------------------------------------------ records (configuration baselines, evidence, archives)
-  // Note: {id, type, title, target?, data, copies: [{store, ok}], provenance {source, t, note}, evidence?, sealed?}; available while one copy's store is alive.
+  // Note: {id, type, title, target?, data, copies: [{store, ok}], provenance {source, t, note}, evidence?, sealed?} plus the identity fields below; available while one copy's store is alive.
+  // Note: identity fields: producedAt, producedUncertaintyS, origin {kind, producer, external} (frozen), contentId, revision, supersedes?, claims {field: {value, status}}, receipts []; holders is a derived non-enumerable getter.
   const records = new Map();
+  const CLAIM_STATUS = { claimed: 1, verified: 1, unknown: 1 };
+  const ORIGIN_KIND = { produced: 1, historical: 1, received: 1, derived: 1, unknown: 1 };
+  function holdersOf(r) {
+    return (r.copies || []).map((c) => ({ store: c.store, ok: c.ok !== false && nodeAlive(c.store), t: c.t === undefined ? null : c.t, verified: c.verified === true }));
+  }
+  // Note: idempotent; fills only what is missing, so an old save or a saved-and-reloaded record normalises to itself.
+  function normaliseRecord(r) {
+    const prov = r.provenance || {};
+    const o = r.origin || {};
+    const producedAt = Number.isFinite(r.producedAt) ? r.producedAt : Number.isFinite(prov.t) ? prov.t : null;
+    const kind = ORIGIN_KIND[o.kind] ? o.kind : producedAt === null ? 'unknown' : producedAt < clock.t ? 'historical' : 'produced';
+    const producer = o.producer !== undefined && o.producer !== null ? o.producer : prov.source !== undefined ? prov.source : null;
+    r.producedAt = producedAt;
+    r.producedUncertaintyS = Number.isFinite(r.producedUncertaintyS) ? r.producedUncertaintyS : null;
+    // Note: origin.inputs is lineage (what the producer consumed); kept frozen, never part of content identity.
+    r.origin = Object.freeze(Array.isArray(o.inputs) ? { kind, producer, external: o.external === true, inputs: Object.freeze(o.inputs.map((x) => Object.freeze(x))) } : { kind, producer, external: o.external === true });
+    r.contentId = r.contentId || ops.ident.recordContentId(r);
+    r.revision = Number.isInteger(r.revision) && r.revision >= 1 ? r.revision : 1;
+    const claims = {};
+    const given = r.claims || {};
+    for (const f of ['author', 'time']) {
+      const g = given[f];
+      const v = g && g.value !== undefined ? g.value : f === 'author' ? producer : producedAt;
+      claims[f] = { value: v === undefined ? null : v, status: g && CLAIM_STATUS[g.status] ? g.status : v === null || v === undefined ? 'unknown' : 'claimed' };
+    }
+    for (const f of Object.keys(given)) if (!claims[f]) claims[f] = { value: given[f] && given[f].value !== undefined ? given[f].value : null, status: given[f] && CLAIM_STATUS[given[f].status] ? given[f].status : 'unknown' };
+    r.claims = claims;
+    r.receipts = Array.isArray(r.receipts) ? r.receipts : [];
+    if (!Object.getOwnPropertyDescriptor(r, 'holders')) Object.defineProperty(r, 'holders', { enumerable: false, configurable: true, get() { return holdersOf(this); } });
+    return r;
+  }
   ops.records = {
     add(r) {
       if (!r || !r.id) { H.error('records.add: needs id'); return null; }
-      const e = Object.assign({ type: 'RECORD', title: r.id, data: null, copies: [], provenance: {} }, r);
+      const e = ops.records.normalise(Object.assign({ type: 'RECORD', title: r.id, data: null, copies: [], provenance: {} }, r));
       records.set(e.id, e);
       ops.entity.add(e.id, 'record', [e.type], e);
       return e;
     },
+    normalise: normaliseRecord,
     get: (id) => records.get(id) || null,
     list: (filter) => [...records.values()].filter((r) => !filter || filter(r)),
     copiesOk(id) { const r = records.get(id); return r ? r.copies.filter((c) => c.ok !== false && nodeAlive(c.store)) : []; },
     available(id) { const r = records.get(id); return !!r && (r.copies.length === 0 || ops.records.copiesOk(id).length > 0); },
+    holders(id) { const r = records.get(id); return r ? holdersOf(r) : []; },
+    // Note: reception appends a receipt; production facts and content identity are never touched.
+    receive(id, rc) {
+      const rec = records.get(id);
+      if (!rec || !rc) return null;
+      const fr = rc.frames || {};
+      const receipt = { t: Number.isFinite(rc.t) ? rc.t : clock.t, holder: rc.holder === undefined ? null : rc.holder, via: rc.via === undefined ? null : rc.via, contact: rc.contact === undefined ? null : rc.contact, uncertaintyS: Number.isFinite(rc.uncertaintyS) ? rc.uncertaintyS : null, complete: rc.complete !== false, fraction: Number.isFinite(rc.fraction) ? rc.fraction : 1, frames: { present: fr.present || 0, corrupt: fr.corrupt || 0, missing: fr.missing || 0 } };
+      rec.receipts.push(receipt);
+      return receipt;
+    },
+    // Note: true while the stored content still hashes to the identity frozen at production.
+    verify(id) { const r = records.get(id); return !!r && ops.ident.recordContentId(r) === r.contentId; },
   };
+  ops.audit.register('records', { list: () => [...records.values()], required: ['origin.kind', 'origin.producer', 'origin.external', 'producedAt', 'producedUncertaintyS', 'contentId', 'revision', 'claims', 'receipts'] });
 
   // ------------------------------------------------------------ manuals (read only at documentation terminals)
   // Note: {id, rev, title, kind: interface|equipment|service|drawing|errors|notice|index, terminal, covers {interfaces: ['ROB_SVC@1'], equipment: [], errors: [], ops: []}, sections: [{h, body}], store?}.

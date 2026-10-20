@@ -1,0 +1,16 @@
+{
+ "note": "C-006 AC3 / C-007 AC4 truth-surface registry: every view file that reads a sample quality is listed; each row names code that keeps stale/unknown samples out of the green state. Pending rows belong to the campaign owners (camp2/C-015..C-020) and must name an owner and a reason.",
+ "rows": [
+  { "surface": "terminal sample row (trail + attention marker)", "file": "87-ops-ui.js", "must": ["s.quality === 'good' ? null : 'attention'", "reach ? last.quality : 'stale'"] },
+  { "surface": "terminal field list (q === good only is unmarked)", "file": "87-ops-ui.js", "must": ["q === 'good' ? state : G.strong('attention', state)"] },
+  { "surface": "work card status (stale shows Unknown - last sample)", "file": "87w-ops-work.js", "must": ["Unknown — last sample", "quality: 'stale'"] },
+  { "surface": "thermal view samples", "file": "87t-ops-thermal-view.js", "must": ["quality"] },
+  { "surface": "tablet view samples", "file": "87e-ops-tablet-ui.js", "must": ["quality"] }
+ ],
+ "pending": [
+  { "surface": "reception row", "owner": "C-015 owner (camp2)", "reason": "view lands in wave 2-3; must register a row when it reads a sample" },
+  { "surface": "plate record", "owner": "C-017 owner", "reason": "observation record rebuilt by analysis (wave 3-4)" },
+  { "surface": "refuge dose in release", "owner": "C-019 owner (refuge)", "reason": "dose view lands with refuge package" },
+  { "surface": "release readiness / outcome row", "owner": "C-020 owner", "reason": "outcome table lands after evidence API (wave 4)" }
+ ]
+}

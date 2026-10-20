@@ -1,0 +1,76 @@
+{
+  "source": "concept-spec.md A30 (E-021/E-040 provisional values), F5; scripts/guided-interiors-check.cjs reads this table, no per-room code; wave 4: main reading 6 (A30 applies below deck too, 4.15 m is a failure); 2.0 m arch width = A30 text",
+  "kinds": {
+    "deck": {
+      "hallWidthMin": 5.0,
+      "hallCeilingMin": 4.2,
+      "ribStep": 6,
+      "ribDoorClear": 2.0,
+      "archIfAdjacent": true,
+      "egressWidthMin": 1.2,
+      "archWidthMin": 2.0,
+      "archTopMin": 2.5,
+      "archClear": 0.42,
+      "signMin": 1
+    },
+    "below": {
+      "hallWidthMin": 5.0,
+      "hallCeilingMin": 4.2,
+      "ribStep": 6,
+      "ribDoorClear": 2.0,
+      "archIfAdjacent": true,
+      "egressWidthMin": 1.2,
+      "archWidthMin": 2.0,
+      "archTopMin": 2.5,
+      "archClear": 0.42,
+      "signMin": 1
+    }
+  },
+  "waivers": {
+    "ops": {
+      "hallCeilingMin": "E-040: consistent style (ribs), equal ceiling height not required"
+    }
+  },
+  "groups": {
+    "Repair circuit": [
+      "ops",
+      "mh1",
+      "mh2",
+      "pwr",
+      "switch",
+      "fab",
+      "spares",
+      "commons"
+    ],
+    "Science": [
+      "science",
+      "observatory",
+      "containment"
+    ],
+    "Garden / Grow Hall": [
+      "growA",
+      "growB",
+      "crops",
+      "aqua"
+    ],
+    "Water": [
+      "water"
+    ],
+    "ECLSS": [
+      "eclss"
+    ],
+    "Hull Access": [
+      "hull"
+    ],
+    "Medical": [
+      "medical"
+    ],
+    "Haven A/D": [
+      "core",
+      "havenD"
+    ]
+  },
+  "tolerance": 0.001,
+  "open": {},
+  "openReasons": {}
+}

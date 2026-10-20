@@ -52,7 +52,7 @@ H.C = (() => {
     // Note: E-004: the run epoch D214 10:04:59 lies 299 s after the former 10:00 epoch; world-t keyed motion (orbit, relay, gateway, moons) is rebased by this much.
     RUN_EPOCH_SHIFT_S: 299,
     GATE_CHUNKS: [4, 12, 20, 28, 36, 44, 52, 60, 68, 76, 84, 92],
-    HOME_CORE: { chunks: [6, 10], floorRho: R_FLOOR + 10.5, height: 3.0, yHalf: 15, portal: { chunk: 8, y: -20 } },
+    HOME_CORE: { chunks: [6, 10], floorRho: R_FLOOR + 10.5, height: 4.2, yHalf: 15, portal: { chunk: 8, y: -20 } },
     POLAR_DISH_D: 430,
     RING_MIRROR: { y: [-135, -85], rho: [1585, 1600] },
     LOUVER: { pitch: 1.0, depth: 1.2 },

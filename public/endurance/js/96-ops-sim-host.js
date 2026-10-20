@@ -219,7 +219,7 @@ window.__halcyonFile = "96-ops-sim-host.js";
     const views = {
       world: ['lighting', 'lamp', 'misting', 'fountain', 'irrigation', 'springFlow', 'streamFlow', 'fallFlow', 'riverSpeed', 'waterDesign', 'gate', 'gateRelease', 'areaPowered', 'hum', 'pumpRpm', 'damage', 'glass'],
       atmo: ['reading', 'boundary', 'compartmentAt', 'exposure', 'breach', 'doseRate'],
-      flight: ['state', 'orbitPhase', 'eclipse', 'sunFrac', 'windows', 'link', 'targets'],
+      flight: ['state', 'orbitPhase', 'eclipse', 'sunFrac', 'windows', 'link', 'targets', 'compareManeuver', 'pendingPlans'],
       fire: ['list', 'at', 'risk', 'detections', 'mistZones'],
       damage: ['list', 'stateOf', 'summary', 'alarms', 'pipes', 'vessels', 'geo', 'pipeGeo', 'pipeState'],
       cw: ['line', 'status', 'active', 'history', 'gateEmergency'],
@@ -240,7 +240,16 @@ window.__halcyonFile = "96-ops-sim-host.js";
       stores: ['search', 'item', 'list', 'lastChange'],
       fab: ['jobs', 'library'],
       comms: ['receiver', 'packages'],
-      content: ['docIndex', 'packageFor', 'packageCount'],
+      content: ['docIndex'],
+      // Note: T022 engine reads: sources/traffic/plans/analysis/evidence/science are worker state; a view whose provider is absent is skipped by the guard below.
+      sources: ['list', 'datasets', 'dataset', 'offers', 'manifest', 'text', 'received'],
+      provenance: ['view'],
+      reception: ['status', 'gather'],
+      plans: ['resolve', 'match', 'stale', 'list', 'get', 'forProgram'],
+      traffic: ['progress', 'queue', 'offers', 'pending', 'config'],
+      analysis: ['profiles', 'profile', 'evaluate', 'results', 'thresholds'],
+      evidence: ['conclusions', 'view', 'returnWalk', 'outcomeModel', 'display', 'runEnd', 'labels', 'claims'],
+      science: ['rows', 'schedule', 'installed', 'reception', 'comparisons', 'maneuvers', 'holdMargin'],
       // Note: the diagnostics log is read-only here and re-read by the worker at most twice a second (VIEW_INTERVAL).
       diag: ['log'],
       // Note: F-OPS-9: a control press runs on the replica too, so its event (leaf released, Battery depleted, kPa text) must come from the worker, the authority; see WORKER_ONLY.

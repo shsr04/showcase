@@ -239,4 +239,73 @@ async function homeLift(ctx, opts = {}) {
   return res;
 }
 
-module.exports = { homeLift };
+// Note: generic level-lift transit (spec F2 Haven A/Haven D legs): from the current standing point at one landing, walk to the call button, press it, wait for car and doors, board, press the car button, ride, and walk to `opts.exitTo` ({s,y,rho}) at the other landing.
+// Note: opts = {ringKey, dir: 'down' (deck -> level) | 'up' (level -> deck), exitTo, plan(W, a, b, tol)}; returns {ok, wait, board, rideDoors, exit, total, maxStep, maxAir, doors} and every assertion goes through ctx.check; no teleport (the capsule walks every metre).
+async function rideLevelLift(ctx, W, opts) {
+  const { check, log } = ctx, H = W.H, O = W.O, R = W.R, B = H.opsBind.lift;
+  const row = levelRow(H, opts.ringKey), down = opts.dir === 'down', T = 'Level lift ' + opts.ringKey + ' ' + (down ? 'down' : 'up');
+  const res = { ok: false, T };
+  const key = row && 'level_' + row.id, L = key && B.get(key);
+  check(T + ': C.LEVEL_LIFTS row and registered lift machine exist', !!row && !!L, opts.ringKey);
+  if (!row || !L) return res;
+  const levelRho = opts.ringKey === 'core' ? H.C.HOME_CORE.floorRho : R + 10.5, fromRho = down ? R : levelRho;
+  const sP = H.ring.levels[opts.ringKey].sP, its = findInteractions(H, row);
+  check(T + ': the world offers the lift interactions (landing call and car button)', !!its.call && !!its.ride, its.all.map((d) => d.id));
+  if (!its.call || !its.ride) return res;
+  const watch = new LiftWatch(W, key), eye = (p) => H.geo.cyl(p.s / R, p.y, p.rho - 1.6);
+  const s0 = watch.snap();
+  check(T + ': car parked at the ' + (down ? 'Ring Deck' : 'level') + ' landing before the call or already there with doors closed', s0.state !== undefined && s0.supply === true, s0);
+  const cur0 = W.cur(), area = { s0: sP, ds: [-10, 40], y: [-20, 20], rho: fromRho };
+  let cands = standPoints(W, its.call.test, cur0, area);
+  // Note: a car already docked at this landing needs no call (the landing presence detector opens the doors for someone waiting in front); stand points in front of the landing door come from the car's own door position.
+  const car = H.levelLifts.cars.find((q) => q.k === key || q.row.id === row.id), docked0 = !cands.length && s0.state === 'docked' && s0.at === (down ? 'deck' : 'level');
+  if (docked0 && car) { const sd = car.doorTheta * R; cands = []; for (const dy of [2, 3, 4, -2, -3, -4]) for (const ds of [0, 1, -1]) { const g = W.ground(sd + ds, car.sh.yc + dy, fromRho); if (g) cands.push({ s: sd + ds, y: car.sh.yc + dy, rho: g.rho }); } }
+  let chosen = null, r = null;
+  for (const c of cands.slice(0, 40)) { if (!W.free(c.s, c.y, fromRho)) continue; r = opts.plan(W, cur0, c); if (r.ok) { chosen = c; break; } }
+  check(T + ': grid path from the arrival point to a standing point inside the call button reach', !!chosen, chosen ? { m: +r.length.toFixed(0), doors: r.doors } : 'no reachable candidate');
+  if (!chosen) return res;
+  const w1 = W.walk(r.points, { maxSec: 600 });
+  const nearCall = its.call.test(eye(W.cur()));
+  check(T + ': walked to the ' + (docked0 ? 'landing door' : 'call button') + ' with the real capsule' + (docked0 ? '' : ' and the interaction is offered'), w1.ok && (docked0 || !!nearCall), { sec: w1.gameSec, stalls: w1.stalls.length });
+  watch.attach().phase('call'); watch.watchPlayer = true;
+  if (!docked0) its.call.activate();
+  const openKey = down ? 'open_deck' : 'open_level';
+  const opened = watch.until(() => watch.ev[openKey] !== undefined, 180);
+  const wait = watch.ev[openKey];
+  log('  ' + T + (docked0 ? ': car docked here, presence -> doors open ' : ': call -> doors open ') + r1(wait) + ' s (lift wait)');
+  check(T + ': the doors open for the waiting rider; lift wait (press or arrival at the door -> doors open) is at most 60 s', opened && wait <= 60, { wait });
+  if (!opened) { watch.detach(); return res; }
+  watch.phase('board');
+  const cab = standPoints(W, its.ride.test, W.cur(), area);
+  let inCab = null, rb = null;
+  for (const c of cab.slice(0, 30)) { rb = opts.plan(W, W.cur(), c, 0.4); if (rb.ok) { inCab = c; break; } }
+  check(T + ': grid path through the open landing door into the car', !!inCab, inCab ? { m: +rb.length.toFixed(1) } : rb && rb.reason);
+  if (!inCab) { watch.detach(); return res; }
+  const w2 = W.walk(rb.points, { maxSec: 60, tol: 0.4 });
+  const rideOffer = its.ride.test(eye(W.cur()));
+  check(T + ': boarded (no stall, no fall) and the car button interaction is offered', w2.ok && !!rideOffer, { sec: w2.gameSec, stalls: w2.stalls.length });
+  watch.phase('ride');
+  its.ride.activate();
+  const arriveKey = down ? 'open_after_level' : 'open_after_deck';
+  const arrived = watch.until(() => watch.ev[arriveKey] !== undefined, 240);
+  const ev = watch.ev, bad = watch.viol;
+  log('  ' + T + ': press -> doors open at the far landing ' + r1(ev[arriveKey]) + ' s');
+  check(T + ': arrived and the far landing doors opened', arrived, watch.snap());
+  check(T + ': safety chain invariants hold (car door shut while moving, landing doors shut while the car is away)', bad.carDoorMoving === 0 && bad.landingDoorAway === 0, { carDoorMoving: bad.carDoorMoving, landingDoorAway: bad.landingDoorAway, samples: bad.samples });
+  watch.phase('exit');
+  let w3 = null;
+  if (arrived && opts.exitTo) {
+    const r2 = opts.plan(W, W.cur(), opts.exitTo, 0.6);
+    check(T + ': path out of the car to the destination', r2.ok, r2.ok ? { m: +r2.length.toFixed(0), doors: r2.doors } : r2.reason);
+    if (r2.ok) { w3 = W.walk(r2.points, { maxSec: 600 }); check(T + ': walked out to the destination, no stall, no fall', w3.ok, { stalls: w3.stalls.length, falls: w3.falls }); }
+  }
+  check(T + ': no teleport (max step < 0.5 m) and no fall over the whole ride', watch.maxStep < 0.5 && watch.maxAir < 30, { maxStep: +watch.maxStep.toFixed(3), maxAir: watch.maxAir });
+  const rideDoors = ev[arriveKey];
+  res.ok = !!arrived && (!opts.exitTo || (w3 && w3.ok)); res.wait = wait; res.board = w2.gameSec; res.rideDoors = rideDoors; res.exit = w3 ? w3.gameSec : null; res.walkToCall = w1.gameSec; res.doors = r.doors.concat(rb.doors || []);
+  res.total = (w1.gameSec || 0) + (wait || 0) + (w2.gameSec || 0) + (rideDoors || 0) + (w3 ? w3.gameSec : 0);
+  res.maxStep = watch.maxStep; res.maxAir = watch.maxAir;
+  watch.detach();
+  return res;
+}
+
+module.exports = { homeLift, rideLevelLift };

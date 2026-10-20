@@ -42,8 +42,8 @@
   "lg": "2be88ca4242c76e8"
  },
  "OPS-LANG": {
-  "rev": 8,
-  "fp": "16927a056830b4b9",
+  "rev": 9,
+  "fp": "65893481c6814ece",
   "mp": "1feb24f98078ca5b",
   "lg": "2be88ca4242c76e8"
  },
@@ -90,8 +90,8 @@
   "lg": "6be2acc91653d2c2"
  },
  "RAD-REFUGE": {
-  "rev": 5,
-  "fp": "05c026871c00f6b5",
+  "rev": 6,
+  "fp": "3aa1e345c6cfe2d3",
   "mp": "0348d1bb364c1855",
   "lg": "16cddee025ca792f"
  },
@@ -138,14 +138,14 @@
   "lg": "9a69a8142ca10725"
  },
  "DOCK-SERVICE": {
-  "rev": 4,
-  "fp": "e45af7e9e718c4f7",
+  "rev": 5,
+  "fp": "e7f9066d401d778e",
   "mp": "635417744b094b84",
   "lg": "2be88ca4242c76e8"
  },
  "COMMS-SERVICE": {
-  "rev": 11,
-  "fp": "1184d7f97da62a73",
+  "rev": 12,
+  "fp": "3651b65f1037e89f",
   "mp": "e638d5158d8d2ccf",
   "lg": "e1e4ecae9ebb3cd7"
  },
@@ -186,8 +186,8 @@
   "lg": "2be88ca4242c76e8"
  },
  "RECORDS": {
-  "rev": 2,
-  "fp": "242fe870469778e7",
+  "rev": 3,
+  "fp": "f975520682e902c4",
   "mp": "6dca438686eff4a9",
   "lg": "2be88ca4242c76e8"
  },
@@ -312,21 +312,27 @@
   "lg": "2be88ca4242c76e8"
  },
  "TIME-SYNC": {
-  "rev": 3,
-  "fp": "a663c36d57d43a24",
+  "rev": 4,
+  "fp": "930f12a602022f12",
   "mp": "6dca438686eff4a9",
   "lg": "2be88ca4242c76e8"
  },
  "OBS-PLATES": {
-  "rev": 2,
-  "fp": "5439fcff0571c9ef",
+  "rev": 3,
+  "fp": "29d2287ad737a424",
   "mp": "369979f00574af37",
   "lg": "8712ee7cf6988185"
  },
  "WATCH-PLAN": {
-  "rev": 3,
-  "fp": "a8c50e641f19138e",
+  "rev": 4,
+  "fp": "4e2074e0286e1afd",
   "mp": "ab9614131bc86400",
+  "lg": "2be88ca4242c76e8"
+ },
+ "SOURCES": {
+  "rev": 1,
+  "fp": "45f4a1e742ba38a0",
+  "mp": "6dca438686eff4a9",
   "lg": "2be88ca4242c76e8"
  },
  "IF-THM-RAD-001": {
@@ -468,8 +474,8 @@
   "lg": "2be88ca4242c76e8"
  },
  "IF-COM-RX-001": {
-  "rev": 2,
-  "fp": "0a0dd51f07102707",
+  "rev": 3,
+  "fp": "45c94fead0765793",
   "mp": "e9549d468a80dc82",
   "lg": "2be88ca4242c76e8"
  },

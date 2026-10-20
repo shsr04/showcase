@@ -9,17 +9,16 @@ const graph = require('./lib/source-graph.cjs').sourceGraph('public/endurance/in
 const html = graph.map(asset => asset.source).join('\n');
 
 // Note: E4 removed records.ops.wayfinding, the only holder of the other readable addresses; arch re-publishes them through directories/labels (F2) and owns their check.
+// Note: Stores and Haven D addresses were hand-typed CONSULT AT body lines; they are now derived rows of the record view (87r recfacts), so no body text holds them.
 const required = [
   ['Operations address', 'CREW & OPS · SECTOR 1 : RING DECK / OPERATIONS CENTRE / OPERATIONS / OPERATIONS CENTRE CONSOLE'],
-  ['Stores address', 'HYDROPONICS · SECTOR 3 : RING DECK / AQUAPONICS & STORES / OFFICE / STORES'],
   ['Deck −2 entry route', 'ENTRY VIA: RING DECK / SECTOR 6 / SPARES VAULT · DECK −2 ↓'],
   ['Science Offices address', 'LABS · SECTOR 2 : RING DECK / SCIENCE WING / SCIENCE OFFICES / INFO LABS'],
-  ['Haven D address', 'POWER · SECTOR 4 : DECK −2 / HAVEN D / ALT OPS / ALTERNATE OPS CONSOLE'],
   ['Haven D entry route', 'ENTRY VIA: RING DECK / SECTOR 4 / HAVEN D · ALT OPS ↓'],
   ['provenance labels', 'CONSULT AT:'],
   ['source label', 'SOURCE:'],
   ['copy-holder label', 'COPY HELD:'],
-  ['G-2 external source', 'external moored buoy gateway G-2'],
+  ['G-2 external source', 'moored buoy gateway'],
 ];
 
 for (const [name, value] of required) {

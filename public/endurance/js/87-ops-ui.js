@@ -677,7 +677,7 @@ window.__halcyonFile = "87-ops-ui.js";
     },
   };
   const VIEWS = {
-    ops: [['overview', 'Subsystems'], ['work', 'Work'], ['runs', 'Traces'], ['diag', 'Diagnostics'], ['contacts', 'Contact windows'], ['docindex', 'Documentation index'], ['programs', 'Programs'], ['records', 'Records'], ['cw', 'Caution & warning'], ['controls', 'Controls']],
+    ops: [['overview', 'Subsystems'], ['work', 'Work'], ['runs', 'Traces'], ['diag', 'Diagnostics'], ['contacts', 'Contact windows'], ['docindex', 'Documentation index'], ['outcome', 'Conclusions'], ['programs', 'Programs'], ['records', 'Records'], ['cw', 'Caution & warning'], ['controls', 'Controls']],
     prog: [['editor', 'Programs'], ['work', 'Work'], ['runs', 'Traces'], ['readings', 'Readings'], ['diag', 'Diagnostics'], ['inspect', 'Inspect'], ['controls', 'Controls']],
     doc: [['search', 'Search'], ['manuals', 'Manuals held'], ['errors', 'Error catalogue']],
     stores: [['stock', 'Stock catalogue'], ['records', 'Store records']],
@@ -2318,9 +2318,41 @@ window.__halcyonFile = "87-ops-ui.js";
       return G.row('Pass ' + (wi + 1), `${w.endpoint || '—'} · opens ${fmtT(w.open)} · closes ${fmtT(w.close)}`, st + (st === 'forecast' ? ' · in ' + fmtDur(w.open - now) : st === 'open' ? ' · closes in ' + fmtDur(w.close - now) : ''), { item: 'cw:' + w.id, tip: 'planner window ' + w.id });
     });
     const fst = OPS.flight.state ? safe(() => OPS.flight.state(), null) : null;
+    // Note: C-015: one derived reception status line with its phases in order; it reads state and starts nothing.
+    const rcp = OPS.reception ? safe(() => OPS.reception.status(), null) : null;
+    const rrows = rcp ? [G.row('Status', rcp.line, null), G.row('Phases', rcp.phases.map((p) => (p.state === 'current' || p.state === 'failed' ? '[' + p.label + ']' : p.label)).join(' › '), null)].concat(rcp.last ? [G.row('Last reception', rcp.last.recordId, String(rcp.last.state).replace(/-/g, ' '))] : []) : [];
+    // Note: C-018: installed triggers of both hosts, kept forecast comparisons and the manoeuvre alternative are read-only views; nothing here starts, arms or executes.
+    const sci = OPS.science || null;
+    const srow = (x) => G.row(x.label, x.value, x.status === 'unknown' ? 'unknown' : x.status === 'short' ? 'short' : null);
+    const inst = sci && sci.installed ? safe(() => sci.installed(), []) || [] : [];
+    const instRows = inst.length ? inst.map((p) => G.row(p.id + (p.host ? ' · ' + p.host : ''), p.trigger.display, p.trigger.known ? null : 'unknown')) : [G.note('No installed program starts itself.')];
+    const cmp = sci && sci.comparisons ? safe(() => sci.comparisons(), []) || [] : [];
+    const cmpRows = [].concat(...cmp.map((c) => c.rows.map(srow)));
+    const man = sci && sci.maneuvers ? safe(() => sci.maneuvers(), []) || [] : [];
+    const manRows = [].concat(...man.map((m) => m.rows.map(srow)));
     main.appendChild(G.stack(
+      rcp ? G.panel('Reception', rrows) : null,
+      sci ? G.panel('Installed triggers · both hosts', instRows) : null,
+      cmpRows.length ? G.panel('Forecast comparison', cmpRows) : null,
+      manRows.length ? G.panel('Manoeuvre alternative · not executed', manRows) : null,
       G.panel(TITLE, rows.length ? [G.list(rows, { keep: 'contact-list', label: 'Contact windows' })] : [G.note('No feasible contact within the planning horizon.')]),
       fst ? G.panel('Orbit', [G.row('Period', fmtDur(fst.period), null), G.row('Phase', fmtVal(fst.orbitPhaseDeg) + '°', null), G.row('Light', fst.inEclipse ? 'in eclipse · sun in ' + fmtDur(fst.eclipseLeft) : 'sunlit · eclipse in ' + fmtDur(fst.eclipseIn), null)]) : null));
+  };
+
+  // Note: C-020: the conclusions panel is a read-only view of O.evidence.outcomeModel; it dispatches nothing.
+  RENDER.outcome = (main, t, full) => {
+    if (!full && busy()) return;
+    const G = OPS.grid;
+    main.innerHTML = '';
+    const E = OPS.evidence;
+    const m = E && E.outcomeModel ? safe(() => E.outcomeModel(), null) : null;
+    if (!m) { main.appendChild(G.stack(G.panel('Conclusions', [G.note('Conclusion service not responding.')]))); return; }
+    const L = E.outcomeLines(m);
+    const rows = []; let head = null;
+    for (const l of L) {
+      if (l.kind === 'head') { head = l.text; rows.push(G.row(head, '', null)); } else rows.push(G.note(l.text));
+    }
+    main.appendChild(G.stack(G.panel('Conclusions · read-only', rows)));
   };
 
   // -- shared documentation index (manual → terminal)
@@ -3157,7 +3189,7 @@ window.__halcyonFile = "87-ops-ui.js";
     main.innerHTML = '';
     const St = OPS.stores && OPS.stores.search ? OPS.stores : null;
     if (!St) { unavailable(main, 'Inventory service not responding.'); return; }
-    const q = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'aria-label': 'Search stock', placeholder: 'e.g. CTL_LINK, link, CL-2, locker_c' });
+    const q = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'aria-label': 'Search stock', placeholder: 'Name, code or location' });
     q.value = sel.q || '';
     const lst = G.list([], { keep: 'stock-list', label: 'Stock records', tall: true });
     const body = el('div', { class: 'og-stack', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'stock-detail', 'aria-label': 'Stock record' });
@@ -3295,7 +3327,7 @@ window.__halcyonFile = "87-ops-ui.js";
   const arrivalT = (r) => { const ts = (r.copies || []).map((c) => c.t).filter(Number.isFinite); return ts.length ? Math.min(...ts) : (r.provenance || {}).t; };
   // Note: only a record that arrived during the run can be unread; the seeded archive is not news. Opening it in this console marks it read (persisted with the ui part).
   const readKey = (tid, id) => tid + '|' + id;
-  const isUnread = (tid, r) => Number.isFinite(arrivalT(r)) && arrivalT(r) >= 0 && !ui.read.has(readKey(tid, r.id));
+  const isUnread = (tid, r) => (OPS.reception ? OPS.reception.unread(r, (id) => ui.read.has(readKey(tid, id))) : Number.isFinite(arrivalT(r)) && arrivalT(r) >= 0 && !ui.read.has(readKey(tid, r.id)));
   function recordsView(main, t, view) {
     const sel = S(t.id), G = OPS.grid;
     const side = recordSide(t, view);
@@ -3333,7 +3365,13 @@ window.__halcyonFile = "87-ops-ui.js";
       body.innerHTML = '';
       const r = cur.r, pv = r.provenance || {};
       const rows = [];
-      for (const [k, v] of [['Record', r.id + ' · ' + r.type], ['Category', (r.category || '—') + (r.evidence ? ' · evidence' : '')], ['Location', r.location || '—'], ['Source', pv.source || '—'], ['Recorded', fmtT(pv.t) + (Number.isFinite(pv.t) ? ' (' + fmtAge(OPS.clock.t - pv.t) + ' ago)' : '')], ['Note', pv.note || '—']]) rows.push(G.row(k, v, null));
+      for (const [k, v] of [['Record', r.id + ' · ' + r.type], ['Category', (r.category || '—')], ['Location', r.location || '—']]) rows.push(G.row(k, v, null));
+      // Note: C-005: Source, Produced, Received at, Copy held, Consult at, Claims and Reception are separate rows from the provenance view (87r), never from the record text.
+      const rf = safe(() => OPS.recordFacts(r.id), null);
+      const WARN = new Set(['unknown', 'partial', 'lost', 'degraded', 'corrupt', 'absent-at-source', 'lost-copy', 'mismatch', 'none']);
+      if (rf) for (const f of rf.rows) rows.push(G.row(f.label, f.value, WARN.has(f.state) && f.label !== 'Claims' ? G.strong('attention', String(f.state).replace(/-/g, ' ')) : null));
+      else for (const [k, v] of [['Source', pv.source || '—'], ['Recorded', fmtT(pv.t) + (Number.isFinite(pv.t) ? ' (' + fmtAge(OPS.clock.t - pv.t) + ' ago)' : '')]]) rows.push(G.row(k, v, null));
+      if (pv.note) rows.push(G.row('Note', pv.note, null));
       if (cur.copies.length) cur.copies.forEach((c, i) => rows.push(G.row(i ? '' : 'Copies', c.store, cur.live.includes(c) ? 'read' : 'no response', { strong: cur.live.includes(c) ? null : 'attention', cell: 'trail' })));
       else rows.push(G.row('Copies', 'local', null));
       rows.push(cur.ok ? G.code(recText(r)) : G.row('Contents', 'No surviving copy reachable from this console · contents unavailable', null));
@@ -3508,7 +3546,9 @@ window.__halcyonFile = "87-ops-ui.js";
   }
   function choose(cands, base, label, small, room) {
     const near = (c) => taken.some((q) => Math.abs(q.base - base) < 1 && Math.hypot(wrapD(q.s - c.s), q.y - c.y) < 2.6);
-    const fits = (c) => !near(c) && !(small ? wallLabelHit(c, base, 0.42, 0.18, 2.1) : wallLabelHit(c, base, 0.62, 0.3, 2.5)) && (small ? spotFree(c, base, 0.42, 0.18) : spotFree(c, base));
+    // Note: a console box never stands in an archway lane of a deck wing (arch partition +-1.9 m along s, arch span +-1 m across), so every published arch stays passable.
+    const archLane = (c) => Object.values((H.ring && H.ring.wings) || {}).some((w) => w.deck && (w.arches || []).some((a) => Math.abs(wrapD(c.s - a.s)) < 1.9 && c.y > a.a - 1.0 && c.y < a.b + 1.0));
+    const fits = (c) => !near(c) && !archLane(c) && !(small ? wallLabelHit(c, base, 0.42, 0.18, 2.1) : wallLabelHit(c, base, 0.62, 0.3, 2.5)) && (small ? spotFree(c, base, 0.42, 0.18) : spotFree(c, base));
     // Note: rm-P1: wallClear records whether the chosen spot passed fits(); the fallback below records false and the wall-label audit fails on it.
     const mark = (c, clear) => (c ? Object.assign(c, { wallClear: clear }) : c);
     if (room) {

@@ -585,6 +585,8 @@ window.__halcyonFile = "87a-ops-progui.js";
           add(G.buttons(btn(shown ? 'Shown' : 'Show operands', () => { X.stashEditor(); sel.bind = c.id; sel.pgctl = c.source; sel.node = 'procedure'; redraw(); }), editBtn(c.id, c.source)));
         });
         r.starts.filter((s) => s.type !== 'control').forEach((s, i) => add(R(i ? '' : 'Other starts', s.text)));
+        // Note: installed trigger, next start and unresolved items come from the resolved plan; unknown stays Unknown / resolved when triggered.
+        if (OPS.science && OPS.science.rows) for (const x of safe(() => OPS.science.rows(pr.id), []) || []) add(R(x.label, x.value, x.status === 'unknown' ? 'unknown' : x.status === 'short' ? 'short' : ''));
       } else if (n.kind === 'run' || n.kind === 'order' || n.kind === 'jobs') {
         add(R(KIND_LABEL[n.kind], n.name || n.title, n.trail || ''));
         if (n.pending) add(G.note(n.kind === 'run' ? 'Nothing has been started from this path yet.' : 'No physical work was issued.'));

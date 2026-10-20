@@ -1,0 +1,472 @@
+{
+ "note": "Note: one registry of what proves H-n (C-004 AC1/AC4): gate text, matrix entries, checks, evidence class, status. Generated once from concept-spec.md section H and guided-matrix.json; status is never met without a Verify/Review result; the final completion report is generated from this file, no free text.",
+ "statusValues": [
+  "met",
+  "incomplete"
+ ],
+ "rows": [
+  {
+   "id": "H0",
+   "title": "Establish the candidate and the first playable check",
+   "gate": "a reproducible fresh start and candidate URL are available. No plant state has been patched merely to make a playtest possible.",
+   "items": [
+    "C-004"
+   ],
+   "matrixEntries": [
+    "A01"
+   ],
+   "checks": [
+    "exploration",
+    "opening",
+    "opening-baseline",
+    "regress"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "gapEntries": [],
+   "remainingEvidence": [
+    "Fresh-player verified"
+   ]
+  },
+  {
+   "id": "H1",
+   "title": "Wake, find Operations, understand ACK",
+   "gate": "an unfamiliar player can identify the direction to Operations at the Ring Deck exit, reach it, and distinguish “acknowledged” from “fixed,” with no authored repair report and no developer movement.",
+   "items": [
+    "C-004"
+   ],
+   "matrixEntries": [
+    "A01",
+    "A02",
+    "A03",
+    "A28",
+    "A29",
+    "A32",
+    "A37"
+   ],
+   "checks": [
+    "docs-grid",
+    "exploration",
+    "hall-sync",
+    "lane-arrows",
+    "opening",
+    "opening-baseline",
+    "opening-legs",
+    "origins",
+    "programs-grid",
+    "regress",
+    "routes",
+    "typography",
+    "worker-views"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Geometric inspection",
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "gapEntries": [
+    "A03",
+    "A29",
+    "A32",
+    "A37"
+   ],
+   "remainingEvidence": [
+    "Route walked",
+    "Fresh-player verified"
+   ]
+  },
+  {
+   "id": "H2",
+   "title": "Make the service routes physically usable",
+   "gate": "the default human repair circuit can be walked without changing a quest flag, reading a record, or opening equipment through a debug API. Restore/save/load retain the same legitimate boundary states.",
+   "items": [
+    "C-004"
+   ],
+   "matrixEntries": [
+    "A04",
+    "A05",
+    "A28",
+    "A29",
+    "A30",
+    "A31",
+    "A32"
+   ],
+   "checks": [
+    "arch-walk",
+    "exploration",
+    "hall-sync",
+    "label-overlap",
+    "lane-arrows",
+    "opening",
+    "origins",
+    "routes",
+    "routes-negative",
+    "service-groups",
+    "supply-cause",
+    "worker-views"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Geometric inspection",
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "gapEntries": [
+    "A29",
+    "A30",
+    "A32"
+   ],
+   "remainingEvidence": [
+    "Route walked",
+    "Fresh-player verified"
+   ]
+  },
+  {
+   "id": "H3",
+   "title": "Diagnose Loop B and restore the robot's access supply",
+   "gate": "the player can find and operate the correct breaker from the diagnosis, sees the actual result, and can identify the Robotics service location without typing an internal ID or reading a newly invented report. `THERM-SERVICE §6` remains a working deep link.",
+   "items": [
+    "C-004"
+   ],
+   "matrixEntries": [
+    "A06",
+    "A07",
+    "A28",
+    "A32",
+    "A33"
+   ],
+   "checks": [
+    "breaker-links",
+    "exploration",
+    "opening",
+    "origins",
+    "regress",
+    "thermal",
+    "work",
+    "worker-views"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "gapEntries": [
+    "A32"
+   ],
+   "remainingEvidence": [
+    "Fresh-player verified"
+   ]
+  },
+  {
+   "id": "H4",
+   "title": "Complete the first repair without guessing or waiting at the console",
+   "gate": "a fresh player can answer all four questions from the interface: which target/source to change, which physical control starts it, whether it is working, and which operation remains. They complete a valid main OR backup repair, leave during work, return, and find the correct outcome. An early Fab visit and a stale binding are supported paths, not traps.",
+   "items": [
+    "C-004"
+   ],
+   "matrixEntries": [
+    "A08",
+    "A09",
+    "A10",
+    "A11",
+    "A12",
+    "A13",
+    "A14",
+    "A15",
+    "A16",
+    "A28",
+    "A32",
+    "A33",
+    "A34",
+    "A35",
+    "A36"
+   ],
+   "checks": [
+    "control-feedback",
+    "exploration",
+    "first-frame",
+    "opening",
+    "origins",
+    "programming-ui",
+    "regress",
+    "simulation",
+    "stores",
+    "thermal",
+    "work",
+    "worker-views"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "gapEntries": [
+    "A12",
+    "A16",
+    "A32",
+    "A36"
+   ],
+   "remainingEvidence": [
+    "Route walked",
+    "Fresh-player verified"
+   ]
+  },
+  {
+   "id": "H5",
+   "title": "Complete documentation cleanup everywhere",
+   "gate": "no visible monospace text on DOC surfaces, no duplicate full interface section, no multiplied generic error headings, no inaccessible essential operating instruction. The player's new short service pages contain everything needed for H3/H4 without the optional crew notices.",
+   "items": [
+    "C-004"
+   ],
+   "matrixEntries": [
+    "A17",
+    "A18",
+    "A19",
+    "A32",
+    "A37"
+   ],
+   "checks": [
+    "docs",
+    "docs-grid",
+    "exploration",
+    "opening",
+    "origins",
+    "programs-grid",
+    "typography",
+    "worker-views"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Simulation verified",
+    "Source inspected"
+   ],
+   "gapEntries": [
+    "A17",
+    "A32",
+    "A37"
+   ],
+   "remainingEvidence": [
+    "Fresh-player verified"
+   ]
+  },
+  {
+   "id": "H6",
+   "title": "Receive the first evidence and locate its sources",
+   "gate": "an interrupted first reception and a missed first pass both remain intelligible. Receiving a later available pass can reveal the same ordinarily queued evidence if it is still retained upstream. The player can locate the onboard consultation point without mistaking an external source for a room.",
+   "items": [
+    "C-004",
+    "C-015"
+   ],
+   "matrixEntries": [
+    "A16",
+    "A20",
+    "A32"
+   ],
+   "checks": [
+    "origins",
+    "thermal",
+    "work",
+    "worker-views"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Simulation verified"
+   ],
+   "gapEntries": [
+    "A16",
+    "A20",
+    "A32"
+   ],
+   "remainingEvidence": [
+    "Route walked",
+    "Fresh-player verified"
+   ]
+  },
+  {
+   "id": "H7",
+   "title": "Optional physical projects while work continues",
+   "gate": "the player can start a long job, take one of these journeys, and see the unchanged job identity/result on return. None of these projects is required merely to fill a contact wait. Declining them remains a viable campaign path.",
+   "items": [
+    "C-004",
+    "C-016"
+   ],
+   "matrixEntries": [
+    "A21",
+    "A22",
+    "A32"
+   ],
+   "checks": [
+    "origins",
+    "worker-views"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Simulation verified"
+   ],
+   "gapEntries": [
+    "A21",
+    "A22",
+    "A32"
+   ],
+   "remainingEvidence": [
+    "Fresh-player verified"
+   ]
+  },
+  {
+   "id": "H8",
+   "title": "Observe Thalia and investigate possible departure routes",
+   "gate": "one low-quality plate and one blocked survey produce useful, truthful outcomes. Neither is silently marked successful by campaign bookkeeping. No-burn and no-port-survey investigation paths remain playable.",
+   "items": [
+    "C-004",
+    "C-017"
+   ],
+   "matrixEntries": [
+    "A23",
+    "A32"
+   ],
+   "checks": [
+    "origins",
+    "worker-views"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Simulation verified"
+   ],
+   "gapEntries": [
+    "A23",
+    "A32"
+   ],
+   "remainingEvidence": [
+    "Fresh-player verified"
+   ]
+  },
+  {
+   "id": "H9",
+   "title": "Distinguish missing upstream data and prepare the experiment",
+   "gate": "useful compact/long observations, poor-quality measurements, unresolved plans, late/mismatched forecasts and absent unsupported source data have distinct truthful results. Equivalent supported nested programs are recognized, changed dependencies are detected, and forecast payloads remain immutable after local edits. When independent prospective/source-exchange evidence exists, its actual receipt/observation timing fits a real pass; the fixture must demonstrate its general producer and causal path. Local success produces no remote data. No hardcoded pass or stronger ending is guaranteed.",
+   "items": [
+    "C-004",
+    "C-018",
+    "C-026",
+    "C-027",
+    "C-028",
+    "C-029",
+    "C-030"
+   ],
+   "matrixEntries": [
+    "A24",
+    "A25",
+    "A32"
+   ],
+   "checks": [
+    "origins",
+    "worker-views"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Simulation verified"
+   ],
+   "gapEntries": [
+    "A24",
+    "A25",
+    "A32"
+   ],
+   "remainingEvidence": [
+    "Fresh-player verified"
+   ]
+  },
+  {
+   "id": "H10",
+   "title": "Prepare, reach and leave the actual refuge",
+   "gate": "a successful watch and an abandoned-but-survived watch both preserve their real jobs/results and chosen utility settings. Test arrival near automatic closure, already sealed refuge, unsafe release and a missing/stale dose sample. No elapsed-time flag alone grants safe passage.",
+   "items": [
+    "C-004",
+    "C-019"
+   ],
+   "matrixEntries": [
+    "A26",
+    "A27",
+    "A32"
+   ],
+   "checks": [
+    "origins",
+    "regress",
+    "routes-release",
+    "routes-release-semantics",
+    "worker-views"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Geometric inspection",
+    "Simulation verified"
+   ],
+   "gapEntries": [
+    "A26",
+    "A27",
+    "A32"
+   ],
+   "remainingEvidence": [
+    "Route walked",
+    "Fresh-player verified"
+   ]
+  },
+  {
+   "id": "H11",
+   "title": "Frame nine, bounded conclusions and the return walk",
+   "gate": "compare all generally supported living conclusions and explicitly test unavailable stronger claims, equivalent evidence in alternate packets/copies, counterfeit labels, evidence loss, death/run-end and save/resume. Stronger-case fixtures must use actual general producers/causal receipt, not synthetic campaign flags. No end-state cleanup changes plant state outside installed commands or physical processes.",
+   "items": [
+    "C-004",
+    "C-020"
+   ],
+   "matrixEntries": [
+    "A27",
+    "A32"
+   ],
+   "checks": [
+    "origins",
+    "regress",
+    "worker-views"
+   ],
+   "recovery": "matrix entries listed (recovery cases are the A-entries with remainingEvidence)",
+   "status": "incomplete",
+   "statusReason": "Implement status only; Verify and Review set met. Fresh-player and CP playtest evidence is never claimed by agents.",
+   "evidenceClasses": [
+    "Simulation verified"
+   ],
+   "gapEntries": [
+    "A27",
+    "A32"
+   ],
+   "remainingEvidence": [
+    "Route walked",
+    "Fresh-player verified"
+   ]
+  }
+ ]
+}

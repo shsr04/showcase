@@ -66,8 +66,8 @@ window.__halcyonFile = "30-ring.js";
   const LANE_STENCILS = [];
   const DECKB = {
     ops: { s: 122, side: 1, ls: 36, D: 18, h: 8.4, label: 'Operations Centre' },
-    commons: { s: segMid(0) - 135, side: -1, ls: 60, D: 19, h: 4.8, label: 'Crew Commons' },
-    science: { s: segMid(1) - 130, side: 1, ls: 64, D: 19, h: 4.8, label: 'Science Wing' },
+    commons: { s: segMid(0) - 135, side: -1, ls: 60, D: 19, h: 5.0, label: 'Crew Commons' },
+    science: { s: segMid(1) - 130, side: 1, ls: 64, D: 19, h: 5.0, label: 'Science Wing' },
     observatory: { s: segMid(1) - 20, side: -1, ls: 22, D: 26, h: 7.6, label: 'Observatory' },
     growA: { s: segMid(2) - 150, side: 1, ls: 45, D: 19, h: 5.6, label: 'Grow Hall A' },
     growB: { s: segMid(2) - 150, side: -1, ls: 45, D: 19, h: 5.6, label: 'Grow Hall B' },
@@ -1339,6 +1339,14 @@ bool ring_inBuilding(float s, float y, float hgt) {
   // ------------------------------------------------------------------ facility kit: segmented walls with openings, sliding doors, wings, descent portals
   const WARM_WIN = 0xffd9a8, COOL_WIN = 0xcfefff, BLUE = 0xdfe7ee;
   const WT = 0.2, DH = 2.35, RIB_STEP = 6;
+  // Note: plan-less levels (hand-built, no wing plan) publish their A30 data here: {hallW, hallH, hc, ribs, arches, rooms}, read by scripts/guided-interiors-check.cjs.
+  const planless = {};
+  // Note: one rib rule for plan-less levels: 6 m grid from `first`, skipped within 2.0 m of a door; same record shape as W.ribs.
+  function ribRecord(first, last, doors) {
+    const rec = { first, last, step: RIB_STEP, doorClear: 2.0, doors: doors.slice(), stair: null, at: [] };
+    for (let s = first; s < last; s += RIB_STEP) if (!doors.some((d) => Math.abs(d - s) < rec.doorClear)) rec.at.push(s);
+    return rec;
+  }
   // Note: box split into <= 8 m pieces along s, so long walls and slabs follow the deck curvature.
   // Note: inner seams are mitred on the seam's radial plane so neighbouring chunks butt exactly (no overlap wedge, no coplanar z-fight; stillsjudge-4 dP rod).
   function bxs(mb, s0, s1, y, hy, h0, h1, base = BASE) {
@@ -1602,7 +1610,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
         if (r.link && Math.abs(u - r.u1) < 0.05) ops.push({ a: r.yc - 0.9, b: r.yc + 0.9, k: 'slide', frame: r.frame, accent: r.accent });
         // Note: arch = a leafless 2 m archway (2.5 m high) in the partition at the room's u1, 1.4 m in from the hall wall; it joins two rooms of one band (A30 connected volumes, no door leaf).
         const aq = rooms.find((q) => q.arch && q.band === r.band && Math.abs(q.u1 - u) < 0.05);
-        if (aq) { const yh = aq.at(1.4); ops.push({ a: Math.min(yh - 1, yh + 1), b: Math.max(yh - 1, yh + 1), k: 'gap', top: 2.5 }); }
+        if (aq) { const yh = aq.at(1.4), a0 = Math.min(yh - 1, yh + 1), b0 = Math.max(yh - 1, yh + 1); ops.push({ a: a0, b: b0, k: 'gap', top: 2.5 }); (W.arches = W.arches || []).push({ s: S(u), a: a0, b: b0, w: b0 - a0, top: 2.5, band: r.band, room: aq.label }); }
         wall(mb, 'y', S(u), p0, p1, r.band === 'f' ? top1 : top, ops, intW);
       }
     }
@@ -1647,9 +1655,21 @@ bool ring_inBuilding(float s, float y, float hgt) {
       ceil(S(e - vw / 2), S(e + vw / 2), 0, hA, hc, 3); floorPad(S(e - vw / 2), S(e + vw / 2), 0, hA, 0x4a5058);
     } else {
       mt(mb, 0xffffff, 0.3, 0, 0.4);
-      for (let u = hallU[0] + 2; u < hallU[1] - 1; u += 5) bx(mb, S(u), W.hallY, 1.2, 0.2, 2.94, 2.99);
-      for (const r of rooms) for (let s = r.s0 + 3; s < r.s1 - 1; s += 6) bx(mb, s, r.yc, 1.1, 0.2, 2.94, 2.99);
-      for (let d = 2; d < hA; d += 4) bx(mb, S(e), Y(d), 0.2, 0.9, 2.94, 2.99);
+      // Note: below deck the hall ceiling is the level height (HOME_CORE.height 4.2 m); ribs follow the deck rule (6 m, skipped at doors) and are published for the A30 check.
+      W.hallH = hc; W.hc = hc;
+      if (PAL) {
+        const dsU = [e, ...rooms.filter((r) => r.band !== 'x' && r.door !== null && r.door !== undefined).map((r) => r.door)];
+        mt(mb, PAL.trim, 0.45, 0.5, 0, 2);
+        W.ribs = { first: S(hallU[0]) + 3, last: S(hallU[1]) - 1, step: RIB_STEP, doorClear: 2.0, doors: dsU.map((u) => S(u)), stair: null, at: [] };
+        for (let s = S(hallU[0]) + 3; s < S(hallU[1]) - 1; s += RIB_STEP) {
+          if (dsU.some((u) => Math.abs(S(u) - s) < 2.0)) continue;
+          W.ribs.at.push(s);
+          bx(mb, s, Y(hA) + dir * (WT / 2 + 0.06), 0.15, 0.06, 0, hc); bx(mb, s, Y(hB) - dir * (WT / 2 + 0.06), 0.15, 0.06, 0, hc);
+        }
+      }
+      for (let u = hallU[0] + 2; u < hallU[1] - 1; u += 5) bx(mb, S(u), W.hallY, 1.2, 0.2, hc - 0.06, hc - 0.01);
+      for (const r of rooms) for (let s = r.s0 + 3; s < r.s1 - 1; s += 6) bx(mb, s, r.yc, 1.1, 0.2, HC.height - 0.06, HC.height - 0.01);
+      for (let d = 2; d < hA; d += 4) bx(mb, S(e), Y(d), 0.2, 0.9, HC.height - 0.06, HC.height - 0.01);
     }
     // Note: wayfinding stripe along the hallway floor.
     // Note: the functional route line runs from the entrance vestibule along the hall, in the facility's route colour (F5); 0.34 m wide.
@@ -1938,7 +1958,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     slab(mb, s0, s1, -15, 15);
     lvlRects.push({ s0, s1, y0: -15, y1: 15, ceil: true, label: L.label });
     portal(mb, key, L.sP, L.side, o.sign || L.label.toUpperCase() + ' ↓');
-    const W = wing(Object.assign({ mb, key, s: L.sP, u0: L.u0, u1: L.u1, side: L.side, D: 30, hall: [13, 17], entry: 10.5, label: L.label, plate: L.plate, rooms }, o));
+    const W = wing(Object.assign({ mb, key, s: L.sP, u0: L.u0, u1: L.u1, side: L.side, D: 30, hall: [12.5, 17.5], entry: 10.5, label: L.label, plate: L.plate, rooms }, o));
     if (o.extra) o.extra(mb, W);
     flushGlass();
     wingInfo[key] = infoOf(W, { deck: false, side: L.side, sP: L.sP });
@@ -2160,17 +2180,18 @@ bool ring_inBuilding(float s, float y, float hgt) {
   const bayHalf = (rm) => (rm.svc === true ? 3.0 : rm.svc || 3.0);
   function fDesks(mb, rm, n, t, col = 0xe9ecee) {
     t = t === undefined ? rm.depth - 0.9 : t;
-    const y = rm.at(t), w = (rm.hs * 2 - 1.4) / n, bay = bayOf(rm);
+    // Note: a room with an archway keeps its desk row 1.9 m clear of both partitions, so the 0.42 m capsule has a lane (A30 arch clearance).
+    const lead = rm.arch ? 1.9 : 0.7, y = rm.at(t), w = (rm.hs * 2 - 2 * lead) / n, bay = bayOf(rm);
     for (let q = 0; q < n; q++) {
-      const s = rm.s0 + 0.7 + (q + 0.5) * w, hw = Math.min(0.8, w / 2 - 0.1);
+      const s = rm.s0 + lead + (q + 0.5) * w, hw = Math.min(0.8, w / 2 - 0.1);
       if (bay !== null && Math.abs(s - bay) < bayHalf(rm) + hw) continue;
       if (KIT) { kitAdd('desk', s, y, 0, rm.face, { w: hw * 2, d: 0.8, h: 0.75, color: col }); monitor(mb, s, y + rm.inw * 0.17, 0.75, rm.face); }
       else { table(mb, s, y, hw, 0.4, 0.75, col); screen(mb, s, y - rm.inw * 0.2, 1.12, 0.3, 0.19, rm.face, 0x8fd6ff, 0.3); }
       chair(mb, s, y - rm.inw * 0.85, 0x39434e, undefined, faceInOf(rm));
       if (q % 2 === 0) mug(mb, s + Math.min(0.45, hw - 0.12), y - rm.inw * 0.05, 0.75);
     }
-    if (bay === null) ob(rm.sc, y, rm.hs - 0.6, 0.45, 0.9);
-    else for (const [a, b] of [[rm.s0 + 0.7, bay - bayHalf(rm)], [bay + bayHalf(rm), rm.s1 - 0.7]]) if (b - a > 0.5) ob((a + b) / 2, y, (b - a) / 2, 0.45, 0.9);
+    if (bay === null) ob(rm.sc, y, rm.hs - lead + 0.1, 0.45, 0.9);
+    else for (const [a, b] of [[rm.s0 + lead, bay - bayHalf(rm)], [bay + bayHalf(rm), rm.s1 - lead]]) if (b - a > 0.5) ob((a + b) / 2, y, (b - a) / 2, 0.45, 0.9);
   }
   function fShelves(mb, rm, rows, cols, h = 2.2, t0 = 1.6) {
     for (let k = 0; k < rows; k++) {
@@ -2180,19 +2201,19 @@ bool ring_inBuilding(float s, float y, float hgt) {
     }
   }
   function fCabs(mb, rm, rows, h = 2.1, t0 = 1.8) {
-    const srv = KIT && isServerRoom(), pitch = srv ? 0.62 : 0.82, n = Math.max(1, Math.floor((rm.hs * 2 - 1.6) / pitch));
+    const srv = KIT && isServerRoom(), pitch = srv ? 0.62 : 0.82, n = Math.max(1, Math.floor((rm.hs * 2 - 1.6) / pitch)), sc = rm.sc;
     // Note: 1 m deep kit racks start 1.75 m in from the door wall so the entry stays open.
     if (srv) t0 = Math.max(t0, 2.3);
     const hasDoor = rm.door !== null && rm.door !== undefined && rm.S, cut = bayOf(rm) !== null ? [bayOf(rm), bayHalf(rm)] : hasDoor ? [rm.S(rm.door), (rm.dw || (rm.slide ? 1.8 : 1.2)) / 2 + 0.3] : null;
     for (let k = 0; k < rows; k++) {
       // Note: kit racks are 1 m deep, so their rows keep 0.55 m clear of the back wall.
       const t = rows === 1 ? rm.depth - (srv ? 0.7 : 0.5) : t0 + ((rm.depth - t0 - (srv ? 0.7 : 0.5)) * k) / (rows - 1), y = rm.at(t);
-      if (srv) { for (let q = 0; q < n; q++) kitPut('serverRack', rm.sc + (q - (n - 1) / 2) * pitch, y, 0, rm.face, {}); ob(rm.sc, y, n * pitch / 2 + 0.05, 0.55, 2.2); }
-      else if (cut === null || (bayOf(rm) === null && t >= rm.depth / 2)) { cabinets(mb, rm.sc, y, n, rm.face, h); ob(rm.sc, y, n * 0.41 + 0.05, 0.35, h); }
+      if (srv) { for (let q = 0; q < n; q++) kitPut('serverRack', sc + (q - (n - 1) / 2) * pitch, y, 0, rm.face, {}); ob(sc, y, n * pitch / 2 + 0.05, 0.55, 2.2); }
+      else if (cut === null || (bayOf(rm) === null && t >= rm.depth / 2)) { cabinets(mb, sc, y, n, rm.face, h); ob(sc, y, n * 0.41 + 0.05, 0.35, h); }
       else {
         // Note: the row is cut by the service bay (6 m, SWITCHGEAR 8.8 m) on the door axis: a cabinet group on each side.
         // Note: E-032: without a bay, a row in the front half of the room still leaves the doorway open (door width + 0.6 m), so the entry and the inside door plate stay in view from the room.
-        const W = n * 0.82, L = rm.sc - W / 2, R = rm.sc + W / 2;
+        const W = n * 0.82, L = sc - W / 2, R = sc + W / 2;
         for (const [a, b] of [[L, Math.min(R, cut[0] - cut[1])], [Math.max(L, cut[0] + cut[1]), R]]) {
           const m = Math.floor((b - a) / 0.82);
           if (m >= 1) { cabinets(mb, (a + b) / 2, y, m, rm.face, h); ob((a + b) / 2, y, m * 0.41 + 0.05, 0.35, h); }
@@ -2534,7 +2555,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
   // ------------------------------------------------------------------ programs: one cluster per segment (SPEC 1.5 + 11.4, placements per research/GAPS.md; see notes/ring.md)
   const dyn = [], grounds = [], placeAt = {}, wingInfo = {};
   const infoOf = (W, extra) => Object.assign({ entryS: W.entryS, exitS: W.exitS, hallY: W.hallY, hallSegs: W.hallSegs, y0: W.Y(0), dir: W.dir, hA: W.hA, hB: W.hB, hallH: W.hallH, hc: W.hc,
-    ribs: W.ribs || null, rooms: W.rooms.map((r) => ({ label: r.label, band: r.band, arch: !!r.arch, u1: r.u1, s0: r.s0, s1: r.s1, sc: r.sc, yc: r.yc, door: r.door === null || r.door === undefined || r.band === 'x' ? null : W.S(r.door), inw: r.inw, y1: r.at(1.5) })) }, extra);
+    ribs: W.ribs || null, arches: W.arches || [], rooms: W.rooms.map((r) => ({ label: r.label, band: r.band, arch: !!r.arch, link: !!r.link, u1: r.u1, s0: r.s0, s1: r.s1, sc: r.sc, yc: r.yc, door: r.door === null || r.door === undefined || r.band === 'x' ? null : W.S(r.door), inw: r.inw, y1: r.at(1.5) })) }, extra);
   function deckWing(key, o) {
     const b = DECKB[key];
     const W = wing(Object.assign({ mb: chOf(b.s).L0, key, s: b.s, ls: b.ls, side: b.side, D: b.D, h: b.h, hall: b.hall, label: b.label }, o));
@@ -2766,7 +2787,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     placeAt.ops = { s: W.S(-9), y: W.Y(10.2), look: [0.35, 1, 0.12] };
 
     const K = deckWing('commons', { entry: 0, code: 'S1 · COMMONS · PRESSURE DOOR', stripe: 0x2e8a4a, rooms: [
-      { u0: -60, u1: -46, band: 'f', label: 'HYGIENE', door: -53, win: null, fill: (mb, rm) => {
+      { u0: -60, u1: -46, band: 'f', label: 'HYGIENE', arch: true, door: -53, win: null, fill: (mb, rm) => {
         for (let q = 0; q < 5; q++) { const s = rm.s0 + 1.6 + q * 2.4; mt(mb, 0xdfe7ee, 0.3); bx(mb, s + 1.15, rm.at(rm.depth - 0.8), 0.04, 0.8, 0, 2.1); mt(mb, 0x9ab8c8, 0.6); bx(mb, s, rm.at(rm.depth - 1.6), 1.0, 0.02, 0.2, 2.0); mt(mb, 0xc9ced3, 0.3, 0.8); cy(mb, s, rm.at(rm.depth - 0.3), 0.08, 1.9, 2.0, 8); bx(mb, s, rm.at(rm.depth - 1.6), 1.12, 0.015, 2.0, 2.03); cy(mb, s, rm.at(rm.depth - 0.3), 0.015, 2.0, 2.4, 6); }
         mt(mb, 0xdfe3e6, 0.45); bx(mb, rm.s0 + 0.45, rm.at(2.0), 0.28, 1.15, 0, 0.8);
         mt(mb, 0xf4f6f7, 0.3); bx(mb, rm.s0 + 0.45, rm.at(2.0), 0.3, 1.2, 0.8, 0.9); ob(rm.sc, rm.at(rm.depth - 0.9), rm.hs - 0.5, 0.9, 2.1); ob(rm.s0 + 0.45, rm.at(2.0), 0.35, 1.25, 0.9);
@@ -2789,7 +2810,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
         fLockers(mb, Object.assign({}, rm, { sc: rm.s0 + 4 }), 8); fBench(mb, Object.assign({}, rm, { sc: rm.s0 + 4 }), 2.0, 4);
       } },
       { u0: 40, u1: 60, band: 'f', label: 'LINEN · STORES', win: 'high', door: 50, fill: (mb, rm) => fShelves(mb, rm, 2, [0xf4f6f7, 0xdfe7ee, 0x9ab8c8], 2.2, 2.2) },
-      { u0: -60, u1: -40, band: 'b', label: 'GALLEY', door: -50, glass: 'win', floor: 0xd8dcdf, fill: (mb, rm) => {
+      { u0: -60, u1: -40, band: 'b', label: 'GALLEY', arch: true, door: -50, glass: 'win', floor: 0xd8dcdf, fill: (mb, rm) => {
         const yb = rm.at(rm.depth - 0.9);
         mt(mb, 0xc9ced3, 0.35, 0.6, 0, 2); bxs(mb, rm.s0 + 0.6, rm.s1 - 0.6, yb, 0.4, 0, 0.9);
         mt(mb, 0x1b1d20, 0.3, 0.3); for (let q = 0; q < 3; q++) bx(mb, rm.s0 + 3 + q * 2.2, yb, 0.6, 0.35, 0.9, 0.92);
@@ -2871,7 +2892,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
         obc(cs, y, 1.35, 2.6); ob(cs - 2.2, y, 2.0, 0.4, 0.9);
         mt(mb, 0x8d949b, 0.3, 0.8); cy(mb, rm.s1 - 2, rm.at(rm.depth - 1.5), 0.08, 0, 2.6, 8); bx(mb, rm.s1 - 2, rm.at(rm.depth - 2.3), 0.1, 0.8, 2.3, 2.4); mt(mb, 0xf4f6f7, 0.4); bx(mb, rm.s1 - 2, rm.at(rm.depth - 3), 0.25, 0.2, 1.8, 2.3);
       } },
-      { u0: -26, u1: -12, band: 'f', label: 'DENTAL', door: -19, glass: 'win', floor: 0xcfe3e8, fill: (mb, rm) => {
+      { u0: -26, u1: -12, band: 'f', arch: true, label: 'DENTAL', door: -19, glass: 'win', floor: 0xcfe3e8, fill: (mb, rm) => {
         const cs = rm.sc, y = rm.at(6);
         mt(mb, 0x6fb7c9, 0.5); bx(mb, cs, y, 0.35, 0.35, 0.4, 0.55); bx(mb, cs + 0.45, y, 0.45, 0.3, 0.55, 0.7); bx(mb, cs - 0.4, y, 0.1, 0.3, 0.55, 1.3);
         mt(mb, 0x8d949b, 0.3, 0.8); bx(mb, cs + 0.3, y + 0.6, 0.03, 0.03, 0, 1.8); bx(mb, cs + 0.3, y + 0.3, 0.03, 0.3, 1.8, 1.83);
@@ -2940,14 +2961,14 @@ bool ring_inBuilding(float s, float y, float hgt) {
   function progLabs() {
     const labR = (u0, u1, label, door) => ({ u0, u1, band: 'b', label, door, glass: 'glass', floor: 0xd8dcdf, fill: (mb, rm) => { fLabBench(mb, rm); shelf(mb, rm.s0 + 3, rm.at(rm.depth - 0.4), 2, 0.3, 2.2, 5, binFill([0xf4f6f7, 0xff7a1a, 0x7d858d])); ob(rm.s0 + 3, rm.at(rm.depth - 0.4), 2.1, 0.35, 2.2); } });
     const Sw = deckWing('science', { entry: 0, code: 'S2 · SCIENCE · PRESSURE DOOR', stripe: 0x6fb7c9, rooms: [
-      { u0: -64, u1: -44, band: 'f', label: 'TELEOP SUITE', door: -54, win: 'high', floor: 0x3a3f45, fill: (mb, rm) => {
+      { u0: -64, u1: -44, band: 'f', label: 'TELEOP SUITE', arch: true, door: -54, win: 'high', floor: 0x3a3f45, fill: (mb, rm) => {
         for (let q = -1; q <= 1; q++) wallScreen(mb, rm.sc + q * 3.6, rm.at(rm.depth - 0.15), 1.65, 3.2, 1.3, rm.face);
         for (let q = -1; q <= 1; q++) console1(mb, rm, rm.sc + q * 3.6, 2.6);
         mt(mb, 0xe0b000, 0.5, 0.2); hc(mb, rm.s0 + 1.8, rm.at(1.6), 0.9, 0.5, 2.0, 'y', 16); saddles(mb, rm.s0 + 1.8, rm.at(1.6), 0.9, 0.5, 2.0, 'y'); ob(rm.s0 + 1.8, rm.at(1.6), 0.55, 1.1, 1.4);
       } },
       { u0: -44, u1: -22, band: 'f', label: 'LAB 5 · INSTRUMENTS', door: -33, win: 'win', fill: (mb, rm) => fDesks(mb, rm, 5) },
       { u0: -22, u1: -1.8, band: 'f', label: 'MICROSCOPY', door: -12, win: 'win', fill: (mb, rm) => fDesks(mb, rm, 4, undefined, 0xf4f6f7) },
-      { u0: 1.8, u1: 22, band: 'f', label: 'SCIENCE OFFICES', door: 12, win: 'win', fill: (mb, rm) => fDesks(mb, rm, 5) },
+      { u0: 1.8, u1: 22, band: 'f', label: 'SCIENCE OFFICES', arch: true, door: 12, win: 'win', fill: (mb, rm) => fDesks(mb, rm, 5) },
       { u0: 22, u1: 44, band: 'f', label: 'INSTRUMENT SHOP', door: 33, win: 'high', fill: (mb, rm) => { table(mb, rm.sc, rm.at(2.5), 3.5, 0.6, 0.9, 0x8a7a5a); ob(rm.sc, rm.at(2.5), 3.6, 0.7, 1); shelf(mb, rm.sc, rm.at(rm.depth - 0.4), rm.hs - 2, 0.3, 2.2, 5, binFill(CRATE_COLS)); ob(rm.sc, rm.at(rm.depth - 0.4), rm.hs - 1.9, 0.35, 2.2); } },
       { u0: 44, u1: 64, band: 'f', label: 'SAMPLE RECEIVING', door: 54, win: 'win', fill: (mb, rm) => {
         mt(mb, 0xc9ced3, 0.3, 0.5); bx(mb, rm.sc, rm.at(rm.depth - 0.9), 2.5, 0.6, 0.9, 2.0); mt(mb, 0xdfe3e6, 0.4); bx(mb, rm.sc, rm.at(rm.depth - 0.9), 2.6, 0.7, 0, 0.9);
@@ -2960,7 +2981,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     // Note: observatory: control rooms in front, the telescope hall behind a full-height window facing the -Y vault glass.
     const Ob = deckWing('observatory', { entry: -12, code: 'S2 · OBSERVATORY', stripe: 0x3f6e9a, rooms: [
       { u0: -22, u1: -13.8, band: 'f', label: 'PLATE ARCHIVE', win: 'high', door: -18, fill: (mb, rm) => fShelves(mb, rm, 1, [0x7d858d, 0xc9ced3, 0x3f6e9a], 2.2, 3) },
-      { u0: -10.2, u1: 6, band: 'f', label: 'CONTROL ROOM', door: -2, win: 'win', floor: 0x3a3f45, fill: (mb, rm) => {
+      { u0: -10.2, u1: 6, band: 'f', label: 'CONTROL ROOM', arch: true, door: -2, win: 'win', floor: 0x3a3f45, fill: (mb, rm) => {
         // Note: desks keep to the left 12.6 m so the last chair stays clear of the holo table.
         fDesks(mb, Object.assign({}, rm, { s1: rm.s1 - 3.6, hs: rm.hs - 1.8, sc: rm.sc - 1.8 }), 3);
         mt(mb, 0x3a3f45, 0.4, 0.5); cy(mb, rm.s1 - 3, rm.at(3.2), 0.3, 0, 0.8, 10); cy(mb, rm.s1 - 3, rm.at(3.2), 1.1, 0.8, 0.9, 24);
@@ -3008,7 +3029,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
       { u0: -22, u1: 8.7, band: 'f', label: 'MICROBIOLOGY', door: -6, glass: 'win', fill: (mb, rm) => fLabBench(mb, rm) },
       { u0: 12.3, u1: 29, band: 'f', label: 'QUARANTINE Q1 · 21 DAYS', door: 20, glass: 'win', fill: (mb, rm) => qCabin(mb, rm) },
       { u0: 29, u1: 46, band: 'f', label: 'QUARANTINE Q2', door: 37, glass: 'win', fill: (mb, rm) => qCabin(mb, rm) },
-      { u0: 46, u1: 63, band: 'f', label: 'QUARANTINE Q3', door: 54, glass: 'win', fill: (mb, rm) => qCabin(mb, rm) },
+      { u0: 46, u1: 63, band: 'f', arch: true, label: 'QUARANTINE Q3', door: 54, glass: 'win', fill: (mb, rm) => qCabin(mb, rm) },
       { u0: 63, u1: 80, band: 'f', label: 'QUARANTINE COMMONS', door: 71, fill: (mb, rm) => { table(mb, rm.sc, rm.at(6), 1.6, 0.6); for (let q = -1; q <= 1; q++) for (const f of [-1, 1]) chair(mb, rm.sc + q * 1.0, rm.at(6) + f * 0.9, 0x6b7359, undefined, f > 0 ? 'y-' : 'y+'); ob(rm.sc, rm.at(6), 1.7, 0.7, 0.9); wallScreen(mb, rm.sc, rm.at(rm.depth - 0.15), 1.6, 2.0, 1.1, rm.face, true); } },
       { u0: -22, u1: 0, band: 'b', label: 'SUIT-UP · CHANGE', door: -11, fill: (mb, rm) => { fLockers(mb, rm, 12); fBench(mb, rm, 4.5, 6); for (let q = 0; q < 4; q++) suit(mb, rm.s0 + 2 + q * 1.4, rm.at(rm.depth - 1.2)); } },
       { u0: 0, u1: 12, band: 'b', label: 'STEP 1 · −15 PA', door: 6, slide: true, link: true, frame: 0xc0282a, accent: 0xc0282a, glass: 'win', floor: 0xe6d8c8, fill: (mb, rm) => fLockers(mb, rm, 6) },
@@ -3081,7 +3102,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
   function progHydro() {
     const growFront = (tag) => [
       { u0: -45, u1: -31.8, band: 'f', label: 'GOWNING', win: 'high', door: -38, fill: (mb, rm) => { fLockers(mb, rm, 10); fBench(mb, rm, 2.2, 5); } },
-      { u0: -28.2, u1: -6, band: 'f', label: 'NUTRIENT MIXING', door: -17, glass: 'win', fill: (mb, rm) => {
+      { u0: -28.2, u1: -6, band: 'f', label: 'NUTRIENT MIXING', arch: true, door: -17, glass: 'win', fill: (mb, rm) => {
         for (let q = 0; q < 3; q++) { const s = rm.s0 + 3.5 + q * 6; tank(mb, s, rm.at(3.2), 1.0, 0.2, 2.8); mt(mb, 0x1b2127, 0.6); text(mb, 'NUTRIENT ' + tag + (q + 1), plateM(s, rm.at(3.2) - rm.inw * 1.03, 1.5, rm.face), 0.03); }
         mt(mb, 0x2f6fb0, 0.4, 0.4); hc(mb, rm.s1 - 2.5, rm.at(1.6), 0.6, 0.35, 1.2, 's', 12); saddles(mb, rm.s1 - 2.5, rm.at(1.6), 0.6, 0.35, 1.2); ob(rm.s1 - 2.5, rm.at(1.6), 0.7, 0.4, 0.9);
         // Note: dosing panel on the end wall (nutrient loop EC/pH, ROOM_LAYOUT).
@@ -3123,7 +3144,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
       for (let s = rm.s0 + 4; s < rm.s1; s += 8) far(s, rm.yc, 2, [4.5, 1.2, 3.6], 0.7);
     } });
     const Cb = deckWing('crops', { entry: 0, code: 'S3 · CROP BAYS · SEALED', stripe: 0x2e8a4a, rooms: [
-      { u0: -62, u1: -40, band: 'f', label: 'ETHYLENE SCRUBBERS', win: 'high', door: -51, fill: (mb, rm) => fCabs(mb, rm, 2, 2.4) },
+      { u0: -62, u1: -40, band: 'f', label: 'ETHYLENE SCRUBBERS', arch: true, win: 'high', door: -51, fill: (mb, rm) => fCabs(mb, rm, 2, 2.4) },
       { u0: -40, u1: -20, band: 'f', label: 'TISSUE CULTURE', door: -30, win: 'win', fill: (mb, rm) => fLabBench(mb, rm) },
       { u0: -20, u1: -1.8, band: 'f', label: 'MILL · FOOD PROCESSING', door: -11, win: 'win', fill: (mb, rm) => { for (let q = 0; q < 3; q++) { mt(mb, 0xc9ced3, 0.35, 0.6, 0, 2); bx(mb, rm.s0 + 3 + q * 5, rm.at(3), 1.0, 0.8, 0, 1.6); cy(mb, rm.s0 + 3 + q * 5, rm.at(3), 0.5, 1.6, 2.4, 12, undefined, { rTop: 0.15 }); ob(rm.s0 + 3 + q * 5, rm.at(3), 1.1, 0.9, 2.4); } } },
       { u0: 1.8, u1: 20, band: 'f', label: 'INSECT RACKS', door: 11, win: 'high', fill: (mb, rm) => fShelves(mb, rm, 2, [0x6b7359, 0x8a7a5a, 0xf4f6f7], 2.2, 2) },
@@ -3135,7 +3156,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     deckWing('aqua', { entry: -40, code: 'S3 · AQUAPONICS · STORES', stripe: 0x2e8a4a, rooms: [
       { u0: -50, u1: -41.8, band: 'f', label: 'OFFICE', door: -46, win: 'win', fill: (mb, rm) => fDesks(mb, rm, 2) },
       { u0: -38.2, u1: -10, band: 'f', label: 'FEED · HATCHERY', door: -24, win: 'win', fill: (mb, rm) => { for (let q = 0; q < 4; q++) { mt(mb, 0xdfe3e6, 0.4); bx(mb, rm.s0 + 3 + q * 6, rm.at(3), 1.2, 0.6, 0, 0.8); mt(mb, 0x1f6f8a, 0.15, 0, 0.12, 47); bx(mb, rm.s0 + 3 + q * 6, rm.at(3), 1.1, 0.5, 0.8, 1.2); ob(rm.s0 + 3 + q * 6, rm.at(3), 1.3, 0.7, 1.2); } } },
-      { u0: -10, u1: 20, band: 'f', label: 'FOOD STORES · DRY', win: 'high', door: 5, fill: (mb, rm) => fShelves(mb, rm, 2, CRATE_COLS, 2.4, 2) },
+      { u0: -10, u1: 20, band: 'f', label: 'FOOD STORES · DRY', arch: true, win: 'high', door: 5, fill: (mb, rm) => fShelves(mb, rm, 2, CRATE_COLS, 2.4, 2) },
       { u0: 20, u1: 50, band: 'f', label: 'COLD STORES', door: 35, fill: (mb, rm) => { for (let q = 0; q < 4; q++) { const s = rm.s0 + 4 + q * 7; mt(mb, 0xe9ecee, 0.4, 0.2, 0, 3); bx(mb, s, rm.at(rm.depth - 1.2), 3, 1.2, 0, 2.6); mt(mb, 0x8d949b, 0.3, 0.8); bx(mb, s, rm.at(rm.depth - 2.42), 0.9, 0.02, 0.1, 2.2); mt(mb, 0x6fd0ff, 0.3, 0, 0.5); bx(mb, s + 0.7, rm.at(rm.depth - 2.43), 0.08, 0.01, 1.5, 1.6); ob(s, rm.at(rm.depth - 1.2), 3.05, 1.25, 2.6); } } },
       { u0: -50, u1: -10, band: 'b', label: 'AQUAPONICS', door: -30, slide: true, glass: 'glass', fill: (mb, rm) => {
         // Note: glass fish tanks (water surface, caustic bed, swimming tilapia) under grow beds on posts, LED panels hung below the ceiling.
@@ -3287,7 +3308,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     }
     // Note: Haven D: second safe haven 180 degrees from Haven A, with alternate ops and data hall D (research OPS-2, OPS-8, OPS-14).
     const hv = level('havenD', [
-      { u0: -60, u1: -30, band: 'f', label: 'ALT OPS', door: -45, glass: 'glass', floor: 0x7d858d, fill: (mb, rm) => {
+      { u0: -60, u1: -30, band: 'f', arch: true, label: 'ALT OPS', door: -45, glass: 'glass', floor: 0x7d858d, fill: (mb, rm) => {
         for (let q = 0; q < 4; q++) console1(mb, rm, rm.s0 + 4.5 + q * 6.5, 6);
         opsWall(mb, rm, 1.6, 0.15, [{ n: 2, w: 2.2, h: 1.55, area: ['ops', 'haven'], layout: ['schematic', 'dose'] }], 'ENDURANCE · ALT OPS · HAVEN D');
       } },
@@ -3340,7 +3361,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     };
     const E = deckWing('eclss', { entry: -40, code: 'S5 · ECLSS-A', stripe: 0x2f6fb0, rooms: [
       { u0: -62, u1: -41.8, band: 'f', label: 'ORU SPARES · CALIBRATION', win: 'high', door: -52, fill: (mb, rm) => fShelves(mb, rm, 2, [0xc9ced3, 0x2f6fb0, 0xf4f6f7], 2.4, 2) },
-      { u0: -38.2, u1: -8, band: 'f', label: 'ATMOSPHERE CONTROL CENTRE', door: -23, glass: 'win', win: null, floor: 0x3a3f45, fill: (mb, rm) => { fDesks(mb, rm, 4, 2.4); wallPanel(mb, rm, gasDraw, 6, 1024, 420, 1.95, { brightness: 1.2, range: 60 }); } },
+      { u0: -38.2, u1: -8, band: 'f', label: 'ATMOSPHERE CONTROL CENTRE', arch: true, door: -23, glass: 'win', win: null, floor: 0x3a3f45, fill: (mb, rm) => { fDesks(mb, rm, 4, 2.4); wallPanel(mb, rm, gasDraw, 6, 1024, 420, 1.95, { brightness: 1.2, range: 60 }); } },
       { u0: -8, u1: 20, band: 'f', label: 'OXYGEN GENERATION', door: 6, win: 'high', fill: (mb, rm) => fCabs(mb, rm, 2, 2.2) },
       { u0: 20, u1: 40, band: 'f', label: 'BOSCH CO2 REDUCTION', door: 30, fill: (mb, rm) => { for (let q = 0; q < 3; q++) tank(mb, rm.s0 + 4 + q * 6, rm.at(3.2), 1.2, 0, 2.9, 0xe9ecee, 0x3a3f45); } },
       { u0: 40, u1: 62, band: 'f', label: 'TRACE CONTAMINANT CONTROL', win: 'high', door: 51, fill: (mb, rm) => fCabs(mb, rm, 1, 2.2) },
@@ -3369,7 +3390,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     const Wr = deckWing('water', { entry: -30, code: 'S5 · WATER RECOVERY', stripe: 0x2f6fb0, rooms: [
       { u0: -52, u1: -31.8, band: 'f', label: 'WATER QUALITY LAB', door: -42, win: 'win', fill: (mb, rm) => fLabBench(mb, rm) },
       { u0: -28.2, u1: 0, band: 'f', label: 'PUMPS · FILTERS', door: -14, glass: 'win', fill: (mb, rm) => { for (let j = 0; j < 4; j++) { const s = rm.s0 + 4 + j * 6.5, y = rm.at(3); mt(mb, 0x2f6fb0, 0.4, 0.4); cy(mb, s, y, 0.4, 0.2, 1.4, 12); mt(mb, 0x3a3f45, 0.4, 0.6); bx(mb, s, y, 0.6, 0.5, 0, 0.2); mt(mb, 0xe9ecee, 0.4); cy(mb, s + 1.2, y, 0.25, 0, 1.6, 10); cy(mb, s - 1.2, y, 0.25, 0, 1.6, 10); ob(s, y, 1.5, 0.6, 1.6); } } },
-      { u0: 0, u1: 26, band: 'f', label: 'RESOURCE RECOVERY', door: 13, fill: (mb, rm) => { for (const u of [4.5, 21.5]) tank(mb, rm.s0 + u, rm.at(3.2), 1.6, 0, 2.9, 0xc9ced3, 0x6b5a4a); } },
+      { u0: 0, u1: 26, band: 'f', label: 'RESOURCE RECOVERY', arch: true, door: 13, fill: (mb, rm) => { for (const u of [4.5, 21.5]) tank(mb, rm.s0 + u, rm.at(3.2), 1.6, 0, 2.9, 0xc9ced3, 0x6b5a4a); } },
       { u0: 26, u1: 52, band: 'f', label: 'BRINE · UPA · BPA', win: 'high', door: 39, fill: (mb, rm) => fCabs(mb, rm, 2, 2.3) },
       { u0: -52, u1: 52, band: 'b', label: 'RECYCLING TANKS', door: -26, slide: true, dw: 3.0, glass: 'glass', h: 10.4, floor: 0x5d646b, fill: (mb, rm) => {
         for (const [t, off, tag] of [[2.9, 0, 'A'], [8.1, 6.4, 'B']]) {
@@ -3412,7 +3433,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     const Fb = deckWing('fab', { entry: -40, code: 'S6 · FABRICATION', stripe: 0xff7a1a, rooms: [
       { u0: -56, u1: -41.8, band: 'f', label: 'TOOL CRIB', win: 'high', door: -49, fill: (mb, rm) => fShelves(mb, rm, 2, CRATE_COLS, 2.2, 2) },
       { u0: -38.2, u1: -14, band: 'f', label: 'ELECTRONICS BENCH', arch: true, door: -26, glass: 'win', win: 'win', fill: (mb, rm) => { fDesks(mb, rm, 5, undefined, 0x8a7a5a); for (let q = 0; q < 3; q++) { mt(mb, 0xc0282a, 0.45, 0.2); bx(mb, rm.s0 + 3 + q * 7, rm.at(rm.depth - 1.3), 0.25, 0.12, 0.75, 0.9); } } },
-      { u0: -14, u1: 10, band: 'f', label: 'SUIT SHOP', arch: true, door: -2, glass: 'win', win: 'win', fill: (mb, rm) => { mt(mb, 0x8d949b, 0.4, 0.7); bxs(mb, rm.s0 + 2, rm.s1 - 2, rm.at(rm.depth - 1.2), 0.03, 2.0, 2.06); for (let q = 0; q < 8; q++) suit(mb, rm.s0 + 4 + q * 2.2, rm.at(rm.depth - 1.0)); ob(rm.sc, rm.at(rm.depth - 1), rm.hs - 2, 0.4, 2); table(mb, rm.s0 + 3, rm.at(1.8), 2, 0.5, 0.9); ob(rm.s0 + 3, rm.at(1.8), 2.1, 0.6, 1); } },
+      { u0: -14, u1: 10, band: 'f', label: 'SUIT SHOP', arch: true, door: -2, glass: 'win', win: 'win', fill: (mb, rm) => { mt(mb, 0x8d949b, 0.4, 0.7); bxs(mb, rm.s0 + 2, rm.s1 - 2, rm.at(rm.depth - 1.2), 0.03, 2.0, 2.06); for (let q = 0; q < 8; q++) suit(mb, rm.s0 + 4 + q * 2.2, rm.at(rm.depth - 1.0)); ob(rm.sc, rm.at(rm.depth - 1), rm.hs - 2, 0.4, 2); table(mb, rm.s0 + 4, rm.at(1.8), 2, 0.5, 0.9); ob(rm.s0 + 4, rm.at(1.8), 2.1, 0.6, 1); } },
       { u0: 10, u1: 32, band: 'f', label: 'QA · METROLOGY', arch: true, door: 21, win: 'win', fill: (mb, rm) => { mt(mb, 0x2a2e33, 0.3); bx(mb, rm.sc, rm.at(3), 1.5, 1.0, 0, 0.9); mt(mb, 0x8d949b, 0.3, 0.8); for (const e of [-1.3, 1.3]) bx(mb, rm.sc + e, rm.at(3), 0.06, 0.06, 0.9, 2.0); bx(mb, rm.sc, rm.at(3), 1.4, 0.08, 1.95, 2.05); ob(rm.sc, rm.at(3), 1.6, 1.1, 2.0); fDesks(mb, Object.assign({}, rm, { hs: rm.hs - 5, sc: rm.sc + 5, s0: rm.sc - rm.hs + 10 }), 2); } },
       { u0: 32, u1: 56, band: 'f', label: 'FEEDSTOCK · RECYCLING', door: 44, fill: (mb, rm) => { for (let q = 0; q < 6; q++) { mt(mb, [0x6f8499, 0xc9ced3, 0x8a7a5a][q % 3], 0.5, 0.4); hc(mb, rm.s0 + 1.5 + q * 1.6, rm.at(2.6), 0.5, 0.5, 0.6, 'y', 16); } ob(rm.s0 + 5.5, rm.at(2.6), 4.6, 0.5, 1); fShelves(mb, rm, 1, CRATE_COLS, 2.2); } },
       { u0: -56, u1: 56, band: 'b', label: 'FABRICATION HALL', door: -30, slide: true, dw: 3.0, glass: 'glass', h: 9.4, floor: 0x6a6f74, fill: (mb, rm) => {
@@ -3493,7 +3514,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     }
     // Note: spares vault below deck (research OPS-4: spares vault on deck -2 in F->A).
     const sv = level('spares', [
-      { u0: -50, u1: -20, band: 'f', label: 'RECEIVING · RFID', door: -35, dw: 2.4, glass: 'win', fill: (mb, rm) => {
+      { u0: -50, u1: -20, band: 'f', arch: true, label: 'RECEIVING · RFID', door: -35, dw: 2.4, glass: 'win', fill: (mb, rm) => {
         mt(mb, 0x8d949b, 0.4, 0.7, 0, 2); for (const e of [-1.4, 1.4]) bx(mb, rm.sc + e, rm.at(2), 0.1, 0.1, 0, 2.6); bx(mb, rm.sc, rm.at(2), 1.5, 0.12, 2.5, 2.7);
         mt(mb, 0x6fd0ff, 0.3, 0, 0.6); bx(mb, rm.sc, rm.at(2), 1.2, 0.02, 2.45, 2.5); ob(rm.sc - 1.4, rm.at(2), 0.15, 0.15, 2.6); ob(rm.sc + 1.4, rm.at(2), 0.15, 0.15, 2.6);
         for (let q = 0; q < 4; q++) { mt(mb, 0x8a7a5a, 0.8); bx(mb, rm.s0 + 3 + q * 3, rm.at(8), 0.6, 0.5, 0, 0.14); mt(mb, CRATE_COLS[q], 0.6); bx(mb, rm.s0 + 3 + q * 3, rm.at(8), 0.55, 0.45, 0.14, 1.0); ob(rm.s0 + 3 + q * 3, rm.at(8), 0.65, 0.55, 1); }
@@ -3541,9 +3562,16 @@ bool ring_inBuilding(float s, float y, float hgt) {
     fl(-66, 54, -15, 15, FR, false, 0xbdb8ae, 44);
     fl(-66, 54, -15, 15, CR, true, 0xeef0f1, 3);
     mt(mb, 0xffffff, 0.3, 0, 0.4);
-    for (const y of [-2, 2]) for (let u = -62; u < 52; u += 6) bx(mb, U(u + 1.5), y, 1.4, 0.2, 2.94, 2.99, FR);
-    for (let u = -62; u < 40; u += 8) { bx(mb, U(u), -8.5, 1.2, 0.2, 2.94, 2.99, FR); bx(mb, U(u), 6.5, 1.2, 0.2, 2.94, 2.99, FR); }
+    for (const y of [-2, 2]) for (let u = -62; u < 52; u += 6) bx(mb, U(u + 1.5), y, 1.4, 0.2, HC.height - 0.06, HC.height - 0.01, FR);
+    for (let u = -62; u < 40; u += 8) { bx(mb, U(u), -8.5, 1.2, 0.2, HC.height - 0.06, HC.height - 0.01, FR); bx(mb, U(u), 6.5, 1.2, 0.2, HC.height - 0.06, HC.height - 0.01, FR); }
     const BLUE = 0xdfe7ee;
+    CUR_WING = 'core';
+    // Note: hall walls of Haven A: north wall y=4 (cabin doors every 4 m, no ribs), south wall (ribbed) y=-9 (cryobank) west of u=6 and y=-4 east of it; the rib rule and the published hall width both read this table.
+    const HALL = { yN: 4, south: [{ u0: -26, u1: 6, y: -9 }, { u0: 6, u1: 54, y: -4 }], doors: [10.5, 17.5] };
+    const ribs = ribRecord(U(-23), U(53), HALL.doors.map(U));
+    mt(mb, PAL.trim, 0.45, 0.5, 0, 2);
+    for (const s of ribs.at) { const u = s - SPORT, sp = HALL.south.find((q) => u >= q.u0 && u < q.u1); bx(mb, s, sp.y + 0.15 + 0.06, 0.15, 0.06, 0, HC.height, FR); }
+    planless.core = { hallW: Math.min(...HALL.south.map((q) => HALL.yN - q.y)), hallH: HC.height, hc: HC.height, ribs, arches: [], rooms: [] };
     cwall(mb, -66.3, -65.7, -15, 15, 0, 3, BLUE, 52);
     // Note: east wall door into the medical centre, which continues the core hall below deck.
     cwall(mb, 53.7, 54.3, -15, -1.3, 0, 3, BLUE, 52); cwall(mb, 53.7, 54.3, 1.3, 15, 0, 3, BLUE, 52); cwall(mb, 53.7, 54.3, -1.3, 1.3, 2.35, 3, BLUE, 52, false);
@@ -3604,7 +3632,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     sign(mb, U(7.25), -3.72, 2.1, 'y+', 'PORTAL · RING DECK', 0.02, 0xf4f6f7, 0x1b2127, FR, 0x3f6e9a, { site: 'core-portal' });
     sign(mb, U(14.5), -3.72, 2.7, 'y+', 'PORTAL · RING DECK', 0.02, 0xf4f6f7, 0x1b2127, FR, 0x3f6e9a, { site: 'core-portal' });
     // Note: V-008: three ceiling light strips along the portal corridor (same panel as the level hall lights).
-    mt(mb, 0xffffff, 0.3, 0, 0.4); for (const y of [-6.5, -9.5, -12.5]) bx(mb, U(10.5), y, 0.2, 1.2, 2.94, 2.99, FR);
+    mt(mb, 0xffffff, 0.3, 0, 0.4); for (const y of [-6.5, -9.5, -12.5]) bx(mb, U(10.5), y, 0.2, 1.2, HC.height - 0.06, HC.height - 0.01, FR);
     cwall(mb, 12.5, 16.5, -4.15, -3.85, 2.4, 3, BLUE, 52, false); cwall(mb, 18.5, 40, -4.15, -3.85, 2.4, 3, BLUE, 52, false);
     coreWalls.push([12.5, 16.5, -4.15, -3.85], [18.5, 40, -4.15, -3.85]);
     cwall(mb, 12.5, 40, -12.15, -11.85, 0, 3, BLUE, 52); cwall(mb, 39.85, 40.15, -12, -4, 0, 3, BLUE, 52); cwall(mb, 40, 54, -4.15, -3.85, 0, 3, BLUE, 52);
@@ -3661,6 +3689,7 @@ bool ring_inBuilding(float s, float y, float hgt) {
     // Note: haven screens on the shelter commons wall (research: dose, shelter readiness, family messages, ship day).
     if (KIT) [['checklist', -56], ['messages', -52.8], ['daynight', -49.6], ['dose', -46.4]].forEach(([n, u]) => kitAdd('monitorWall', U(u), -12.85, 1.6, 'y+', { w: 1.3, h: 0.73, area: 'haven', layout: layoutIdx('haven', n) }, FR));
     portal(mb, 'core', SPORT, -1, 'HOME CORE · HAVEN A ↓');
+    CUR_WING = '';
     BASE = R; PAL = null;
     H.render.addStatic({ mesh: mb.upload(), castShadow: true, maxDist: 400 });
     for (const [u0, u1, y0, y1] of coreWalls) ob(U((u0 + u1) / 2), (y0 + y1) / 2, (u1 - u0) / 2, (y1 - y0) / 2, 3.2, FR, 'home-core');
@@ -4336,7 +4365,7 @@ void main() {
       buildDoorLeaves();
       // Note: toolkit for js/37-routes.js (floor lines, labels); palettes and route colours stay the single source in this file.
       H.ringKit = { SAFETY_AMBER, text, textW, supportAdd, supportLocal, stackFrame, floorBlocked, floorPlace, claimFloor, setFloorOwner, glyphMisses, glyphKeys: () => Object.keys(GLYPH), plateM, signArrow, withArrow, wrapS, mix3, ROUTE_COL, WING_FUNC, SECTOR_PAL, palOfS, SP, SPORT, ROUTE_OPS, REGISTER, sign, consolePlate, stationPlate, wallLabelCut };
-      H.ring = { floorSag: FLOOR_SAG, floorMarks, floorPlates, floorTexts, floorPads, floorSkipped, coreWallPieces, floorDoorRect: doorRect, floorObRect: obRect, glyphMisses, stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, shafts, signs: signList, platePosts: postList, doorLamps, doorMarks, canopies: canopyList, ops2, seats: seatList, lane, obstacles, reserved, robots, jog, get dimLevel() { return dimLevel; } };
+      H.ring = { floorSag: FLOOR_SAG, floorMarks, floorPlates, floorTexts, floorPads, floorSkipped, coreWallPieces, floorDoorRect: doorRect, floorObRect: obRect, glyphMisses, stats: { obstacles: obstacles.length, farLights: farCount, glass: glassItems.length, doors: doorList.length, ms: Math.round(performance.now() - t0), phases: tm, kitGeo: kitCache.size, kitCalls: kitCalls }, doors: doorList, places: placeAt, levels: LEVELS, planless, deck: DECKB, wings: wingInfo, walk: { pits, levels: lvlRects, stairs: stairsList }, shafts, signs: signList, platePosts: postList, doorLamps, doorMarks, canopies: canopyList, ops2, seats: seatList, lane, obstacles, reserved, robots, jog, get dimLevel() { return dimLevel; } };
       // Note: X28 seat API for other modules: add({pos (floor point under the seat), Y (facing), h (seat height), w?, both?, front?, label?}) → seat (static seats only; moving cabs need their own attach-based seating).
       H.seats = {
         list: seatList,

@@ -126,7 +126,7 @@ async function main() {
       vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/endurance/js/87t-ops-thermal-view.js'), 'utf8'), w.sandbox);
       const box = ev(`H.opsThermalUi.mount('term.robotics.prog', { view: 'links' })`);
       const text = box.text;
-      ok('links view names Loop B main/backup link, relation, Fabricate CL-2 module and the CLOSE-free robotics scope', /Loop B main link/.test(text) && /Loop B backup link/.test(text) && /Either link provides controller access; both provide redundancy\./.test(text) && /Fabricate CL-2 module/.test(text) && /Loop A link/.test(text) && /there is no backup link/.test(text), text.slice(0, 300));
+      ok('links view names Loop B main/backup link, relation, Fabricate module and the CLOSE-free robotics scope', /Loop B main link/.test(text) && /Loop B backup link/.test(text) && /Either link provides controller access; both provide redundancy\./.test(text) && /Fabricate module/.test(text) && /Loop A link/.test(text) && /there is no backup link/.test(text), text.slice(0, 300));
       const box2 = ev(`H.opsThermalUi.mount('term.thermal.prog', { view: 'diagnosis' })`);
       ok('diagnosis view shows the controller-silent diagnosis, hull CLOSE handle and no cause claim', /does not answer link_status/.test(box2.text) && /Physical CLOSE handle/.test(box2.text) && /does not repair a link module/.test(box2.text), box2.text.slice(0, 600));
       const card = ev(`H.opsThermalUi.deviceCard('power.cb.s4.hull', { terminal: 'term.ops.main' })`);

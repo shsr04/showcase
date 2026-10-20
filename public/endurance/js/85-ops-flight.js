@@ -247,14 +247,16 @@ window.__halcyonFile = "85-ops-flight.js";
     if (!w) { w = windowForRaw(k); winMemo.set(k, w); }
     return Object.assign({}, w);
   }
-  function windowForRaw(k) {
+  // Note: sf maps a time to the ship state; the default is the current trajectory, compareManeuver passes the post-burn one.
+  function windowForRaw(k, sf) {
+    sf = sf || stateAt;
     const ps = passInterval(k);
     if (!ps) return { id: 'CW-' + k, pass: k, open: null, close: null, feasible: false, reason: 'relay does not rise over the gateway', endpoint: ENDPOINT };
-    const okAt = (t) => { const g = geometry(t); return g.los && g.mastDeg <= P.MAST_CONE_DEG; };
+    const okAt = (t) => { const g = geometry(t, sf(t)); return g.los && g.mastDeg <= P.MAST_CONE_DEG; };
     let best = null, cur = null, why = { los: 0, mast: 0 };
     const step = 5;
     for (let t = ps.start; t <= ps.end + 1e-6; t += step) {
-      const g = geometry(t);
+      const g = geometry(t, sf(t));
       const ok = g.los && g.mastDeg <= P.MAST_CONE_DEG;
       if (!g.los) why.los++;
       else if (g.mastDeg > P.MAST_CONE_DEG) why.mast++;
@@ -266,13 +268,27 @@ window.__halcyonFile = "85-ops-flight.js";
     const refine = (inside, outside) => { let a = inside, b = outside; for (let i = 0; i < 14; i++) { const m = (a + b) / 2; if (okAt(m)) a = m; else b = m; } return a; };
     const open = best.a > ps.start ? refine(best.a, best.a - step) : ps.start;
     const close = best.b < ps.end - 1e-6 ? refine(best.b, Math.min(ps.end, best.b + step)) : ps.end;
-    const mid = geometry((open + close) / 2);
+    const mid = geometry((open + close) / 2, sf((open + close) / 2));
     const dur = close - open;
     return {
       id: 'CW-' + k, pass: k, open, close, durationS: dur, feasible: dur >= P.ACQUIRE_S && relay.alive,
       reason: !relay.alive ? 'relay A not responding' : dur < P.ACQUIRE_S ? 'shorter than receiver acquisition (' + P.ACQUIRE_S + ' s)' : null,
       endpoint: ENDPOINT, passStart: ps.start, passEnd: ps.end, rangeKm: mid.rangeKm, delayMs: mid.delayMs, rateMbps: mid.rateMbps, trajRev: traj.rev,
     };
+  }
+  // Note: windowsUnder is pure: it never touches the memo or the trajectory, so an alternative trajectory can be asked about without writing.
+  function windowsUnder(sf, t, n, all) {
+    const out = [];
+    let k = passIndexAt(t) - 1;
+    const horizon = t + 72 * 3600;
+    while (out.length < n && passCentre(k) < horizon) {
+      const w = windowForRaw(k, sf);
+      k++;
+      const endT = w.close !== null ? w.close : w.passEnd;
+      if (endT !== undefined && endT !== null && endT <= t) continue;
+      if (w.feasible || all) out.push(w);
+    }
+    return out;
   }
   let winCache = { rev: -1, t: -1e9, list: [] };
   function windowsFrom(t, n, all) {
@@ -363,8 +379,8 @@ window.__halcyonFile = "85-ops-flight.js";
   const obsJobs = new Map(); // Note: observation op id → job {instr, …}
   // Note: SCI_OBS instruments: the telescope integrates continuously once pointed and cold; the spin-scan imager sees a target ~3 % of each 82 s spin.
   const INSTR = {
-    'science.telescope': { label: 'Observatory telescope (spindle)', targets: TARGETS_ALL(), duty: 1, qBase: 1, mbPerS: 0.08, usesMount: true },
-    'science.survey_imager': { label: 'Survey imager (spin-scan, lower hull s2)', targets: ['calliope_day', 'calliope_night', 'aurora', 'rings', 'thalia'], duty: 10 / 360, qBase: 0.55, mbPerS: 0.6, usesMount: false },
+    'science.telescope': { label: 'Observatory telescope (spindle)', targets: TARGETS_ALL(), duty: 1, qBase: 1, mbPerS: 0.08, usesMount: true, clock: 'plate' },
+    'science.survey_imager': { label: 'Survey imager (spin-scan, lower hull s2)', targets: ['calliope_day', 'calliope_night', 'aurora', 'rings', 'thalia'], duty: 10 / 360, qBase: 0.55, mbPerS: 0.6, usesMount: false, clock: 'plate' },
   };
   function TARGETS_ALL() { return ['calliope_day', 'calliope_night', 'aurora', 'rings', 'thalia', 'relay_a', 'deep_field', 'solar_corona']; }
   let obsSeq = 0;
@@ -417,7 +433,7 @@ window.__halcyonFile = "85-ops-flight.js";
       t += h;
     }
     el = elements(s.r, s.v);
-    return { eff, prop, periodS: TAU / el.n, periKm: (el.a * (1 - el.e) - P.R_PLANET) / 1000, apoKm: (el.a * (1 + el.e) - P.R_PLANET) / 1000, e: el.e };
+    return { eff, prop, endState: s, endT: start + dur, periodS: TAU / el.n, periKm: (el.a * (1 - el.e) - P.R_PLANET) / 1000, apoKm: (el.a * (1 + el.e) - P.R_PLANET) / 1000, e: el.e };
   }
   function planBurn(dir, dvReq) {
     const t = O.clock.t, limit = settings.thrust_limit;
@@ -458,6 +474,70 @@ window.__halcyonFile = "85-ops-flight.js";
         predicted: { periodS: sim.periodS, periodChangeS: sim.periodS - period(), periKm: sim.periKm, apoKm: sim.apoKm },
       },
     };
+  }
+
+  // ------------------------------------------------------------ read-only manoeuvre alternative (WP-D)
+  // Note: compareManeuver writes nothing: it simulates the burn on copies, asks the pure window finder about the post-burn trajectory and returns plain numbers; it never executes or arms.
+  const NO_PROPOSAL = 'No validated maneuver proposal';
+  const winLine = (w) => ({ id: w.id, open: w.open, close: w.close, durationS: w.durationS, feasible: !!w.feasible });
+  function compareManeuver(spec) {
+    spec = spec || {};
+    let plan = spec.plan || null;
+    if (!plan) {
+      const r = planBurn(String(spec.direction), Number(spec.delta_v));
+      if (!r.ok) return { ok: false, text: NO_PROPOSAL, code: r.code, detail: r.detail };
+      plan = r.plan;
+    }
+    if (plan.trajRev !== traj.rev) return { ok: false, text: NO_PROPOSAL, code: 'stale-plan', detail: 'the trajectory changed since the plan was computed' };
+    const t = O.clock.t;
+    const sim = simulateBurn(plan.start, plan.durationS, plan.sign, plan.direction, plan.thrustLimit);
+    const el1 = elements(sim.endState.r, sim.endState.v);
+    const after = (x) => (x <= sim.endT ? stateAt(x) : kepler(el1, x - sim.endT));
+    const n = spec.windows || 4;
+    const before = windowsUnder(stateAt, t, n).map(winLine);
+    const post = windowsUnder(after, t, n).map(winLine);
+    const key = (w) => w.id;
+    const lost = before.filter((w) => !post.some((x) => key(x) === key(w))).map(key);
+    const gained = post.filter((w) => !before.some((x) => key(x) === key(w))).map(key);
+    const minDur = (ws) => (ws.length ? Math.min(...ws.map((w) => w.durationS)) : null);
+    const mB = minDur(before), mA = minDur(post);
+    // Note: eclipse and observation windows come from the same pure scans on the current and the post-burn trajectory; the horizon is two orbital periods.
+    const horizon = 2 * period();
+    const eclB = eclipsesUnder(stateAt, t, horizon), eclA = eclipsesUnder(after, t, horizon);
+    const obs = [];
+    for (const m of MODELS.values()) {
+      const instr = Object.keys(INSTR).find((k) => INSTR[k].targets.includes(m.id)) || 'science.telescope';
+      const b = observationWindowsUnder(stateAt, t, horizon, m.id, instr), a = observationWindowsUnder(after, t, horizon, m.id, instr);
+      obs.push({ target: m.id, role: m.role, instrument: instr, before: b, after: a, firstOpenShiftS: b.length && a.length ? a[0].open - b[0].open : null, totalBeforeS: sumDur(b), totalAfterS: sumDur(a) });
+    }
+    return {
+      ok: true, plan: { start: plan.start, end: plan.end, durationS: plan.durationS, propellantKg: plan.propellantKg, periodChangeS: plan.predicted.periodChangeS },
+      before, after: post, lost, gained, eclipses: { before: eclB, after: eclA, horizonS: horizon }, observations: obs,
+      change: { firstOpenShiftS: before.length && post.length ? post[0].open - before[0].open : null, usableBefore: before.length, usableAfter: post.length, contactMarginS: mA === null ? null : mA - P.ACQUIRE_S, contactMarginBeforeS: mB === null ? null : mB - P.ACQUIRE_S, eclipseFirstShiftS: eclB.length && eclA.length ? eclA[0].open - eclB[0].open : null, eclipseTotalBeforeS: sumDur(eclB), eclipseTotalAfterS: sumDur(eclA) },
+    };
+  }
+  const sumDur = (ws) => ws.reduce((a, w) => a + w.durationS, 0);
+  // Note: pure interval finder: samples ok(x) on a fixed step, refines each edge by bisection; an interval open at the start is clipped there.
+  function intervalsOf(ok, t, horizon, step) {
+    const out = [];
+    let cur = null, prev = t;
+    const edge = (inside, outside) => { let a = inside, b = outside; for (let i = 0; i < 14; i++) { const m = (a + b) / 2; if (ok(m)) a = m; else b = m; } return a; };
+    for (let x = t; x <= t + horizon + 1e-6; x += step) {
+      const o = ok(x);
+      if (o && !cur) cur = { open: x === t ? t : edge(x, prev), clippedOpen: x === t };
+      if (!o && cur) { cur.close = edge(prev, x); out.push(cur); cur = null; }
+      prev = x;
+    }
+    if (cur) { cur.close = t + horizon; cur.clippedClose = true; out.push(cur); }
+    return out.map((w, i) => Object.assign(w, { durationS: w.close - w.open, n: i + 1 }));
+  }
+  function eclipsesUnder(sf, t, horizon) { return intervalsOf((x) => sunFrac(sf(x).r) <= 0.5, t, horizon, 20).map((w) => Object.assign({ id: 'EC-' + w.n }, w)); }
+  function observationWindowsUnder(sf, t, horizon, target, instr) { return intervalsOf((x) => observable(target, x, instr, sf).ok, t, horizon, 30).map((w) => Object.assign({ id: 'OW-' + target + '-' + w.n }, w)); }
+  // Note: planned burns that have not ended yet (read-only list of the plan_burn results).
+  function pendingPlans() {
+    const out = [];
+    for (const [id, pl] of plans) { const o = O.op.get(id); if (o && o.data && o.data.trajRev === traj.rev && (pl.end === undefined || pl.end > O.clock.t)) out.push(Object.assign({ id }, o.data)); }
+    return out;
   }
 
   // ------------------------------------------------------------ propulsion: engine physics and burn records (actuate phase)
@@ -610,8 +690,8 @@ window.__halcyonFile = "85-ops-flight.js";
     }
   }
   // Note: can the instrument see target now? Telescope: despun platform, 110° from −Y. Survey imager: spin-scan camera on the lower hull sweeping the ring plane (±20° across scan). Returns {ok, why}.
-  function observable(name, t, instr = 'science.telescope') {
-    const s = stateAt(t), d = targetDir(name, t, s);
+  function observable(name, t, instr = 'science.telescope', sf) {
+    const s = (sf || stateAt)(t), d = targetDir(name, t, s);
     if (instr === 'science.survey_imager') {
       if (!INSTR[instr].targets.includes(name)) return { ok: false, why: 'not a survey imager target' };
       const el = Math.asin(Math.min(1, Math.abs(d[1]))) * R2D;
@@ -684,16 +764,73 @@ window.__halcyonFile = "85-ops-flight.js";
       if (info && info.capacityMB - info.usedMB < (rec.sizeMB || 0)) return { ok: false, error: destId + ' full' };
     }
     const id = destId + '.obs_' + String(++obsSeq).padStart(3, '0');
-    const r = { id, type: rec.type || 'SCI_REC', title: rec.title, category: 'observatory', copies: dev ? [{ store: destId, ok: true, t: rec.t }] : (d.copies || []).map((c) => ({ store: c.store, ok: true, t: rec.t })), provenance: { source: rec.source, t: rec.t, note: 'stored in ' + destId }, data: Object.assign({ text: rec.body, sizeMB: rec.sizeMB }, rec.data || {}), readAt: d ? d.readAt : undefined };
+    const r = { id, type: rec.type || 'SCI_REC', title: rec.title, category: 'observatory', copies: dev ? [{ store: destId, ok: true, t: rec.t }] : (d.copies || []).map((c) => ({ store: c.store, ok: true, t: rec.t })), provenance: { source: rec.source, t: rec.t, note: 'stored in ' + destId }, origin: rec.origin, producedAt: rec.producedAt, producedUncertaintyS: rec.producedUncertaintyS, data: Object.assign({ text: rec.body, sizeMB: rec.sizeMB }, rec.data || {}), readAt: d ? d.readAt : undefined };
     O.records.add(r);
     obsRecords.push(JSON.parse(JSON.stringify(Object.assign({}, r, { copies: undefined }))));
     if (d && d.data && Array.isArray(d.data.items)) d.data.items.push(id);
     return { ok: true, id };
   }
-  function observationText(target, ctx) {
+  // ------------------------------------------------------------ target source models (what an exposure can measure)
+  // Note: a model names what a target is for measurement: role, class, quantity, unit and (targets only) the true value; noise comes from the profile's uncertainty model in ops-analysis.
+  const MODELS = new Map();
+  const ROLES = { target: 1, calibrator: 1 };
+  function addModel(m) {
+    const bad = (why) => ({ ok: false, why: 'V-TGT ' + why });
+    if (!m || typeof m.id !== 'string' || !m.id) return bad('model needs an id');
+    if (!ROLES[m.role]) return bad('role must be target or calibrator');
+    for (const k of ['class', 'quantity', 'unit', 'profile', 'title', 'label']) if (typeof m[k] !== 'string' || !m[k]) return bad('model needs ' + k);
+    if (m.role === 'target' && !Number.isFinite(m.truth)) return bad('target model needs a finite truth value');
+    MODELS.set(m.id, Object.freeze(Object.assign({ truth: null }, m)));
+    return { ok: true, id: m.id };
+  }
+  // Note: SCENARIO DATA begin target-models
+  const TARGET_MODEL_SEED = [
+    { id: 'thalia', label: 'Plate', title: 'Thalia south limb', role: 'target', class: 'point-source', profile: 'limb-point', quantity: 'limb_point_position', unit: 'px', truth: 1.8 },
+    { id: 'deep_field', label: 'Calibration', title: 'star field (deep_field)', role: 'calibrator', class: 'photometric-reference', profile: 'limb-point', quantity: 'photometric_solution', unit: 'mag', truth: null },
+  ];
+  // Note: SCENARIO DATA end target-models
+  const round = (x, n) => (Number.isFinite(x) ? Math.round(x * 10 ** n) / 10 ** n : null);
+  // Note: typed measurements of one finished exposure; one row per exposure, empty for targets without a model.
+  function measureExposure(target, ctx) {
+    const m = MODELS.get(String(target));
+    if (!m) return [];
+    const row = {
+      target: m.id, class: m.class, profile: m.profile, quantity: m.quantity, unit: m.unit, calibrationRole: m.role, instrument: ctx.instrument,
+      window: { start: ctx.start, end: ctx.t }, durationS: round(ctx.durationS, 3), requestedS: Number.isFinite(ctx.requestedS) ? ctx.requestedS : null,
+      pointingDeg: round(ctx.pointingDeg, 4), quality: round(ctx.quality, 3), partial: !!ctx.partial, inEclipse: !!ctx.inEclipse, value: null, sigma: null, detected: false,
+    };
+    if (m.role === 'target' && O.analysis && typeof O.analysis.measure === 'function') {
+      const r = O.analysis.measure(m.profile, { start: ctx.start, durationS: ctx.durationS, pointingDeg: ctx.pointingDeg, quality: ctx.quality, partial: !!ctx.partial, instrument: ctx.instrument }, m.truth);
+      if (r) { row.value = r.value; row.sigma = r.sigma; row.detected = !!r.detected; }
+    }
+    return [row];
+  }
+  // Note: the record text of a modelled target is generated from its typed measurements; thresholds come from the profile, never from a literal.
+  function measurementText(model, ctx, meas) {
+    const f = O.fmtNum;
+    const lines = [
+      'INSTRUMENT  ' + ctx.instrument,
+      'TARGET      ' + model.title,
+      'START       ' + O.clock.fmt(ctx.start),
+      'END         ' + O.clock.fmt(ctx.t),
+      'INTEGRATION ' + f(ctx.durationS) + ' s   QUALITY ' + f(ctx.quality * 100) + ' %   DETECTOR ' + f(ctx.detectorC) + ' degC',
+      'POINTING    mean error ' + f(ctx.pointingDeg) + ' deg   ORBIT PHASE ' + f(ctx.orbitPhaseDeg) + ' deg' + (ctx.inEclipse ? '   (in eclipse)' : ''),
+      'RANGE       ' + f(ctx.rangeKm) + ' km',
+    ];
+    for (const m of meas) {
+      const rows = O.analysis && typeof O.analysis.describe === 'function' ? O.analysis.describe(m.profile, m) : null;
+      lines.push(...(rows || ['MEASUREMENT ' + m.quantity + ' recorded, not evaluated (analysis unavailable)']));
+    }
+    return { title: model.label + ' · ' + model.title + ' · ' + O.clock.fmt(ctx.t), body: lines.join('\n') };
+  }
+  function observationText(target, ctx, meas) {
+    const model = MODELS.get(String(target));
+    let legacy = null;
     try {
-      if (O.content && typeof O.content.observation === 'function') { const r = O.content.observation(target, ctx); if (r && r.body) return r; }
+      if (O.content && typeof O.content.observation === 'function') legacy = O.content.observation(target, ctx);
     } catch (e) { H.warn('ops-flight: content.observation failed: ' + e.message); }
+    if (model && meas && meas.length) return measurementText(model, ctx, meas);
+    if (legacy && legacy.body) return legacy;
     const f = O.fmtNum;
     const lines = [
       'INSTRUMENT  ' + ctx.instrument,
@@ -749,7 +886,7 @@ window.__halcyonFile = "85-ops-flight.js";
       t, start: j.start || t, instrument: iid, durationS: j.integ, quality: j.integ > 0 ? j.qualSum / j.integ : 0,
       pointingDeg: j.integ > 0 ? j.errSum / j.integ : 0, snr: Math.sqrt(Math.max(0, j.integ)) * 3, orbitPhaseDeg: ((phaseOf(s.r) * R2D) % 360 + 360) % 360,
       inEclipse: sunFrac(s.r) < 0.5, detectorC: detector.tempC, rangeKm: v.len(v.sub(s.r, j.target === 'thalia' ? moonPos(t) : j.target === 'relay_a' ? relayPos(t) : [0, 0, 0])) / 1000,
-      gcr: flux().gcr, spe: flux().spe, xray: spe.xray(t), partial: j.integ < j.duration - 1e-9,
+      gcr: flux().gcr, spe: flux().spe, xray: spe.xray(t), partial: j.integ < j.duration - 1e-9, requestedS: j.duration,
     };
     obsJobs.delete(id);
     if (j.integ <= 0) {
@@ -757,8 +894,17 @@ window.__halcyonFile = "85-ops-flight.js";
       O.diag.raise({ code: 'E-SCI-0303', device: iid, detail: j.target + ': ' + (vis.why || 'conditions not met'), op: id });
       return { ok: false, code: 'E-SCI-0303' };
     }
-    const text = observationText(j.target, ctx);
-    const rec = storeRecord(j.dest, { type: 'SCI_REC', title: text.title, body: text.body, sizeMB: Math.max(1, j.integ * cfg.mbPerS), source: iid, t, data: { target: j.target, quality: ctx.quality, partial: ctx.partial } });
+    const measurements = measureExposure(j.target, ctx);
+    const text = observationText(j.target, ctx, measurements);
+    const clone = (x) => (x === undefined ? null : JSON.parse(JSON.stringify(x)));
+    const model = MODELS.get(j.target);
+    // Note: lineage of the exposure: the operation with its run chain, and the target model it was measured against.
+    const origin = {
+      kind: 'produced', producer: iid, external: false,
+      inputs: [{ ref: 'op:' + id, kind: 'op', device: o.device, member: o.member, args: clone(o.args), lineage: clone(o.origin && o.origin.lineage) }].concat(model ? [{ ref: 'target:' + model.id, kind: 'target-model', contentId: O.ident.contentId({ id: model.id, role: model.role, class: model.class, quantity: model.quantity, unit: model.unit }) }] : []),
+    };
+    const clockS = O.sources && typeof O.sources.clockClasses === 'function' ? O.sources.clockClasses()[cfg.clock] : null;
+    const rec = storeRecord(j.dest, { type: 'SCI_REC', title: text.title, body: text.body, sizeMB: Math.max(1, j.integ * cfg.mbPerS), source: iid, t, origin, producedAt: t, producedUncertaintyS: Number.isFinite(clockS) ? clockS : null, data: { target: j.target, quality: ctx.quality, partial: ctx.partial, measurements } });
     if (!rec.ok) {
       O.op.update(o, { status: 'failed', error: { code: 'E-SCI-0305', detail: rec.error || 'destination unavailable' }, note: 'data not stored' });
       O.diag.raise({ code: 'E-SCI-0305', device: iid, detail: rec.error || 'destination unavailable', op: id });
@@ -2074,6 +2220,9 @@ window.__halcyonFile = "85-ops-flight.js";
   // ------------------------------------------------------------ public API
   O.flight = {
     P,
+    compareManeuver,
+    pendingPlans,
+    NO_PROPOSAL,
     // Note: INTEGRATOR fix: run without the scenario incident (acceptance baseline, playtesting); scenario events that already fired stay fired.
     disableIncident() { envState.noIncident = true; return true; },
     incidentDisabled: () => !!envState.noIncident,
@@ -2096,6 +2245,10 @@ window.__halcyonFile = "85-ops-flight.js";
     moonPos, relayPos, gatewayPos, sunFrac,
     observable: (target, instr) => observable(target, O.clock.t, instr),
     targets: () => TARGETS.slice(),
+    models: () => [...MODELS.values()],
+    model: (id) => MODELS.get(String(id)) || null,
+    addModel,
+    measure: measureExposure,
     burns: () => [...burns.entries()].map(([id, b]) => Object.assign({ id }, b)),
     detections: () => envState.detections.slice(),
     events: () => envState.log.slice(),
@@ -2128,6 +2281,7 @@ window.__halcyonFile = "85-ops-flight.js";
     init() {
       // Note: PHASE0_DEG is the 10:00 phase; the trajectory starts at the boot clock, which is 10:00 (t = -EPOCH_SHIFT_S) unless a save restores it.
       initTrajectory(H.url.num('phase', P.PHASE0_DEG + (V_ORBIT / P.R_ORBIT) * (O.clock.t + EPOCH_SHIFT_S) * R2D));
+      for (const m of TARGET_MODEL_SEED) { const r = addModel(m); if (!r.ok) H.error('target model ' + m.id + ': ' + r.why); }
       defineCatalogue();
       registerEquipment();
       attachAll();

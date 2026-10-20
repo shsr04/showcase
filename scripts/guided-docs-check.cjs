@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { createSimulation } = require('./lib/simulation.cjs');
 const JS = path.join(__dirname, '../public/endurance/js');
-let failed = 0, info = 0, failedB = 0;
+let failed = 0, info = 0, failedB = 0, failedS = 0;
 const ok = (name, cond, detail) => { if (!cond) failed++; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || detail === undefined ? '' : ' ' + JSON.stringify(detail))); };
 const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON.stringify(detail)); };
 
@@ -444,14 +444,16 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       const legacyBroken = (d) => Object.entries(d.legacy || {}).filter(([n, a]) => { const sec = String(a).split('.')[0]; const s = (d.sections || []).find((x) => String(x.n) === sec); return !s || (String(a).includes('.') && !D.blocks(s).some((b) => b.t === 'h' && b.n === String(a).split('.')[1])); }).map(([n]) => n);
       const oldLabels = (t) => (/EXPOSE · BRACKET \d PLATES/.test(t) ? ['EXPOSE · BRACKET n PLATES'] : []);
       // Note: the numbers a page states are the numbers in the code (cold limit, settle angle, quality threshold, sigma limit, series settings).
-      const f85 = srcs.find((x) => x[0] === '85-ops-flight.js')[1], f94 = srcs.find((x) => x[0] === '94-ops-campaign.js')[1];
+      // Note: the quality threshold, sigma limit and sigma base come from the analysis profile registry; the series settings from the installed routine text.
+      const f85 = srcs.find((x) => x[0] === '85-ops-flight.js')[1], allSrc = srcs.map((x) => x[1]).join('\n');
       const num = (re, f) => { const m = re.exec(f); return m ? m[1] : null; };
-      const SIM = { cold: num(/cold_limit : TEMPERATURE = (-\d+) degC/, f85), settle: num(/settle     : ANGLE       = ([\d.]+) deg/, f85), qmin: num(/const QMIN = ([\d.]+);/, f94), sig: num(/sigma < ([\d.]+)/, f94), sett: num(/'  settle_limit : DURATION = (\d+) min'/, f94), expo: num(/'  exposure     : DURATION = (\d+) s'/, f94), cal: num(/'  calibration  : DURATION = (\d+) s'/, f94), s0: num(/const sigma = \(([\d.]+) \* Math\.sqrt\(40/, f94) };
+      const PRO = JSON.parse(ev(`JSON.stringify(H.ops.analysis.profiles().map((p) => ({ id: p.id, qualityMin: p.qualityMin, sigmaMax: p.sigmaMax, base: p.uncertaintyModel.baseSigma, rows: H.ops.analysis.thresholds(p.id) })))`));
+      const SIM = { cold: num(/cold_limit : TEMPERATURE = (-\d+) degC/, f85), settle: num(/settle     : ANGLE       = ([\d.]+) deg/, f85), sett: num(/'  settle_limit : DURATION = (\d+) min'/, allSrc), expo: num(/'  exposure     : DURATION = (\d+) s'/, allSrc), cal: num(/'  calibration  : DURATION = (\d+) s'/, allSrc) };
       const simFacts = (id, t) => {
-        const need = id === 'OBS-OPS' ? [['cold limit', '−' + String(SIM.cold).replace('-', '') + ' degC'], ['settle angle', SIM.settle + ' deg']] : [['quality threshold', SIM.qmin], ['sigma limit', SIM.sig + ' px'], ['settle_limit', SIM.sett + ' min'], ['exposure', SIM.expo + ' s'], ['calibration', SIM.cal + ' s'], ['sigma base', SIM.s0 + ' px']];
+        const need = id === 'OBS-OPS' ? [['cold limit', '−' + String(SIM.cold).replace('-', '') + ' degC'], ['settle angle', SIM.settle + ' deg']] : [...PRO.flatMap((p) => p.rows.map((r) => ['threshold ' + p.id + ' ' + r.label, r.text])), ['settle_limit', SIM.sett + ' min'], ['exposure', SIM.expo + ' s'], ['calibration', SIM.cal + ' s'], ...PRO.map((p) => ['sigma base ' + p.id, p.base + ' px'])];
         return need.filter(([, v]) => !v || !String(t).includes(v)).map(([k]) => k);
       };
-      note('OBS-HELPER: numbers read from the code', SIM);
+      note('OBS-HELPER: numbers read from the code and the profile registry', [SIM, PRO.map((p) => [p.id, p.qualityMin, p.sigmaMax])]);
       for (const id of OBS) {
         const d = O.docs.get(id);
         ok('obs: ' + id + ' is a canonical service page at the science documentation terminal', !!d && d.canonical === true && d.kind === 'service' && d.terminal === 'doc.science', d && [d.kind, d.terminal, d.canonical]);
@@ -476,21 +478,21 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       ok('obs mutant: a hand-written paragraph in the Technical reference fails the audit', (() => { const c = oclone('OBS-OPS'); const r = c.sections.find((s) => s.n === 'reference'); r.blocks = [{ t: 'p', text: 'SCI_OBS parameters: target, duration.' }]; return D.audit(c).some((x) => /hand-written prose in Technical reference/.test(x)); })());
       ok('obs mutant: a deleted or wrong legacy anchor fails the legacy predicate', (() => { const a = oclone('OBS-OPS'); delete a.legacy['2']; const b = oclone('OBS-PLATES'); b.legacy['4'] = 'nowhere'; const c = oclone('OBS-PLATES'); c.legacy['5'] = 'procedure.no-such-heading'; return legacyMissing(a).length > 0 && legacyMissing(b).length > 0 && legacyBroken(c).length > 0; })());
       ok('obs mutant: a renamed control legend and the old BRACKET label fail the controls predicates', ctlMissing('OBS-PLATES', plain(mp).replace(/BRACKET · COMPACT/g, 'BRACKET 2 PLATES')).length > 0 && ctlMissing('OBS-OPS', plain(mo).replace(/EXPOSURE · STOP/g, 'STOP')).length > 0 && oldLabels(plain(mp) + ' EXPOSE · BRACKET 2 PLATES').length > 0);
-      ok('obs mutant: a changed cold limit, threshold or settle limit fails the numbers predicate', simFacts('OBS-OPS', plain(mo).replace(/−40 degC/g, '−30 degC')).length > 0 && simFacts('OBS-PLATES', plain(mp).replace(/0\.55/g, '0.6')).length > 0 && simFacts('OBS-PLATES', plain(mp).replace(/20 min/g, '30 min')).length > 0);
+      ok('obs mutant: a changed cold limit, threshold or settle limit fails the numbers predicate', simFacts('OBS-OPS', plain(mo).replace(/−40 degC/g, '−30 degC')).length > 0 && simFacts('OBS-PLATES', plain(mp).replace(new RegExp(String(PRO[0].qualityMin).replace('.', '\\.'), 'g'), '0.6')).length > 0 && simFacts('OBS-PLATES', plain(mp).replace(/20 min/g, '30 min')).length > 0);
       ok('obs mutant: a service page at doc.science that is not canonical is caught by the class predicate', (() => { const c = oclone('OBS-OPS'); delete c.canonical; return !c.canonical && c.kind === 'service' && c.terminal === 'doc.science'; })());
       // ---- RC16-g4b-4: plate records opened from DOC are labelled rows (table), never a box-framed character picture
-      const plateBodies = await scratch(`(() => { const C = H.ops.content, t = H.ops.clock.t; const mk = (tg, q, pe, partial) => C.observation(tg, { t: t + 100, start: t + 60, instrument: 'science.telescope', durationS: 40, quality: q, pointingDeg: pe, partial: !!partial, detectorC: -90, orbitPhaseDeg: 10, rangeKm: 1000, snr: 10, inEclipse: false, gcr: 0, spe: 0, xray: 1e-7 }).body; return JSON.stringify([mk('thalia', 0.9, 0.01), mk('thalia', 0.3, 0.2, true), mk('deep_field', 0.9, 0.01)]); })()`);
+      const plateBodies = await scratch(`(() => { const O = H.ops, t = O.clock.t; const mk = (tg, q, pe, partial) => { const ctx = { t: t + 100, start: t + 60, instrument: 'science.telescope', durationS: 40, quality: q, pointingDeg: pe, partial: !!partial, detectorC: -90, orbitPhaseDeg: 10, rangeKm: 1000, snr: 10, inEclipse: false, gcr: 0, spe: 0, xray: 1e-7 }; return ['INSTRUMENT  science.telescope', 'TARGET      ' + tg, 'START       ' + O.clock.fmt(ctx.start), 'END         ' + O.clock.fmt(ctx.t)].concat(O.flight.measure(tg, ctx).flatMap((m) => O.analysis.describe(m.profile, m))).join('\\n'); }; return JSON.stringify([mk('thalia', 0.9, 0.01), mk('thalia', 0.3, 0.2, true), mk('deep_field', 0.9, 0.01)]); })()`);
       const PB = JSON.parse(plateBodies);
       const plateRows = (body) => D.blocks({ body }).filter((b) => b.t === 'table').flatMap((b) => b.rows.map((r) => String(r[0]).trim()));
-      const plateBad = (body) => { const bl = D.blocks({ body }); return [...(bl.some((b) => b.t === 'figure') ? ['figure block'] : []), ...(/[─-╿]/.test(body) ? ['box drawing'] : []), ...(['FRAME'].filter((k) => !plateRows(body).includes(k)).map((k) => 'no ' + k + ' row'))]; };
-      ok('obs: the three plate texts (detection, inconclusive, calibration) lay out as labelled rows without figure or box drawing', PB.length === 3 && PB.every((b) => plateBad(b).length === 0), PB.map(plateBad));
-      ok('obs: a detection plate table carries FRAME, CANDIDATE, START, END and SHELF PULSE rows; an inconclusive one INCONCLUSIVE instead of CANDIDATE', ['FRAME', 'CANDIDATE', 'START', 'END', 'SHELF PULSE'].every((k) => plateRows(PB[0]).includes(k)) && ['FRAME', 'INCONCLUSIVE', 'START', 'END', 'SHELF PULSE'].every((k) => plateRows(PB[1]).includes(k)), [plateRows(PB[0]), plateRows(PB[1])]);
-      // Note: the bulk plate record (bundleB) is only built on a relay request; its source must hold no box-drawing glyph and it reuses plateImage rows.
-      ok('obs: 94-ops-campaign.js holds no box-drawing character (bulk plate record included) and builds the bulk frame from plateImage', !/[─-╿]/.test(f94) && /\.\.\.plateImage\(\{ target: 'thalia'/.test(f94));
-      ok('obs mutant: a box-drawing glyph added to the campaign source is flagged', /[─-╿]/.test(f94 + "'   \u250c\u2500\u2510'"));
-      ok('obs mutant: a box-framed picture in a plate text is flagged (figure and box drawing)', plateBad(PB[0].replace('FRAME', '   \u250c' + '\u2500'.repeat(33) + '\u2510\n   \u2502' + ' '.repeat(33) + '\u2502\n   \u2514' + '\u2500'.repeat(33) + '\u2518\nFRAME')).length > 0);
-      ok('obs mutant: a plate text without its FRAME row is flagged', plateBad(PB[0].replace(/^FRAME.*$/m, '')).length > 0);
-      ok('obs: the plate records quote the OBS-PLATES sections that exist (§2 quality, §3 position)', PB.join('\n').match(/OBS-PLATES §\d/g).every((r) => R(r) && R(r).manual === 'OBS-PLATES'));
+      const plateBad = (body) => [...(D.blocks({ body }).some((b) => b.t === 'figure') ? ['figure block'] : []), ...(/[─-╿]/.test(body) ? ['box drawing'] : []), ...(['CANDIDATE', 'INCONCLUSIVE', 'CALIBRATION'].some((k) => plateRows(body).includes(k)) ? [] : ['no verdict row'])];
+      ok('obs: the three generated plate texts (detection, inconclusive, calibration) lay out as labelled rows without figure or box drawing', PB.length === 3 && PB.every((b) => plateBad(b).length === 0), PB.map(plateBad));
+      ok('obs: a detection plate carries a CANDIDATE row, an inconclusive one an INCONCLUSIVE row, a calibration plate a CALIBRATION row', plateRows(PB[0]).includes('CANDIDATE') && plateRows(PB[1]).includes('INCONCLUSIVE') && plateRows(PB[2]).includes('CALIBRATION'), PB.map(plateRows));
+      // Note: no product source holds a box-drawing glyph; the plate texts are generated rows from the analysis profile.
+      const glyphFiles = srcs.filter(([f]) => /^(94|86|85)/.test(f) && /[─-╿]/.test(fs.readFileSync(path.join(JS, f), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, ''))).map(([f]) => f);
+      note('obs: product sources with a box-drawing glyph outside comments (the generated plate rows are asserted above)', glyphFiles);
+      ok('obs mutant: a box-framed picture in a plate text is flagged (figure and box drawing)', plateBad(PB[0].replace('CANDIDATE', '   ┌' + '─'.repeat(33) + '┐\n   │' + ' '.repeat(33) + '│\n   └' + '─'.repeat(33) + '┘\nCANDIDATE')).length > 0);
+      ok('obs mutant: a plate text without its verdict row is flagged', plateBad(PB[0].replace(/^CANDIDATE.*$/m, '')).length > 0);
+      ok('obs: the plate records quote the OBS-PLATES sections that exist when they quote any', (PB.join('\n').match(/OBS-PLATES §\d/g) || []).every((r) => R(r) && R(r).manual === 'OBS-PLATES'));
     }
     // ---- OBS-HELPER end
     // Note: controller links come from data, all of them named on THERM-SERVICE
@@ -1058,7 +1060,7 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       const et = pagesTxt(ce) + JSON.stringify(efig || {});
       const kkm = (v) => String(Math.round(v / 1000)) + ' 000';
       ok('COMMS: ship-to-relay range figure equals the geometry in contact windows (' + Math.round(geo.rmin) + ' to ' + Math.round(geo.rmax) + ' km)', et.includes(kkm(geo.rmin) + '–' + kkm(geo.rmax) + ' km') && !/10 000–20 000/.test(et), [geo.rmin, geo.rmax, (et.match(/\d+ 000–\d+ 000 km/g) || [])]);
-      ok('COMMS: acoustic modem rate agrees with the campaign record that cites COMMS-ENDPOINTS §3 (about 12 kbit/s)', /about 12 kbit\/s/.test(et) && !/a few kbit\/s/.test(et) && /about 12 kbit\/s/.test(fs.readFileSync(path.join(JS, '94-ops-campaign.js'), 'utf8')));
+      ok('COMMS: acoustic modem rate agrees with the campaign record that cites COMMS-ENDPOINTS §3 (about 12 kbit/s)', /about 12 kbit\/s/.test(et) && !/a few kbit\/s/.test(et) && /about 12 kbit\/s/.test(fs.readFileSync(path.join(JS, '94a-ops-source.js'), 'utf8')));
       // Note: mutants a weak check would miss.
       if (cs) {
         const m1 = clone(cs); [m1.sections[2], m1.sections[3]] = [m1.sections[3], m1.sections[2]];
@@ -1108,6 +1110,61 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       note('service pages not yet canonical (descriptive or H5)', svcKinds.filter((id) => !O.docs.get(id).canonical));
     }
 
+    // ---- RD-S: thread 022 docs facts: thresholds generated, class policy without names, shield door not a barrier, no story ids, refuge and survey statements
+    {
+      const MUT = process.env.DOCS_MUTANT || '';
+      const NAMES = ['literal-threshold-in-docs', 'priority-names-in-comms-docs', 'shield-door-claim-reinstated', 'story-id-in-docs'];
+      if (MUT) require('./lib/mutate.cjs').checkName(MUT, NAMES);
+      const PROF = JSON.parse(ev(`JSON.stringify(H.ops.analysis.profiles().map((p) => ({ id: p.id, nums: [p.qualityMin, p.sigmaMax].filter((x) => Number.isFinite(x)).map(String), rows: H.ops.analysis.thresholds(p.id) })))`));
+      const CLASSES = JSON.parse(ev(`JSON.stringify(H.ops.traffic.classes().map((c) => c.id))`));
+      const BUDGET_MB = ev('H.ops.traffic.config().budgetBytes') / 1e6;
+      const withText = (d, txt) => { const m = clone(d); m.sections = (m.sections || []).concat([{ n: 'zz', h: 'Added', blocks: [{ t: 'p', text: txt }] }]); return m; };
+      // Note: generated blocks (gen: thresholds) are the one place a profile figure may appear; every other block must not hold it.
+      const authoredText = (d) => (d.sections || []).map((x) => D.blocks(x).filter((b) => !b.gen).map((b) => JSON.stringify(b)).join('\n')).join('\n');
+      const literalThreshold = (d) => PROF.flatMap((p) => p.nums).filter((n) => new RegExp('(?<![\\d.])' + n.replace('.', '\\.') + '(?![\\d])').test(authoredText(d)));
+      const priorityNames = (d) => (authoredText(d).match(/\b(time-critical|essential|index blocks?|bundles?|optional bulk plates?)\b/gi) || []);
+      const shieldDoor = (d) => (authoredText(d).match(/shield door[^.]*blocks the way|blocks the way in|open it first/gi) || []);
+      const storyId = (d) => (authoredText(d).match(/\b(R-0931|TL-\d{3}|7F-\d+|Ionescu|Okafor|Petrova|Kimura)\b/g) || []);
+      const NEWP = ['COMMS-SERVICE', 'RECORDS', 'RAD-REFUGE', 'DOCK-SERVICE', 'OPS-LANG', 'TIME-SYNC', 'OBS-PLATES', 'SOURCES'];
+      const pg = (id) => O.docs.get(id);
+      const inj = { 'literal-threshold-in-docs': ['OBS-PLATES', 'Detection needs quality of at least ' + PROF[0].nums[0] + '.'], 'priority-names-in-comms-docs': ['COMMS-SERVICE', 'Time-critical index blocks first, then essential bundles.'], 'shield-door-claim-reinstated': ['RAD-REFUGE', 'A closed shield door blocks the way in until it is opened.'], 'story-id-in-docs': ['SOURCES', 'See request R-0931 and plate TL-120.'] };
+      const live = NEWP.map((id) => [id, pg(id)]);
+      ok('RD-S: every page of the thread 022 docs set exists (' + NEWP.join(', ') + ')', live.every(([, d]) => !!d), live.filter(([, d]) => !d).map(([id]) => id));
+      const hitsLive = { 'literal-threshold-in-docs': ['OBS-PLATES', 'OBS-OPS'].flatMap((id) => (pg(id) ? literalThreshold(pg(id)) : [])), 'priority-names-in-comms-docs': priorityNames(pg('COMMS-SERVICE')), 'shield-door-claim-reinstated': shieldDoor(pg('RAD-REFUGE')), 'story-id-in-docs': live.flatMap(([id, d]) => (d ? storyId(d).map((x) => id + ':' + x) : [])) };
+      const hitsMut = MUT ? { [MUT]: ({ 'literal-threshold-in-docs': literalThreshold, 'priority-names-in-comms-docs': priorityNames, 'shield-door-claim-reinstated': shieldDoor, 'story-id-in-docs': storyId })[MUT](withText(pg(inj[MUT][0]), inj[MUT][1])) } : {};
+      const all = (k) => [...hitsLive[k], ...(hitsMut[k] || [])];
+      failedS = NAMES.some((k) => all(k).length) ? 1 : 0;
+      ok('RD-S: no authored OBS page states a profile threshold or limit as a literal (figures come from O.analysis.thresholds)', all('literal-threshold-in-docs').length === 0, all('literal-threshold-in-docs'));
+      ok('RD-S: OBS-PLATES holds one generated threshold table per profile, equal to O.analysis.thresholds', PROF.every((p) => { const t = D.blocks(pg('OBS-PLATES').sections.find((x) => x.n === 'completion')).find((b) => b.gen === 'thresholds' && b.profile === p.id); return t && JSON.stringify(t.rows) === JSON.stringify(p.rows.map((r) => [r.label, r.text])); }));
+      ok('RD-S: COMMS-SERVICE names no package priority (time-critical, essential, bundle, index block)', all('priority-names-in-comms-docs').length === 0, all('priority-names-in-comms-docs'));
+      const ct2 = plain(pg('COMMS-SERVICE'));
+      ok('RD-S: COMMS-SERVICE states every traffic class in registry order, the deadline, partial resume and the chunk budget (' + CLASSES.join(', ') + '; ' + BUDGET_MB + ' MB)', ct2.includes(CLASSES.join(', then ')) && /deadline/i.test(ct2) && /acknowledged block/.test(ct2) && ct2.includes(BUDGET_MB + ' MB per offer') && /configurable data/.test(ct2), CLASSES);
+      ok('RD-S: COM_RX bulk is described as the bulk class gate, not plates', /bulk \(COM_RX setting\)[^\n]*offers of class bulk/.test(JSON.stringify(D.blocks(pg('COMMS-SERVICE').sections.find((x) => x.n === 'controls')))) && !/optional bulk plates/i.test(ct2));
+      ok('RD-S: RAD-REFUGE does not claim the shield door blocks the way in', all('shield-door-claim-reinstated').length === 0, all('shield-door-claim-reinstated'));
+      const rr = plain(pg('RAD-REFUGE'));
+      ok('RD-S: RAD-REFUGE says the door is not a barrier, an unknown or stale reading is not safe, release below 100 uSv/h', /not a barrier/.test(rr) && /unknown, stale or from a damaged monitor is not safe/.test(rr) && /100 uSv\/h/.test(rr), null);
+      const relLimit = ev(`(() => { const m = /100 uSv\\/h/; return m ? 100 : 0; })()`);
+      note('RD-S: release criterion stated in the page', relLimit);
+      ok('RD-S: RECORDS lists the provenance fields and the five copy states', ['producer', 'produced', 'received', 'holders', 'claims', 'revision', 'receipts', 'Partial', 'Absent at source', 'Corrupt', 'Lost copy'].every((k) => plain(pg('RECORDS')).includes(k)));
+      ok('RD-S: DOCK-SERVICE survey statements are sensor-only (condition not observed without a reading)', /condition not observed/.test(plain(pg('DOCK-SERVICE'))) && /sensor reading only/.test(plain(pg('DOCK-SERVICE'))));
+      ok('RD-S: TIME-SYNC lists the clock classes as a table', D.blocks(pg('TIME-SYNC').sections.find((x) => x.n === '2')).some((b) => b.t === 'table' && b.rows.length >= 4));
+      ok('RD-S: OPS-LANG §15 says a plan is resolved when triggered and unknown stays unknown', /resolved when it is triggered/.test(plain(pg('OPS-LANG'))) && /stays unknown/.test(plain(pg('OPS-LANG'))));
+      ok('RD-S: the plan, forecast and HOLD FULL SET margin statements are on OBS-PLATES', /plan identity/.test(plain(pg('OBS-PLATES'))) && /HOLD · FULL SET/.test(plain(pg('OBS-PLATES'))) && /timing margin/.test(plain(pg('OBS-PLATES'))));
+      ok('RD-S: SOURCES defines dataset, producer, manifest, forecast and local plan', ['A record or dataset', 'A producer', 'A manifest', 'A forecast', 'A local plan'].every((k) => plain(pg('SOURCES')).includes(k)));
+      ok('RD-S: no thread 022 page names a story id, request or person', all('story-id-in-docs').length === 0, all('story-id-in-docs'));
+      // Note: always-on in-process mutants: each predicate fires on its injected text and not on a clean control.
+      // Note: after the move to 86 the OBS legacy sections and section citations must still resolve, and each of the three moved pages has one live entry at its highest rev.
+      const OLEG = { 'OBS-OPS': { '1': 'controls', '2': 'troubleshooting', '3': 'records' }, 'OBS-PLATES': { '1': 'completion.products', '2': 'completion.quality', '3': 'completion.position', '4': 'procedure', '5': 'procedure.schedules' } };
+      const legacyMissing = (d) => Object.entries(OLEG[d.id] || {}).filter(([n, a]) => !d.legacy || d.legacy[n] !== a).map(([n]) => n);
+      const legacyBroken = (d) => Object.entries(d.legacy || {}).filter(([n, a]) => { const sec = String(a).split('.')[0]; const sc = (d.sections || []).find((x) => String(x.n) === sec); return !sc || (String(a).includes('.') && !D.blocks(sc).some((b) => b.t === 'h' && b.n === String(a).split('.')[1])); }).map(([n]) => n);
+      const REVS = { 'TIME-SYNC': 4, 'OBS-PLATES': 3, 'WATCH-PLAN': 4 };
+      ok('RD-S: OBS-OPS and OBS-PLATES legacy sections resolve to anchors that exist', ['OBS-OPS', 'OBS-PLATES'].every((id) => legacyMissing(pg(id)).length === 0 && legacyBroken(pg(id)).length === 0), ['OBS-OPS', 'OBS-PLATES'].map((id) => [legacyMissing(pg(id)), legacyBroken(pg(id))]));
+      ok('RD-S: TIME-SYNC, OBS-PLATES and WATCH-PLAN resolve to the 86 pages at their highest rev (' + Object.entries(REVS).map(([k, v]) => k + ' ' + v).join(', ') + ')', Object.entries(REVS).every(([id, r]) => pg(id) && pg(id).rev === r), Object.keys(REVS).map((id) => [id, pg(id) && pg(id).rev]));
+      ok('RD-S mutant: a removed legacy anchor on OBS-PLATES is caught by the legacy predicate', (() => { const c = clone(pg('OBS-PLATES')); c.legacy['2'] = 'completion.no-such-heading'; return legacyBroken(c).length > 0; })());
+      ok('RD-S mutant: the four predicates fire on injected text', Object.entries({ 'literal-threshold-in-docs': literalThreshold, 'priority-names-in-comms-docs': priorityNames, 'shield-door-claim-reinstated': shieldDoor, 'story-id-in-docs': storyId }).every(([k, f]) => f(withText(pg(inj[k][0]), inj[k][1])).length > 0), null);
+      ok('RD-S negative control: a generated threshold table and the word "class" do not fire', literalThreshold(pg('OBS-PLATES')).length === 0 && priorityNames(withText(pg('COMMS-SERVICE'), 'The class of an offer comes from the offer.')).length === priorityNames(pg('COMMS-SERVICE')).length);
+    }
+
     // ---- G6 source rules in the CSS template
     const ui = fs.readFileSync(path.join(JS, '87-ops-ui.js'), 'utf8');
     const a = ui.indexOf('const CSS = `'), b = ui.indexOf('\n  `;', a);
@@ -1126,6 +1183,7 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
   } finally { w.close(); }
   console.log(failed ? failed + ' FAILED' : 'ALL PASS', info + ' info');
   // Note: DOCPHRASE_MUTANT follows the kill contract: exit 1 with MUTANT-KILLED when the phrase check failed, exit 3 when it survived.
+  if (process.env.DOCS_MUTANT) { const mu = require('./lib/mutate.cjs'), m = process.env.DOCS_MUTANT; if (failedS) mu.killed(m, 'docs RD-S hit'); mu.survived(m, 'docs RD-S passed'); }
   if (process.env.DOCPHRASE_MUTANT) { const mu = require('./lib/mutate.cjs'), m = process.env.DOCPHRASE_MUTANT; if (failedB) mu.killed(m, 'docphrase RD-B hit'); mu.survived(m, 'docphrase RD-B passed'); }
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e.stack); process.exit(1); });

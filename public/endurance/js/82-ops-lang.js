@@ -1203,8 +1203,7 @@ window.__halcyonFile = "82-ops-lang.js";
     const ast = parseCached(r).ast;
     const s2 = new Set(seen); s2.add(name);
     let d = 0;
-    const walk = (l) => { for (const n of l) { if (n.op === 'RUN') d = Math.max(d, 1 + callDepth(n.name, s2)); if (n.then) walk(n.then); if (n.else) walk(n.else); if (n.body) walk(n.body); } };
-    walk(ast.steps);
+    walkSteps(ast.steps, (n) => { if (n.op === 'RUN') d = Math.max(d, 1 + callDepth(n.name, s2)); });
     return d;
   }
   function vDecls(V, ast, sc) {
@@ -1913,7 +1912,7 @@ window.__halcyonFile = "82-ops-lang.js";
   // Note: FINAL-INT: cheap per-tick query, the installed revision of a program (same rule as get(id).active) or null.
   P.activeRev = (id) => { const p = progs.get(id); return p && p.activeRev !== null && p.revisions.some((r) => r.rev === p.activeRev) ? p.activeRev : null; };
   // Note: cheap per-tick query of one revision's provenance {rev, by, appliedAt} (no program view is built).
-  P.revInfo = (id, rev) => { const p = progs.get(id); const r = p ? p.revisions.find((x) => x.rev === rev) : null; return r ? { rev: r.rev, by: r.by || null, appliedAt: r.appliedAt === undefined ? null : r.appliedAt } : null; };
+  P.revInfo = (id, rev) => { const p = progs.get(id); const r = p ? p.revisions.find((x) => x.rev === rev) : null; return r ? { rev: r.rev, by: r.by || null, appliedAt: r.appliedAt === undefined ? null : r.appliedAt, contentId: revCid(r) } : null; };
   function pickHost(sub, term) {
     const c = sub && O.equip.get('ctl.' + sub);
     if (c) return c.id;
@@ -2023,7 +2022,7 @@ window.__halcyonFile = "82-ops-lang.js";
     const tnames = uniq([...(ast.binding && ast.binding.target ? [ast.binding.target] : []), ...ast.ons.map((o) => o.target)]);
     for (const nm of tnames) { const tp = nm === ast.name ? p : findProgByName(nm, p); if (tp) targets[nm] = tp.id; }
     const route = opts && opts.route ? opts.route : null;
-    p.revisions.push({ rev, text, appliedAt: O.clock.t, by: terminal || 'system', ids: al ? al.ids : undefined, targets, authority: t ? { terminal: t.id, caps: caps(t).slice() } : { terminal: null, caps: null }, route: route || undefined });
+    p.revisions.push({ rev, text, contentId: O.ident.contentId(text), appliedAt: O.clock.t, by: terminal || 'system', ids: al ? al.ids : undefined, targets, authority: t ? { terminal: t.id, caps: caps(t).slice() } : { terminal: null, caps: null }, route: route || undefined });
     if (p.revisions.length > 40) p.revisions.splice(0, p.revisions.length - 40);
     const from = p.activeRev;
     p.activeRev = rev;
@@ -2067,6 +2066,8 @@ window.__halcyonFile = "82-ops-lang.js";
     const active = [...runs.values()].filter((r) => r.program === id && (r.status === 'running' || r.status === 'waiting'));
     plog(p, `r${rev} installed at ${t ? t.label || t.id : 'system'}` + routeText(route) + (from !== null ? ` (was r${from})` : ''));
     emit('program', id);
+    // Note: C-029: every installed revision freezes the plan it resolves to; a failure never blocks the Save.
+    try { planFreeze(P.plan(id)); } catch (e) { H.warn('ops-lang plan ' + id + ': ' + (e && e.message)); }
     save('revision installed', true);
     const subs = entriesOf(p);
     let note;
@@ -2135,6 +2136,332 @@ window.__halcyonFile = "82-ops-lang.js";
     emit('program', id);
     return { ok: true, state: JSON.parse(JSON.stringify(p.state)) };
   };
+
+  // ------------------------------------------------------------ plans (C-029): what a saved program will do when triggered
+  // Note: a plan is resolved from the real parser/compiler output, the installed dependency model and the engine limits; unknown stays unknown.
+  const UNK = Object.freeze({ unknown: true });
+  function guessNothing(e) { return UNK; }
+  const revOf = (p, rev) => (p ? p.revisions.find((r) => r.rev === rev) || null : null);
+  function revCid(r) { return r ? (r.contentId || (r.contentId = O.ident.contentId(r.text))) : null; }
+  // Note: one walker for every consumer (call depth, plan resolver): pre-order, a visitor returning false takes over the children itself.
+  function walkSteps(list, visit, path) {
+    const base = path || [];
+    for (let i = 0; i < list.length; i++) {
+      const n = list[i];
+      const here = base.concat(n.step === undefined || n.step === null ? i : n.step);
+      if (visit(n, here) === false) continue;
+      for (const kid of kidsOf(n)) walkSteps(kid, visit, here);
+    }
+  }
+  L.walkSteps = walkSteps;
+  function runTarget(name, near) {
+    const t = findProgByName(name, near);
+    return t && t.kind === 'procedure' && t.activeRev !== null ? t : null;
+  }
+  // Note: comparable plain value of an engine value (quantity -> {q, v}); UNK when it cannot be known.
+  function planVal(v) {
+    if (v === UNK || v === undefined || v === null) return UNK;
+    if (O.isQty(v)) return { q: v.q, v: v.v };
+    if (typeof v === 'object') {
+      if (v.ref !== undefined) return v.ref;
+      if (v.group !== undefined) return v.group;
+      if (v.enum !== undefined) return v.enum;
+      if (v.time !== undefined) return { time: v.time };
+      return UNK;
+    }
+    return v;
+  }
+  const wrapVal = (v) => { const pv = v === UNK ? UNK : planVal(v); return pv === UNK ? { unknown: true } : { value: pv }; };
+  function planArgs(args) { if (!args) return null; const o = {}; for (const [k, v] of Object.entries(args)) { const pv = planVal(v); o[k] = pv === UNK ? null : pv; } return o; }
+  function settingsOf(ast) {
+    const out = {};
+    for (const d of ast.settings) { const v = litValue(d, out); out[d.name] = v === null || v === undefined ? UNK : v; }
+    return out;
+  }
+  function sevName(env, e) {
+    const parts = e.path.split('.');
+    const p0 = parts[0];
+    if (own(env.locals, p0)) {
+      const v = env.locals[p0];
+      if (v === UNK || parts.length > 1) return guessNothing(e);
+      return v;
+    }
+    if (env.stateNames.has(p0) || env.localNames.has(p0)) return guessNothing(e);
+    let r;
+    try { r = rtResolve({ locals: {}, prog: null, stateNames: new Set(), localNames: new Set() }, e.path); } catch (err) { if (err && err.rterr) return guessNothing(e); throw err; }
+    return r.val !== undefined ? r.val : guessNothing(e);
+  }
+  // Note: symbolic evaluation over the same operators as rtEval; any device reading, program state or unresolved name is unknown.
+  function sev(env, e) {
+    switch (e.t) {
+      case 'num': return e.v;
+      case 'qty': return O.qty(e.dim, e.num, e.unit);
+      case 'str': case 'bool': return e.v;
+      case 'par': return sev(env, e.a);
+      case 'time': return { time: e.h * 60 + e.mi };
+      case 'neg': { const v = sev(env, e.a); if (v === UNK) return guessNothing(e); if (O.isQty(v)) return { q: v.q, v: -v.v, u: v.u }; return typeof v === 'number' ? -v : guessNothing(e); }
+      case 'not': { const v = sev(env, e.a); return typeof v === 'boolean' ? !v : guessNothing(e); }
+      case 'name': return sevName(env, e);
+      case 'bin': {
+        const a = sev(env, e.a);
+        if (e.op === 'AND' || e.op === 'OR') {
+          if (typeof a === 'boolean' && ((e.op === 'AND' && !a) || (e.op === 'OR' && a))) return a;
+          const b = sev(env, e.b);
+          if (typeof b === 'boolean') { if ((e.op === 'AND' && !b) || (e.op === 'OR' && b)) return b; if (typeof a === 'boolean') return b; }
+          return guessNothing(e);
+        }
+        const b = sev(env, e.b);
+        if (a === UNK || b === UNK) return guessNothing(e);
+        try { return CMP.has(e.op) ? cmpVals(a, b, e.op) : arith(a, b, e.op); } catch (err) { if (err && err.rterr) return guessNothing(e); throw err; }
+      }
+      case 'fn': {
+        const v = e.args.map((a) => sev(env, a));
+        if (v.some((x) => x === UNK)) return guessNothing(e);
+        try { return callFn(e.name, v); } catch (err) { if (err && err.rterr) return guessNothing(e); throw err; }
+      }
+      default: return guessNothing(e);
+    }
+  }
+  const planPath = (env, n) => env.chain.map((c) => c.program).join('>') + '#' + pad3(n.step);
+  function planOp(env, n) {
+    const parts = n.target.path.split('.');
+    const p0 = parts[0];
+    let device = null;
+    let member = parts[parts.length - 1];
+    if (own(env.locals, p0)) { const v = env.locals[p0]; if (v !== UNK && v && v.ref !== undefined && parts.length >= 2) { device = v.ref; member = parts[1]; } }
+    else if (env.stateNames.has(p0)) return;
+    else {
+      const sp = O.splitPath(n.target.path);
+      if (sp.entity && sp.member) { device = sp.entity; member = sp.member.split('.')[0]; }
+      else if (parts.length === 2 && progNamed(parts[0], env.prog)) return;
+    }
+    const args = {};
+    if (n.op === 'SET') args.value = n.value ? wrapVal(sev(env, n.value)) : { unknown: true };
+    else for (const a of n.args || []) args[a.name] = wrapVal(sev(env, a.value));
+    const sh = env.sh;
+    const key = device + '|' + member;
+    const nth = sh.nth[key] = (sh.nth[key] || 0) + 1;
+    const unknown = device === null || Object.values(args).some((a) => a.unknown);
+    if (unknown) sh.unknown.push(planPath(env, n) + ' ' + n.op + ' ' + n.target.path + (device === null ? ': device resolved when triggered' : ': argument resolved when triggered'));
+    sh.ops.push({ kind: n.op === 'SET' ? 'set' : 'call', device, member, args, nth, path: env.chain.map((c) => ({ program: c.program, rev: c.rev })), conditional: env.cond > 0, unknown });
+    if (n.result) env.locals[n.result] = UNK;
+  }
+  function planRun(env, n) {
+    const here = planPath(env, n);
+    const tgt = runTarget(n.name, env.near);
+    if (!tgt) { env.sh.unknown.push(here + ' RUN ' + n.name + ': no installed procedure with an active revision'); return; }
+    if (env.depth + 1 > LIM.runDepth) { env.sh.truncated = true; env.sh.unknown.push(here + ' RUN ' + n.name + ': nesting exceeds ' + LIM.runDepth + '; the engine refuses it'); return; }
+    if (env.chain.some((c) => c.program === tgt.id)) { env.sh.truncated = true; env.sh.unknown.push(here + ' RUN ' + n.name + ': leads back to ' + tgt.id + '; resolved when triggered'); return; }
+    const c = compiled(tgt, tgt.activeRev);
+    if (!c) { env.sh.unknown.push(here + ' RUN ' + n.name + ': active revision does not compile'); return; }
+    const argVals = {};
+    for (const a of n.args || []) argVals[a.name] = sev(env, a.value);
+    const childLocals = settingsOf(c.ast);
+    Object.assign(childLocals, argVals);
+    const ar = revOf(tgt, tgt.activeRev);
+    if (!env.sh.deps.has(tgt.id)) env.sh.deps.set(tgt.id, { program: tgt.id, name: tgt.name, rev: tgt.activeRev, contentId: revCid(ar) });
+    planSteps(Object.assign({}, env, { locals: childLocals, prog: tgt, near: tgt, depth: env.depth + 1, chain: env.chain.concat([{ program: tgt.id, rev: tgt.activeRev }]), stateNames: c.stateNames, localNames: c.localNames, cond: env.cond }), c.ast.steps);
+  }
+  function planSteps(env, list) {
+    walkSteps(list, (n) => {
+      switch (n.op) {
+        case 'SET': case 'CALL': planOp(env, n); break;
+        case 'READ': if (n.into) env.locals[n.into] = UNK; break;
+        case 'LET': if (!env.stateNames.has(n.name)) env.locals[n.name] = sev(env, n.value); break;
+        case 'RUN': planRun(env, n); break;
+        case 'IF': {
+          const c = sev(env, n.cond);
+          if (typeof c === 'boolean') { planSteps(env, c ? n.then : (n.else || [])); return false; }
+          env.sh.unknown.push(planPath(env, n) + ' IF ' + exprText(n.cond) + ': resolved when triggered');
+          const before = Object.assign({}, env.locals);
+          env.cond++;
+          planSteps(env, n.then);
+          if (n.else) planSteps(env, n.else);
+          env.cond--;
+          for (const k of Object.keys(env.locals)) if (env.locals[k] !== before[k]) env.locals[k] = UNK;
+          return false;
+        }
+        case 'EACH': {
+          const g = sev(env, n.group);
+          let gid = null;
+          if (g && g !== UNK && typeof g === 'object') gid = g.group !== undefined ? g.group : (g.ref !== undefined && (O.entity.get(g.ref) || {}).family === 'group' ? g.ref : null);
+          const items = gid ? O.equip.group(gid) : null;
+          if (!items || items.length > LIM.each) {
+            env.sh.unknown.push(planPath(env, n) + ' EACH ' + exprText(n.group) + ': ' + (items ? 'group larger than ' + LIM.each : 'group resolved when triggered'));
+            env.cond++; env.locals[n.var] = UNK; planSteps(env, n.body); env.cond--; delete env.locals[n.var];
+            return false;
+          }
+          const prev = env.locals[n.var];
+          for (const it of items) { env.locals[n.var] = { ref: it, type: null }; planSteps(env, n.body); }
+          if (prev === undefined) delete env.locals[n.var]; else env.locals[n.var] = prev;
+          return false;
+        }
+        default: break;
+      }
+      return true;
+    });
+  }
+  const RESOLVED_LATER = 'Unknown / resolved when triggered';
+  function planTrigger(ast, prog, at) {
+    const T = ast.trigger;
+    const t0 = Number.isFinite(at) ? at : O.clock.t;
+    const set = bindSettings(ast);
+    if (ast.kind === 'controller') { const per = ratePeriod(ast, set); return { kind: 'controller', next: null, period: per, unknown: per === null, text: ast.rate ? 'RATE ' + exprText(ast.rate.expr) : '' }; }
+    if (ast.kind === 'rule' && T) {
+      const tail = (T.rearm ? ' REARM ' + (T.rearm.after ? 'AFTER ' + exprText(T.rearm.after) : exprText(T.rearm.cond)) : '') + (T.repeat ? ' REPEAT ' + T.repeat : '');
+      if (T.on) return { kind: 'binding', next: null, unknown: true, note: RESOLVED_LATER, source: T.on.source, event: T.on.event, text: 'ON ' + T.on.source + ' ' + T.on.event + tail };
+      if (T.when) return { kind: T.mode === 'edge' ? 'edge' : T.mode === 'level' ? 'level' : 'when', next: null, unknown: true, note: RESOLVED_LATER, text: 'WHEN ' + exprText(T.when.cond) + (T.when.for ? ' FOR ' + exprText(T.when.for) : '') + tail };
+      if (T.every) {
+        const v = litValue({ type: 'DURATION', value: T.every }, set);
+        const per = O.isQty(v) && v.v > 0 ? v.v : null;
+        return per === null ? { kind: 'every', next: null, unknown: true, note: RESOLVED_LATER, text: 'EVERY ' + exprText(T.every) + tail } : { kind: 'every', next: t0 + per, period: per, unknown: false, text: 'EVERY ' + exprText(T.every) + tail };
+      }
+      if (T.at) {
+        const nowS = O.clock.shipHour() * 3600 + (t0 - O.clock.t);
+        let dtS = (((T.at.h * 3600 + T.at.mi * 60 - nowS) % 86400) + 86400) % 86400;
+        if (dtS < 1) dtS += 86400;
+        return { kind: 'at', next: t0 + dtS, period: 86400, unknown: false, text: 'AT ' + T.at.raw + tail };
+      }
+    }
+    return { kind: 'manual', next: null, unknown: false, text: '' };
+  }
+  function deepFreeze(o) { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const k of Object.keys(o)) deepFreeze(o[k]); } return o; }
+  // Note: the plan identity covers root, dependencies, trigger form and resolved ops; the next-occurrence time is not part of it.
+  function planKey(pl) {
+    const tr = (t) => ({ kind: t.kind, text: t.text, period: t.period === undefined ? null : t.period, unknown: t.unknown });
+    return { root: pl.root, deps: pl.deps, trigger: tr(pl.trigger), ops: pl.ops, entries: pl.entries.map((e) => ({ trigger: tr(e.trigger), ops: e.ops })), unknown: pl.unknown, limits: pl.limits };
+  }
+  function resolvePlanText(text, o) {
+    o = o || {};
+    const c = compileText(text);
+    if (!c) return null;
+    const ast = c.ast;
+    const prog = o.prog || (ast.name ? findProgByName(ast.name) : null);
+    const rootId = o.program || (prog ? prog.id : ast.name || null);
+    const rev = Number.isFinite(o.rev) ? o.rev : null;
+    const sh = { ops: [], unknown: [], deps: new Map(), truncated: false, nth: {} };
+    const mkEnv = () => ({ sh, locals: settingsOf(ast), prog, near: prog, depth: 0, chain: [{ program: rootId, rev }], cond: 0, stateNames: c.stateNames, localNames: c.localNames });
+    const entries = [];
+    const entry = (trigger, fn) => { sh.ops = []; sh.nth = {}; fn(); entries.push({ trigger, ops: sh.ops }); };
+    const ons = [];
+    if (ast.kind === 'binding' && ast.binding && ast.binding.source) ons.push(ast.binding);
+    for (const on of ast.ons || []) ons.push(on);
+    const onEntry = (on) => entry({ kind: 'binding', next: null, unknown: true, note: RESOLVED_LATER, source: on.source, event: on.event, target: on.target || null, text: 'ON ' + (on.group ? 'GROUP ' : '') + on.source + ' ' + on.event }, () => { if (on.target) planRun(mkEnv(), { op: 'RUN', name: on.target, args: on.args || [], step: null }); });
+    if (ast.kind !== 'binding') entry(planTrigger(ast, prog, o.at), () => planSteps(mkEnv(), ast.steps));
+    for (const on of ons) onEntry(on);
+    if (!entries.length) entry({ kind: 'manual', next: null, unknown: false, text: '' }, () => {});
+    const pl = { planId: null, root: { program: rootId, name: ast.name || null, rev, contentId: O.ident.contentId(text) }, deps: [...sh.deps.values()].filter((d) => d.program !== rootId), trigger: entries[0].trigger, entries: entries.slice(1), ops: entries[0].ops, unknown: sh.unknown.slice(), limits: { depth: LIM.runDepth, truncated: sh.truncated } };
+    pl.planId = 'plan-' + O.ident.hash(O.ident.canon(planKey(pl)));
+    pl.createdAt = O.clock.t;
+    return deepFreeze(JSON.parse(JSON.stringify(pl)));
+  }
+  P.plan = (id, o) => {
+    const p = progs.get(id);
+    if (!p) return null;
+    const rev = o && Number.isFinite(o.rev) ? o.rev : p.activeRev;
+    const r = revOf(p, rev);
+    return r ? resolvePlanText(r.text, { prog: p, program: id, rev: r.rev, at: o && o.at }) : null;
+  };
+  // Note: frozen plans (store key plans): one per Save/apply; never edited, oldest dropped past the cap.
+  const planStore = new Map();
+  const PLAN_CAP = 200;
+  function planFreeze(pl) {
+    if (!pl) return null;
+    planStore.delete(pl.planId);
+    planStore.set(pl.planId, pl);
+    while (planStore.size > PLAN_CAP) planStore.delete(planStore.keys().next().value);
+    return pl;
+  }
+  function lineageOf(op) { return (op && op.origin && op.origin.lineage) || null; }
+  // Note: run chain, root first, stamped on every operation when it is issued; later reads never consult the (prunable) run register.
+  function lineageFor(run) {
+    const chain = [];
+    for (let r = run, k = 0; r && k < 12; r = r.parent ? runs.get(r.parent) : null, k++) {
+      const p = progs.get(r.program);
+      chain.unshift({ run: r.id, program: r.program, rev: r.rev, contentId: revCid(revOf(p, r.rev)), args: planArgs(r.args) });
+    }
+    return chain;
+  }
+  const canonVal = (v) => O.ident.canon(v && typeof v === 'object' && v.q !== undefined ? { q: v.q, v: v.v } : v);
+  // Note: planned ops against actual-like ops {device, member, args:{k: plain value | UNK}}; conditional planned ops may be absent.
+  function diffOps(planned, actual, unresolved) {
+    const diffs = [];
+    let j = 0;
+    for (let i = 0; i < planned.length; i++) {
+      const po = planned[i];
+      const ao = actual[j];
+      const same = ao && (po.device === null || po.device === ao.device) && po.member === ao.member;
+      if (!ao || (!same && po.conditional)) { if (!po.conditional) diffs.push({ path: 'ops[' + i + ']', planned: po.device + '.' + po.member, actual: null }); continue; }
+      j++;
+      if (po.device !== null && po.device !== ao.device) diffs.push({ path: 'ops[' + i + '].device', planned: po.device, actual: ao.device });
+      if (po.member !== ao.member) diffs.push({ path: 'ops[' + i + '].member', planned: po.member, actual: ao.member });
+      for (const k of new Set([...Object.keys(po.args), ...Object.keys(ao.args || {})])) {
+        const pa = po.args[k];
+        const av = ao.args ? ao.args[k] : undefined;
+        const path = 'ops[' + i + '].args.' + k;
+        if (pa && pa.unknown) { unresolved.push(path); continue; }
+        if (av === UNK) { unresolved.push(path); continue; }
+        if (!pa || av === undefined) { diffs.push({ path, planned: pa ? pa.value : null, actual: av === undefined ? null : planVal(av) }); continue; }
+        if (canonVal(pa.value) !== canonVal(av)) diffs.push({ path, planned: pa.value, actual: av && typeof av === 'object' && av.q !== undefined ? { q: av.q, v: av.v } : av });
+      }
+    }
+    for (; j < actual.length; j++) diffs.push({ path: 'ops[' + j + ']', planned: null, actual: actual[j].device + '.' + actual[j].member });
+    return diffs;
+  }
+  function planMatch(pl0, actual, opts) {
+    const pl = typeof pl0 === 'string' ? planStore.get(pl0) : pl0;
+    if (!pl) return { match: false, differences: [{ path: 'plan', planned: null, actual: null }], unresolved: [] };
+    const ops = Array.isArray(actual) ? actual : actual ? [actual] : [];
+    const src = opts && opts.entry > 0 ? pl.entries[opts.entry - 1] : pl;
+    const unresolved = [];
+    const diffs = diffOps(src.ops, ops.map((o) => ({ device: o.device, member: o.member, args: o.args || {} })), unresolved);
+    const seen = new Set();
+    const dep = (path, planned, actualV) => { if (!seen.has(path)) { seen.add(path); diffs.push({ path, planned, actual: actualV }); } };
+    for (const o of ops) {
+      const lin = lineageOf(o);
+      if (!lin) { if (!unresolved.includes('lineage')) unresolved.push('lineage'); continue; }
+      for (const e of lin) {
+        const isRoot = e.program === pl.root.program;
+        const fz = isRoot ? pl.root : pl.deps.find((d) => d.program === e.program);
+        const base = isRoot ? 'root' : 'deps.' + e.program;
+        if (!fz) { dep(base, null, { rev: e.rev, contentId: e.contentId }); continue; }
+        if (fz.contentId !== e.contentId) dep(base + '.contentId', fz.contentId, e.contentId);
+        if (fz.rev !== null && fz.rev !== e.rev) dep(base + '.rev', fz.rev, e.rev);
+      }
+    }
+    return { match: diffs.length === 0, differences: diffs, unresolved };
+  }
+  function planStale(pl0) {
+    const pl = typeof pl0 === 'string' ? planStore.get(pl0) : pl0;
+    const diffs = [];
+    if (!pl) return { stale: true, differences: [{ path: 'plan', planned: null, actual: null }] };
+    for (const [base, fz] of [['root', pl.root], ...pl.deps.map((d) => ['deps.' + d.program, d])]) {
+      const p = progs.get(fz.program);
+      const r = p ? revOf(p, p.activeRev) : null;
+      if (!r) { diffs.push({ path: base, planned: fz.contentId, actual: null }); continue; }
+      const cid = revCid(r);
+      if (cid !== fz.contentId) diffs.push({ path: base + '.contentId', planned: fz.contentId, actual: cid });
+      if (fz.rev !== null && fz.rev !== p.activeRev) diffs.push({ path: base + '.rev', planned: fz.rev, actual: p.activeRev });
+    }
+    return { stale: diffs.length > 0, differences: diffs };
+  }
+  const planSem = (pl) => pl.ops.map((o) => ({ device: o.device, member: o.member, args: Object.fromEntries(Object.entries(o.args).map(([k, a]) => [k, a.unknown ? UNK : a.value])) }));
+  O.plans = {
+    resolve: (text, o) => resolvePlanText(String(text), { prog: o && o.near ? progs.get(o.near) || null : null, program: o && o.program, rev: o && o.rev, at: o && o.at }),
+    get: (id) => planStore.get(id) || null,
+    forProgram: (id) => { let out = null; for (const pl of planStore.values()) if (pl.root.program === id) out = pl; return out; },
+    list: () => [...planStore.values()],
+    freeze: planFreeze,
+    match: planMatch,
+    stale: planStale,
+    lineageOf,
+    equivalent: (a, b) => { const unresolved = []; const diffs = diffOps(a.ops, planSem(b), unresolved); return { match: diffs.length === 0 && a.ops.length === b.ops.length, differences: diffs, unresolved }; },
+  };
+  O.audit.register('plans', { list: () => [...planStore.values()], required: ['planId', 'ops', 'root'] });
+  O.persist.register('plans', {
+    save: () => ({ v: 1, plans: [...planStore.values()] }),
+    load(d) { planStore.clear(); for (const pl of (d && d.plans) || []) planStore.set(pl.planId, deepFreeze(pl)); },
+  });
 
   // ------------------------------------------------------------ runs and traces
   function trace(run, kind, step, text, detail, extra) {
@@ -2416,6 +2743,7 @@ window.__halcyonFile = "82-ops-lang.js";
   function ctxOf(x) {
     const og = x.origin || (x.run && x.run.origin) || null;
     const c = { terminal: x.terminal || null, host: x.host || null, program: x.prog ? x.prog.id : null, rev: x.rev, run: x.run ? x.run.id : null, step: x.step };
+    if (x.run) c.lineage = lineageFor(x.run);
     if (og) { c.event = og.event || null; c.source = og.source || null; c.binding = og.binding || null; c.trigger = og.trigger || null; }
     return c;
   }

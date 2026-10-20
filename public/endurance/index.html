@@ -79,6 +79,10 @@
   #run-screen h2 { margin: 0; font-weight: 300; letter-spacing: 0.36em; font-size: 18px; }
   #run-screen .msg { margin: 14px 0 6px; font-size: 13px; color: var(--ink); }
   #run-screen .detail { margin: 0 0 18px; font: 11px/1.5 var(--mono); color: var(--ink-dim); word-break: break-word; }
+  #run-screen .outcome { margin: 0 0 16px; max-height: 38vh; overflow: auto; font-size: 12px; line-height: 1.5; }
+  #run-screen .outcome h3 { margin: 10px 0 2px; font-weight: 400; font-size: 12px; letter-spacing: 0.12em; color: var(--accent); }
+  #run-screen .outcome p { margin: 0 0 2px; color: var(--ink); }
+  #run-screen .outcome p.reason { color: var(--ink-dim); }
   #run-screen .row { display: flex; gap: 10px; flex-wrap: wrap; }
   #run-screen button.primary { border-color: var(--accent); color: var(--accent); }
   #pause .panel { padding: 26px 32px; width: min(460px, 92vw); }
@@ -273,6 +277,7 @@
     <div class="accent-rule" style="height:2px;width:36px;background:var(--accent);margin:8px 0 0"></div>
     <p class="msg" id="run-screen-msg"></p>
     <p class="detail" id="run-screen-detail"></p>
+    <div class="outcome hidden" id="run-screen-outcome"></div>
     <div class="row">
       <button id="run-retry" class="primary hidden">Retry save</button>
       <button id="run-new" class="hidden">Start new attempt</button>
@@ -347,6 +352,7 @@
 <script src="js/87b-ops-faults.js"></script>
 <script src="js/87t-ops-thermal-view.js"></script>
 <script src="js/87a-ops-progui.js"></script>
+<script src="js/87r-ops-recfacts.js"></script>
 <script src="js/88-ops-save.js"></script>
 <script src="js/89-ops-bind.js"></script>
 <script src="js/89a-ops-belts.js"></script>
@@ -354,6 +360,12 @@
 <script src="js/91-ops-fx.js"></script>
 <script src="js/92-ops-damage.js"></script>
 <script src="js/93-ops-dmgfx.js"></script>
+<script src="js/94a-ops-source.js"></script>
+<script src="js/94b-ops-analysis.js"></script>
+<script src="js/94b-ops-traffic.js"></script>
+<script src="js/94d-ops-reception.js"></script>
+<script src="js/94e-ops-science.js"></script>
+<script src="js/94c-ops-evidence.js"></script>
 <script src="js/94-ops-campaign.js"></script>
 <script src="js/95-ops-controls.js"></script>
 <script src="js/95a-ops-tablet.js"></script>

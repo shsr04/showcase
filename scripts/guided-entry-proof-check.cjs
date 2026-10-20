@@ -48,7 +48,8 @@ async function scenario(dir, fast) {
   const J = (c) => JSON.parse(ev('JSON.stringify(' + c + ') || "null"'));
   const call = (dev, m, a, term) => J(`(() => { const x = H.ops.dispatch.call(${JSON.stringify(dev)}, ${JSON.stringify(m)}, ${JSON.stringify(a)}, { terminal: ${JSON.stringify(term)} }); return { ok: x.ok, id: x.op && x.op.id, status: x.op && x.op.status }; })()`);
   const op = (id) => J(`(() => { const o = H.ops.op.get(${JSON.stringify(id)}); return o ? { status: o.status, code: o.error && o.error.code, note: o.note, result: o.result } : null; })()`);
-  const flags = () => J('H.ops.campaign.state().flags');
+  // Note: copies at a destination are read from the record itself (the copy operation result), never from campaign bookkeeping.
+  const copiesAt = (rec, dst) => J(`(H.ops.records.get(${JSON.stringify(rec)}).copies || []).filter((c) => c.store === ${JSON.stringify(dst)} && c.ok !== false).length`);
   const qty = (id) => J(`H.ops.stores.item(${JSON.stringify(id)}).qty`);
   const KIT = 'stores.kit.link_board_cl2', COPY_T = 'term.computers.prog', FAB_T = 'term.robotics.prog';
   try {
@@ -70,13 +71,13 @@ async function scenario(dir, fast) {
     ok('copy_record is accepted by the installed binding', c1.ok, c1);
     ok('RC16-g4b-5: a copy program that never writes leaves no copy at the destination', hasCopy() === false);
     ok('RC16-g4b-5: its request is reported failed with E-REC-0705, not done', o1 && o1.status === 'failed' && o1.code === 'E-REC-0705', o1);
-    ok('RC16-g4b-5: the campaign counts no copy for it (flags.copied unset)', !flags().copied, flags());
+    ok('RC16-g4b-5: the failed request leaves no copy at the destination (copy count 0)', copiesAt(REC, DST) === 0, copiesAt(REC, DST));
     J(`H.ops.prog.save('record_copy_job', ${JSON.stringify(prog)}, ${JSON.stringify(COPY_T)}).ok`);
     const c2 = call(SRC, 'copy_record', { record: REC, destination: DST }, COPY_T);
     await w.jump(90);
     const o2 = op(c2.id);
     ok('GREEN control: the installed record_copy_job writes the copy and the request is done', hasCopy() === true && o2 && o2.status === 'done', [hasCopy(), o2]);
-    ok('GREEN control: the campaign counts exactly that one copy', flags().copied === 1, flags());
+    ok('GREEN control: exactly that one copy exists at the destination', copiesAt(REC, DST) === 1, copiesAt(REC, DST));
 
     // ---- happy path of an order: kit and feedstock consumed, one stocked unit or one documented QA failure, both consistent with the beat
     const kit0 = qty(KIT);
@@ -89,13 +90,13 @@ async function scenario(dir, fast) {
     ok('the CL-2 kit was consumed once, never below zero', qty(KIT) === kit0 - 1 && qty(KIT) >= 0, [kit0, qty(KIT)]);
     if (fo && fo.status === 'done') {
       ok('a done order lists its output and that stock record exists with quantity 1', outs.length === 1 && qty(outs[0]) === 1, outs);
-      ok('a done order marks the fabrication beat flag from that output', typeof flags().fabDone === 'number', flags());
+      ok('a done order result names its stocked output (the physical result, no campaign flag)', outs.length === 1 && qty(outs[0]) >= 1, outs);
     } else {
-      ok('a QA-failed order stocks nothing and leaves the fabrication beat flag unset', outs.length === 0 && flags().fabDone === undefined, [outs, flags()]);
+      ok('a QA-failed order stocks nothing (its result lists no output)', outs.length === 0, outs);
     }
 
     // ---- RC16-g4b-5 (fabrication): an edited fabrication_order that ends without building must not complete or count an order
-    const fabDone0 = flags().fabDone, kitB = qty(KIT);
+    const kitB = qty(KIT);
     const fprog = J(`H.ops.prog.get('fabrication_order').active.text`);
     const flazy = fprog.replace(/\n  050  printer\.build[^\n]*/, '\n  050  LOG "build skipped"').replace(/\n  060  WAIT UNTIL[^\n]*/, '').replace(/\n  110  WAIT  build\.done/, '');
     ok('the edited fabrication_order differs and has no build step', flazy !== fprog && !/printer\.build/.test(flazy), flazy.length);
@@ -105,7 +106,7 @@ async function scenario(dir, fast) {
     await w.jump(300);
     const fo2 = op(f2.id);
     ok('RC16-g4b-5: an order program that never builds is reported failed with E-FAB-0509, not done', f2.ok && fo2 && fo2.status === 'failed' && fo2.code === 'E-FAB-0509', fo2);
-    ok('RC16-g4b-5: the fabrication beat flag is unchanged by it and no kit was consumed', flags().fabDone === fabDone0 && qty(KIT) === kitB, [flags().fabDone, fabDone0, qty(KIT), kitB]);
+    ok('RC16-g4b-5: the failed order lists no output and no kit was consumed', !((fo2 && fo2.result && fo2.result.outputs) || []).length && qty(KIT) === kitB, [qty(KIT), kitB]);
     J(`H.ops.prog.save('fabrication_order', ${JSON.stringify(fprog)}, ${JSON.stringify(FAB_T)}).ok`);
 
     // ---- RC16-g4b-7: a unit never starts on stock another order has reserved
@@ -189,7 +190,7 @@ if (MUT) {
 } else if (BASELINE) {
   // Note: RED comparison: the pre-repair 84/94 files come from the pinned commit, never from HEAD.
   withMutantDir({ edits: [], prefix: 'entry-proof' }, async (dir) => {
-    for (const f of ['84-ops-services.js', '94-ops-campaign.js']) fs.writeFileSync(path.join(dir, f), require('node:child_process').execFileSync('git', ['show', BASELINE_REF + ':public/endurance/js/' + f], { cwd: path.join(__dirname, '..'), maxBuffer: 1 << 28 }));
+    for (const f of ['84-ops-services.js']) fs.writeFileSync(path.join(dir, f), require('node:child_process').execFileSync('git', ['show', BASELINE_REF + ':public/endurance/js/' + f], { cwd: path.join(__dirname, '..'), maxBuffer: 1 << 28 }));
     await scenario(dir, false);
   }).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e.stack); console.log('FAIL baseline run crashed: ' + String(e && e.message).slice(0, 160)); process.exit(1); });
 } else {

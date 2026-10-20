@@ -18,34 +18,19 @@ let failures = 0;
 const check = (name, ok, detail) => { if (!ok) failures++; log((ok ? 'PASS ' : 'FAIL ') + name + (detail === undefined ? '' : ' :: ' + (typeof detail === 'string' ? detail : JSON.stringify(detail)))); };
 
 // Note: a leg = ordered stops; 'fine' stops use the 0.2 m grid, 'walk' stops follow the ring walkway at 1 m; stops are terminals (stand points), places or gate lanes.
-const LEGS = [
-  { name: 'C-09 cabin -> Operations (A1)', stops: ['place:home-cabin', 'lane:portal-exit', 'walk:lane:term.ops.main', 'term.ops.main'] },
-  { name: 'Ops -> Thermal (CONTROL ROOM 1)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.thermal.prog', 'term.thermal.prog'] },
-  { name: 'Thermal -> Switchgear', stops: ['term.thermal.prog', 'lane:term.thermal.prog', 'walk:lane:term.power.prog', 'term.power.prog'] },
-  { name: 'Switchgear -> Fabrication (Power side, gate F1)', stops: ['term.power.prog', 'lane:term.power.prog', 'walk:lane:term.robotics.prog', 'term.robotics.prog'] },
-  { name: 'Ops -> Fabrication (Sector 1 side, gate F2)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.robotics.prog', 'term.robotics.prog'] },
-  { name: 'Fabrication -> Spares Vault', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'lane:term.stores.vault', 'term.stores.vault'] },
-  { name: 'Spares Vault -> Fabrication', stops: ['term.stores.vault', 'lane:term.stores.vault', 'lane:term.robotics.prog', 'term.robotics.prog'] },
-  // Note: F-routes-5 / C-002 AC1 (J01-J03): the opening route again after the caution is acknowledged (J02) and after a wrong turn to Fabrication and back (J03); J01 (no ACK) is the first leg. The Home Core lift variant is mode homecore; resumed-hall save is mode persist.
-  { name: 'J02 C-09 cabin -> Operations after ACK', ack: true, stops: ['place:home-cabin', 'lane:portal-exit', 'walk:lane:term.ops.main', 'term.ops.main'] },
-  { name: 'J03 C-09 cabin -> Operations after a wrong turn', parts: [['place:home-cabin', 'lane:portal-exit', 'walk:lane:term.robotics.prog', 'term.robotics.prog'], ['here', 'lane:term.robotics.prog', 'walk:lane:term.ops.main', 'term.ops.main']] },
-  // Note: F-routes-6 the return legs Fabrication -> Operations/Switchgear are default legs; the remaining F2 connections (run with the argument 'extra'): optional survey, science, garden, water, refuge and archive branches.
-  { name: 'Fabrication -> Operations (return via F2)', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'walk:lane:term.comms.prog', 'term.comms.prog'] },
-  { name: 'Fabrication -> Switchgear (return via F1)', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'walk:lane:term.power.prog', 'term.power.prog'] },
-  { extra: true, name: 'Thermal -> Power Conditioning', stops: ['term.thermal.prog', 'lane:term.thermal.prog', 'walk:lane:doc.power', 'doc.power'] },
-  { extra: true, name: 'Fabrication -> Hull Access', stops: ['term.robotics.prog', 'lane:term.robotics.prog', 'walk:lane:term.docking.prog', 'term.docking.prog'] },
-  { extra: true, name: 'Ops -> Science offices', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:info.labs', 'info.labs'] },
-  { extra: true, name: 'Science offices -> Observatory', stops: ['info.labs', 'lane:info.labs', 'walk:lane:term.science.prog', 'term.science.prog'] },
-  { extra: true, name: 'Ops -> Grow Hall A (Garden terminals)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.garden.prog', 'term.garden.prog'] },
-  { extra: true, name: 'Ops -> Water Recovery', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.water.prog', 'term.water.prog'] },
-  { extra: true, name: 'Ops -> Haven D (ALT OPS)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:term.ops.alt', 'term.ops.alt'] },
-  { extra: true, name: 'Ops -> Haven A (SHELTER COMMONS)', stops: ['term.ops.main', 'lane:term.ops.main', 'walk:lane:info.haven', 'info.haven'] },
-];
+// Note: C-004 PK-1b: LEGS are generated from the destinations register (scripts/lib/destinations.cjs CONNECTIONS); a new destination adds a leg by data. Lift and spoke connections (mode) run through runModeLeg below.
+const DEST = require('./lib/destinations.cjs');
+// Note: the Spoke lift legs need the Garden, vegetation and elevator modules in the headless world.
+const WORLD_OPTS = { extra: ['40-veg.js', '50-garden.js', '60-elevators.js'] };
+const LEGS = DEST.legs();
+// Note: per-connection evidence records (anchors, door ids, walkway/lift edges, total travel time, slowest wait), written by --out FILE and validated by guided-route-evidence-check.cjs.
+const EVIDENCE = [];
 
 function resolveStop(W, spec) {
   const H = W.H, R = W.R;
   let kind = 'fine', s = spec;
   if (s.startsWith('walk:')) { kind = 'walk'; s = s.slice(5); }
+  if (/^spoke:[A-F]$/.test(s)) return { kind, p: { s: W.H.C.SPOKE_THETA[s.charCodeAt(6) - 65] * R + 10, y: 0, rho: R }, label: 'Spoke ' + s[6] + ' tower approach' };
   if (s === 'here') return { kind, p: W.cur(), label: 'current position' };
   if (s === 'lane:portal-exit') { const sP = H.C.HOME_CORE.portal.theta * R; return { kind, p: { s: sP - 12, y: 0, rho: R }, label: 'Ring Deck exit lane' }; }
   if (s.startsWith('lane:')) { const q = resolveStop(W, s.slice(5)).p; return { kind, p: { s: q.s, y: 0, rho: R }, label: 'walkway lane at ' + s.slice(5) }; }
@@ -86,18 +71,77 @@ function acknowledgeAll(W) {
   W.O.cw.acknowledge('all', null);
   for (let k = 0; k < 120; k++) for (let i = 0; i < 5; i++) W.frame(1 / 60, false);
 }
+// Note: evidence record of one connection from its parts (each part {anchors, doors, lengthM, sec, slowest}) and optional lift record.
+function evidenceOf(c, parts, lift, status, reason) {
+  const doors = []; for (const p of parts) for (const d of p.doors || []) if (!doors.includes(d)) doors.push(d);
+  const lengthM = +parts.reduce((a, p) => a + (p.lengthM || 0), 0).toFixed(1), sec = +(parts.reduce((a, p) => a + (p.sec || 0), 0) + (lift ? lift.total - (lift.walkSec || 0) : 0)).toFixed(1);
+  const edges = parts.map((p) => ({ kind: p.kind || 'walkway', m: +(p.lengthM || 0).toFixed(1), sec: p.sec })).concat(lift ? [{ kind: 'lift', ringKey: lift.ringKey, dir: lift.dir, waitSec: lift.wait, rideSec: lift.rideDoors }] : []);
+  const slowest = Math.max(0, ...parts.map((p) => p.slowest || 0), lift ? lift.wait || 0 : 0);
+  return { id: c.id, name: c.name, from: c.from, to: c.to, status, reason: reason || null, anchors: parts.flatMap((p) => p.anchors || []).filter((x, i, a) => a.indexOf(x) === i), doors, edges, lengthM, totalSec: sec, slowestWaitSec: +slowest.toFixed(2), lift: lift ? { ringKey: lift.ringKey, dir: lift.dir, waitSec: lift.wait, rideSec: lift.rideDoors } : null, teleports: 0, clock: 'capsule 2.4 m/s, game frames 1/60 s' };
+}
 async function runLeg(def) {
   const W = await boot();
   if (def.ack) { acknowledgeAll(W); if (MUTANT === 'ack-isolation') sealAllGates(W); }
-  if (!def.parts) return runPart(def, W, def.stops, def.name);
-  for (let i = 0; i < def.parts.length; i++) {
+  const parts = [], c = DEST.CONNECTIONS.find((x) => x.id === def.id) || { id: def.id, name: def.name };
+  if (!def.parts) parts.push(await runPart(def, W, def.stops, def.name));
+  else for (let i = 0; i < def.parts.length; i++) {
     if (i > 0 && MUTANT === 'wrong-turn-seal') sealAllGates(W);
-    await runPart(def, W, def.parts[i], def.name + (i === 0 ? ' (out)' : ' (back)'));
+    parts.push(await runPart(def, W, def.parts[i], def.name + (i === 0 ? ' (out)' : ' (back)')));
   }
+  EVIDENCE.push(evidenceOf(c, parts.filter((p) => p && !p.failed), null, parts.every((p) => p && !p.failed) ? 'walked' : 'failed'));
+}
+// Note: lift connections (Home Core lift to Haven A and back): the walk to the lift, the real level-lift ride through scripts/lib/lift-route.cjs rideLevelLift, the walk out; spoke connections (Garden) are recorded as open until a cab-ride model exists.
+async function runModeLeg(c) {
+  log('\n=== LEG: ' + c.name + ' ===');
+  if (c.mode === 'spoke-lift') return runSpokeLeg(c);
+  const LR = require('./lib/lift-route.cjs');
+  const W = await boot(), plan = (Wx, a, b, tol) => Wx.plan(a, b, { cell: 0.2, goalRho: b.rho, tol: tol || 0.6, maxExpand: 1.5e6 });
+  const parts = [], dest = DEST.standId(c.to), src = DEST.standId(c.from);
+  let lift = null;
+  if (c.mode === 'lift-down') {
+    parts.push(await runPart(c, W, [src, 'lane:' + src, 'walk:lane:' + dest], c.name + ' (ring)'));
+    lift = await LR.rideLevelLift({ check, log }, W, { ringKey: c.lift, dir: 'down', exitTo: resolveStop(W, dest).p, plan });
+    if (lift.doors) parts.push({ anchors: [dest], doors: lift.doors, lengthM: 0, sec: lift.walkToCall + lift.board + (lift.exit || 0), kind: 'fine', slowest: 0 });
+  } else {
+    W.place(resolveStop(W, src).p, 0);
+    lift = await LR.rideLevelLift({ check, log }, W, { ringKey: c.lift, dir: 'up', exitTo: resolveStop(W, 'lane:' + src).p, plan });
+    if (lift.doors) parts.push({ anchors: [src], doors: lift.doors, lengthM: 0, sec: lift.walkToCall + lift.board + (lift.exit || 0), kind: 'fine', slowest: 0 });
+    if (lift.ok) parts.push(await runPart(c, W, ['here', 'walk:lane:' + dest, dest], c.name + ' (ring)'));
+  }
+  if (lift) { lift.ringKey = c.lift; lift.dir = c.mode === 'lift-down' ? 'down' : 'up'; lift.walkSec = (lift.walkToCall || 0) + (lift.board || 0) + (lift.exit || 0); }
+  check(c.name + ': no engine errors', W.H.errors.length === W.errorsBefore, W.H.errors.slice(0, 3));
+  EVIDENCE.push(evidenceOf(c, parts.filter((p) => p && !p.failed), lift && lift.ok ? lift : null, lift && lift.ok && parts.every((p) => p && !p.failed) ? 'walked' : 'failed'));
+}
+// Note: Spoke lift connections (Garden and return): ring walk to the tower, real call/board/ride/exit through scripts/lib/spoke-route.cjs, Garden walk to the register anchor; the return starts at the anchor, calls the car at the kiosk and rides down to the Ring Deck lane.
+async function runSpokeLeg(c) {
+  const SR = require('./lib/spoke-route.cjs');
+  const W = await boot(WORLD_OPTS), plan = (Wx, a, b, tol) => Wx.plan(a, b, { cell: 0.2, goalRho: b.rho, tol: tol || 0.6, maxExpand: 1.5e6 });
+  SR.enableElevators(W);
+  const R = W.R, parts = [], gd = DEST.byKey('garden'), anchorP = resolveStop(W, gd.anchor).p, spoke = c.spoke;
+  const ringKey = c.back ? DEST.standId(c.to) : DEST.standId(c.from);
+  let lift = null;
+  if (!c.back) {
+    parts.push(await runPart(c, W, [ringKey, 'lane:' + ringKey, 'walk:lane:spoke:' + spoke, 'spoke:' + spoke], c.name + ' (ring)'));
+    if (parts[0].failed) { EVIDENCE.push(evidenceOf(c, [], null, 'failed', 'ring walk to the tower failed')); return; }
+    lift = await SR.rideSpokeLift({ check, log }, W, { spoke, dir: 'up', plan, garden: anchorP });
+  } else {
+    W.place(anchorP, 0);
+    const k = W.H.C.GARDEN_RHO0, kp = { s: 6 * R / k, y: 0, rho: k };
+    const wk = SR.walkLocal(W, kp, { maxSec: 60 });
+    check(c.name + ': walked from the Garden anchor to the kiosk call station with the real capsule', wk.ok, wk);
+    lift = await SR.rideSpokeLift({ check, log }, W, { spoke, dir: 'down', plan, exitTo: resolveStop(W, 'lane:spoke:' + spoke).p });
+    if (lift.ok) { lift.total += wk.sec || 0; parts.push(await runPart(c, W, ['here', 'walk:lane:' + DEST.standId(c.to), DEST.standId(c.to)], c.name + ' (ring)')); }
+  }
+  check(c.name + ': no engine errors', W.H.errors.length === W.errorsBefore, W.H.errors.slice(0, 3));
+  const ok = lift && lift.ok && parts.every((p) => p && !p.failed);
+  const rec = ok ? evidenceOf(c, parts.filter((p) => p && !p.failed), { ringKey: 'spoke' + spoke, dir: c.back ? 'down' : 'up', wait: lift.wait, rideDoors: lift.ride, total: lift.total, walkSec: lift.board + lift.exit }, 'walked') : evidenceOf(c, [], null, 'failed', 'spoke ride not completed');
+  if (ok) { rec.anchors = (c.back ? [gd.anchor, DEST.standId(c.to)] : [DEST.standId(c.from), gd.anchor]); rec.doors = rec.doors.concat(lift.doors || []).filter((x, i, a) => a.indexOf(x) === i); rec.teleports = lift.teleports; rec.edges = rec.edges.map((e) => (e.kind === 'lift' ? Object.assign(e, { kind: 'spoke-lift' }) : e)); rec.lift.rideSec = lift.ride; }
+  EVIDENCE.push(rec);
 }
 async function runPart(def, W, stopsSpec, name) {
   log('\n=== LEG: ' + name + ' ===');
   const stops = stopsSpec.map((s) => resolveStop(W, s));
+  const rec = { anchors: stops.map((x) => x.label), doors: [], lengthM: 0, sec: 0, slowest: 0 };
   let pts = [], doors = [], len = 0, planned = true;
   for (let i = 0; i < stops.length - 1; i++) {
     const a = stops[i], b = stops[i + 1], coarse = b.kind === 'walk';
@@ -105,7 +149,7 @@ async function runPart(def, W, stopsSpec, name) {
     if (!r.ok) { check(name + ': grid path ' + a.label + ' -> ' + b.label, false, { reason: r.reason, nearest: r.nearest }); planned = false; break; }
     pts = pts.concat(r.points); for (const d of r.doors) if (!doors.includes(d)) doors.push(d); len += r.length;
   }
-  if (!planned) return;
+  if (!planned) return { failed: true };
   check(name + ': grid/graph path exists over all doorways and thresholds (0.2 m cells, capsule r 0.35 + 0.07)', true, { points: pts.length, lengthM: +len.toFixed(0), doors: doors.length });
   log('Doors/boundaries on the path with settled-start state:');
   for (const id of doors) log('  ' + JSON.stringify(preState(W, id)));
@@ -129,9 +173,11 @@ async function runPart(def, W, stopsSpec, name) {
   }
   log('slowest door wait (capsule within 1.2 m of a closed door): ' + (slowest / 60).toFixed(2) + ' s');
   if (w.stalls.length) log('STALLS ' + JSON.stringify(w.stalls));
+  Object.assign(rec, { doors: doors.slice(), lengthM: len, sec: w.gameSec, slowest: slowest / 60 });
   check(name + ': walked through every door with the real capsule, no stall, no fall', w.ok, { gameSec: w.gameSec, stalls: w.stalls.length, falls: w.falls });
   check(name + ': no door left the capsule waiting more than 3 s', slowest / 60 <= 3, (slowest / 60).toFixed(2) + ' s');
   check(name + ': no engine errors', W.H.errors.length === W.errorsBefore, W.H.errors.slice(0, 3));
+  return rec;
 }
 
 
@@ -486,7 +532,8 @@ const modeOf = (want) => MODES.find((m) => want.includes(m.word) || (m.alt || []
 const logName = (want, m) => 'guided-routes-check' + (want.includes('extra') ? '.extra' : want.includes('speed22') ? (want.includes('interlock') ? '.speed22.interlock' : '.speed22') : m && m.log ? '.' + m.log : m && m.word === 'speed' ? '.speed' : want.length ? '.partial' : '') + '.log';
 
 (async () => {
-  const want = process.argv.slice(2).filter((a) => !a.startsWith('mutant:'));
+  const argv = process.argv.slice(2), oi = argv.indexOf('--out'), outFile = oi >= 0 ? argv[oi + 1] : null;
+  const want = argv.filter((a, i) => !a.startsWith('mutant:') && a !== '--out' && !(oi >= 0 && i === oi + 1));
   const mutArgs = process.argv.slice(2).filter((a) => a.startsWith('mutant:'));
   if (mutArgs.length > 1) mut.broken(mutArgs.join(' '), 'one mutant word per run');
   const m = modeOf(want);
@@ -494,9 +541,12 @@ const logName = (want, m) => 'guided-routes-check' + (want.includes('extra') ? '
   else {
     const legs = LEGS.filter((def) => (want.length ? (want.includes('extra') ? def.extra : want.some((q) => def.name.toLowerCase().includes(q.toLowerCase()))) : !def.extra));
     // Note: F-routes-8 a filter that selects no leg is a failure, not a silent pass.
-    check('leg filter selects at least one leg (' + (want.join(' ') || 'default') + ')', legs.length > 0, LEGS.map((d) => d.name));
+    const modeLegs = DEST.CONNECTIONS.filter((c) => c.mode && (want.length ? (want.includes('extra') ? c.extra : want.some((q) => c.name.toLowerCase().includes(q.toLowerCase()))) : !c.extra));
+    check('leg filter selects at least one leg (' + (want.join(' ') || 'default') + ')', legs.length + modeLegs.length > 0, LEGS.map((d) => d.name).concat(DEST.CONNECTIONS.filter((c) => c.mode).map((c) => c.name)));
     for (const def of legs) await runLeg(def);
+    for (const c of modeLegs) await runModeLeg(c);
   }
+  if (outFile) { fs.writeFileSync(outFile, JSON.stringify({ note: 'Note: route evidence per F2 connection (Simulation verified + geometric; not a browser walk)', connections: EVIDENCE }, null, 1) + '\n'); log('WROTE ' + outFile + ' (' + EVIDENCE.length + ' records)'); }
   log('\nfailures: ' + failures);
   // Note: a filtered run never overwrites the full log.
   const logDir = process.env.ROUTES_LOG_DIR || os.tmpdir();

@@ -60,3 +60,21 @@ exports.sink = (file, out) => {
 };
 
 exports.stamp = () => new Date().toISOString().replace(/[-:]/g, '').slice(0, 13);
+
+// Note: C-008 AC1 result store: one JSON file per candidate hash in the ledger; the class of a result is copied from the matrix, never inferred.
+exports.candidateHash = () => exports.bundleSha();
+exports.resultsFile = (hash) => path.join(LEDGER, 'matrix-results-' + String(hash || exports.candidateHash()).slice(0, 16) + '.json');
+exports.loadResults = (hash) => {
+  const f = process.env.GUIDED_MATRIX_RESULTS || exports.resultsFile(hash);
+  try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return null; }
+};
+// Note: merge rows by (entry, check); a later row for the same pair replaces the earlier one.
+exports.saveResults = (hash, rows, extra) => {
+  const f = process.env.GUIDED_MATRIX_RESULTS || exports.resultsFile(hash);
+  const old = exports.loadResults(hash);
+  const keep = old && old.candidate === hash ? old.results.filter((o) => !rows.some((r) => r.entry === o.entry && r.check === o.check)) : [];
+  const doc = Object.assign({ candidate: hash, at: new Date().toISOString(), results: keep.concat(rows) }, extra || {});
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, JSON.stringify(doc, null, 1) + '\n');
+  return f;
+};

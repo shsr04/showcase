@@ -278,6 +278,7 @@ H.ui = H.ui || {};
     const set = (id, t) => { const x = $(id); if (x) x.textContent = t; };
     const vis = (id, on) => { const x = $(id); if (x) x.classList.toggle('hidden', !on); };
     screenKind = kind;
+    vis('run-screen-outcome', false);
     if (!kind) { el.classList.add('hidden'); body.classList.remove('run-blocked'); return; }
     if (kind === 'ended') {
       const why = O.run && O.run.outcome === 'ship-loss' ? 'The ship could not be kept viable.' : 'You did not survive.';
@@ -285,6 +286,7 @@ H.ui = H.ui || {};
       set('run-screen-msg', why + ' This run is over and stays over; a new attempt begins a new world.');
       set('run-screen-detail', (O.run && O.run.cause ? 'Cause: ' + O.run.cause + ' · ' : '') + (O.run && O.clock && Number.isFinite(O.run.endedAt) ? 'Ended ' + O.clock.fmt(O.run.endedAt) : ''));
       vis('run-retry', false); vis('run-new', true);
+      renderOutcome();
     } else if (kind === 'compat') {
       const c = (O.save && O.save.compat) || {};
       set('run-screen-title', 'SAVED RUN UNREADABLE');
@@ -305,6 +307,22 @@ H.ui = H.ui || {};
     const b = kind === 'savefail' ? $('run-retry') : $('run-new');
     if (b) setTimeout(() => b.focus({ preventScroll: true }), 0);
   }
+  // Note: C-020 outcome display: read-only from O.evidence.outcomeModel through the view bridge; no flag, title or save field is consulted.
+  function renderOutcome() {
+    const box = $('run-screen-outcome'), E = H.ops && H.ops.evidence;
+    if (!box || !E || !E.outcomeModel || !E.outcomeLines) return;
+    const m = E.outcomeModel();
+    if (!m) return;
+    box.textContent = '';
+    for (const l of E.outcomeLines(m)) {
+      const n = document.createElement(l.kind === 'head' ? 'h3' : 'p');
+      if (l.kind === 'reason') n.className = 'reason';
+      n.textContent = l.text;
+      box.appendChild(n);
+    }
+    box.classList.remove('hidden');
+  }
+  H.ui.renderOutcome = renderOutcome;
   // Note: the most severe outstanding state wins: compat > ended > save failure.
   function syncRunScreen() {
     const O = H.ops;

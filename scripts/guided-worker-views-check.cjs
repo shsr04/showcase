@@ -6,11 +6,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createSimulation } = require('./lib/simulation.cjs');
 const { SRC, withMutantDir, replaceOnce } = require('./lib/mutate.cjs');
+const mutate = require('./lib/mutate.cjs');
 let failed = 0;
 const ok = (name, cond, detail) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' :: ' + JSON.stringify(detail))); if (!cond) failed++; };
 // Note: --push-rates runs only the slow E-033 push-rate measurement (own manifest entry, not --fast); the default run skips it.
 const PUSH_RATES_ONLY = process.argv.includes('--push-rates');
 async function main() {
+  if (process.argv.includes('--engine-views') || mutate.mutantArg(process.argv)) return engineViewsMain();
   if (PUSH_RATES_ONLY) {
     await gatePushRates();
     if (failed) { console.error(failed + ' check(s) failed'); process.exitCode = 1; } else console.log('worker views push-rate checks passed');
@@ -131,6 +133,125 @@ async function main() {
   await compatForward();
   if (failed) { console.error(failed + ' check(s) failed'); process.exitCode = 1; } else console.log('worker views checks passed');
 }
+// Note: T022 bridge: every mirrored view resolves in a booted worker, is cloneable, is on the allowlist, throttled and names no story id; mutants edit a temp copy of the product tree.
+const ENGINE_MUTANTS = {
+  'view-missing-provider': { prop: 'provider', edits: [['96-ops-sim-host.js', "diag: ['log'],", "diag: ['log', 'noSuchProvider'],"]] },
+  'allowlist-drift': { prop: 'allowlist', edits: [['sim-worker-runtime.js', "'receiver', ", '']] },
+  'non-cloneable-view': { prop: 'cloneable', edits: [['94a-ops-source.js', 'datasets: () => [...datasets.values()],', 'datasets: () => [...datasets.values()].map((d) => Object.assign({ hook() {} }, d)),']] },
+  'story-id-in-view': { prop: 'generality', edits: [['96-ops-sim-host.js', "diag: ['log'],", "diag: ['log', 'tl118'],"]] },
+  'required-view-dropped': { prop: 'required', edits: [['96-ops-sim-host.js', "traffic: ['progress', 'queue', 'offers', 'pending', 'config'],", "traffic: ['offers', 'pending', 'config'],"]] },
+  'allowlist-extra-name': { prop: 'allowlist', edits: [['sim-worker-runtime.js', "'receiver', ", "'receiver', 'zzUnusedRead', "]] },
+  'unthrottled-view': { prop: 'throttle', edits: [['96-ops-sim-host.js', 'VIEW_INTERVAL = 0.5', 'VIEW_INTERVAL = 0']] },
+};
+// Note: views whose provider is not built yet may be listed here with their owner; a listed view that resolves is fine, an unlisted missing one fails.
+const PENDING_PROVIDERS = {
+  // Note: legacy guards: these providers come from non-headless or optional modules, absent in the booted worker; the host skips them.
+  'world.irrigation': 'legacy guard', 'world.riverSpeed': 'legacy guard', 'world.waterDesign': 'legacy guard', 'world.hum': 'legacy guard', 'world.pumpRpm': 'legacy guard', 'atmo.doseRate': 'legacy guard', 'player.condition': 'legacy guard', 'prog.sources': 'legacy guard', 'prog.draft': 'legacy guard',
+};
+// Note: engine reads the UI needs from the worker (T022 wave 4); each must be a mirrored view.
+const REQUIRED_VIEWS = ['provenance.view', 'reception.status', 'reception.gather', 'sources.list', 'sources.offers', 'sources.datasets', 'sources.dataset', 'plans.resolve', 'plans.match', 'plans.stale', 'plans.list', 'traffic.progress', 'traffic.queue', 'analysis.profiles', 'analysis.evaluate', 'evidence.conclusions', 'science.rows'];
+// Note: names the worker allowlist keeps for direct bridge reads (w.read / OPS.sim.read) without a mirrored view.
+const DIRECT_READS = new Set(['observe', 'gate', 'trace', 'catalogue', 'meta', 'snapshot', 'pressure', 'controlRecord', 'alarm', 'docking', 'health', 'mask', 'carry', 'source', 'marks', 'power']);
+function hostViews(src) {
+  const a = src.indexOf('const views = {'); if (a < 0) return null;
+  let depth = 0, i = src.indexOf('{', a);
+  for (let j = i; j < src.length; j++) { if (src[j] === '{') depth++; else if (src[j] === '}') { depth--; if (depth === 0) { i = [i, j]; break; } } }
+  if (!Array.isArray(i)) return null;
+  const body = src.slice(i[0], i[1] + 1).split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  try { return new Function('return ' + body)(); } catch (e) { return null; }
+}
+function plainProblem(v, seen = new Set(), at = '$') {
+  if (typeof v === 'function' || typeof v === 'symbol') return at + ' is a ' + typeof v;
+  if (v === null || typeof v !== 'object') return typeof v === 'number' && !Number.isFinite(v) ? at + ' is ' + v : null;
+  if (seen.has(v)) return at + ' is circular';
+  seen.add(v);
+  const tag = Object.prototype.toString.call(v);
+  if (tag !== '[object Object]' && tag !== '[object Array]') return at + ' is ' + tag;
+  for (const k of Object.keys(v)) { const r = plainProblem(v[k], seen, at + '.' + k); if (r) { seen.delete(v); return r; } }
+  seen.delete(v);
+  return null;
+}
+async function engineViewsBody(dir) {
+  const fails = [];
+  const bad = (prop, msg) => fails.push(prop + ': ' + msg);
+  const host = fs.readFileSync(path.join(dir, '96-ops-sim-host.js'), 'utf8'), runtime = fs.readFileSync(path.join(dir, 'sim-worker-runtime.js'), 'utf8');
+  const views = hostViews(host);
+  if (!views) { bad('views', 'host view table not parseable'); return fails; }
+  const paths = Object.entries(views).flatMap(([r, ms]) => ms.map((m) => r + '.' + m));
+  for (const r of REQUIRED_VIEWS) if (!paths.includes(r)) bad('required', r + ' is not a mirrored view');
+  const al = /const READABLE = \[([^\]]*)\];/.exec(runtime);
+  const allow = al ? [...al[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : null;
+  if (!allow || !/READABLE\.includes\(method\)/.test(runtime)) { bad('allowlist', 'READABLE allowlist or its use missing in the worker runtime'); return fails; }
+  for (const p of paths) if (!allow.includes(p.split('.')[1])) bad('allowlist', p + ' is mirrored but its method is not readable in the worker');
+  const usedNames = new Set(paths.map((p) => p.split('.')[1]));
+  for (const n of allow) if (!usedNames.has(n) && !DIRECT_READS.has(n)) bad('allowlist', n + ' is readable but no mirrored view uses it');
+  const ivl = hostIntervalOf(host);
+  const realtime = /const REALTIME_VIEW = new Set\(\[([^\]]*)\]\)/.exec(host);
+  if (!ivl || !realtime || realtime[1].trim() !== "'world.gate'") bad('throttle', 'interval rule missing or realtime set is not exactly world.gate');
+  else for (const p of paths) if (p !== 'world.gate' && !(ivl(p) >= 0.5)) bad('throttle', p + ' interval ' + ivl(p) + ' s is faster than 2 Hz');
+  const w = createSimulation({ seed: 731, directory: dir });
+  const ev = (code) => vm.runInContext(code, w.sandbox);
+  try {
+    await w.init(); await w.jump(5);
+    const ids = ev(`(() => { const O = H.ops, f = (fn) => { try { return fn(); } catch (e) { return undefined; } };
+      return { dataset: f(() => O.sources.datasets()[0].datasetId), record: f(() => O.records.list()[0].id), program: f(() => O.prog.list()[0].id), pos: f(() => O.flight.state().r), plan: f(() => O.plans.list()[0].planId), profile: f(() => O.analysis.profiles()[0].id),
+        story: [].concat(f(() => O.sources.datasets().map((d) => d.datasetId)) || [], f(() => O.records.list().map((r) => r.id)) || [], f(() => O.prog.list().map((r) => r.id)) || [], f(() => O.sources.list().map((s) => s.id)) || []) }; })()`);
+    const SAMPLE = {
+      'sources.dataset': [ids.dataset], 'sources.manifest': [ids.dataset], 'sources.text': [ids.dataset], 'sources.received': [ids.dataset], 'sources.offers': [{}],
+      'provenance.view': [ids.record], 'plans.resolve': ['do nothing'], 'plans.match': [ids.plan || 'none', []], 'plans.stale': [ids.plan || 'none'],
+      'traffic.progress': ['none', {}], 'analysis.profile': [ids.profile], 'analysis.evaluate': [ids.profile, ids.record ? [ids.record] : []],
+      'world.gate': [1], 'world.gateRelease': [0], 'flight.sunFrac': [ids.pos], 'science.rows': [ids.program], 'science.schedule': [ids.program], 'science.reception': [ids.program],
+    };
+    const pending = [], skipped = new Set();
+    for (const p of paths) {
+      const [r, m] = p.split('.');
+      const exists = ev(`typeof (H.ops[${JSON.stringify(r)}] || {})[${JSON.stringify(m)}] === 'function'`);
+      if (!exists) { if (PENDING_PROVIDERS[p]) pending.push(p); else bad('provider', p + ' does not resolve in the booted worker'); continue; }
+      let value;
+      // Note: a view that needs arguments the check cannot sample throws on none; it is skipped for cloning and measuring, not failed.
+      try { value = ev(`H.ops.${r}.${m}(...${JSON.stringify(SAMPLE[p] || [])})`); } catch (e) { skipped.add(p); if (SAMPLE[p]) bad('provider', p + ' threw ' + e.message); continue; }
+      let cloned = true; try { structuredClone(value); } catch (e) { cloned = false; }
+      const problem = cloned ? plainProblem(value) : 'structuredClone failed';
+      if (problem) bad('cloneable', p + ': ' + problem);
+      // Note: the worker reads through the allowlist; a readable view must also answer a bridge read.
+      try { await w.read(p, SAMPLE[p] || []); } catch (e) { skipped.add(p); bad('allowlist', p + ' bridge read failed: ' + e.message); }
+    }
+    const storyRe = /\b(?:[A-Z]{1,4}-?\d{2,5}|F\d{1,2})\b/i;
+    const lowStory = new Set((ids.story || []).filter((x) => typeof x === 'string').map((x) => x.toLowerCase()));
+    for (const p of paths) for (const part of p.split('.')) if (lowStory.has(part.toLowerCase()) || (/\d/.test(part) && storyRe.test(part))) bad('generality', p + ' names a story id');
+    // Note: measured: each resolving view watched with the host interval re-sends at most twice a second.
+    if (ivl && !fails.some((f) => f.startsWith('throttle'))) {
+      const dt = ev('H.ops.clock.DT'), live = paths.filter((p) => !pending.includes(p) && !skipped.has(p) && ev(`typeof (H.ops[${JSON.stringify(p.split('.')[0])}] || {})[${JSON.stringify(p.split('.')[1])}] === 'function'`));
+      const keyOf = (p) => 'ev:' + p;
+      for (const p of live) await w.send('watch', { key: keyOf(p), path: p, args: SAMPLE[p] || [], every: ivl(p) });
+      const from = w.messages.length, n = Math.round(3 / dt);
+      for (let i = 0; i < n; i++) await w.send('advance', { dt, maxTicks: 1, requestId: undefined });
+      const counts = {};
+      for (const m of w.messages.slice(from)) if (m.type === 'snapshot') for (const v of m.data.views) if (v.key.startsWith('ev:')) counts[v.key] = (counts[v.key] || 0) + 1;
+      for (const p of live) if ((counts[keyOf(p)] || 0) > Math.ceil(n * dt * 2) + 1) bad('throttle', p + ' pushed ' + counts[keyOf(p)] + ' times in ' + (n * dt).toFixed(1) + ' s');
+    }
+    if (pending.length) console.log('PENDING providers (not built yet): ' + pending.join(', '));
+    console.log('engine views: ' + paths.length + ' mirrored, ' + pending.length + ' pending, ' + skipped.size + ' skipped (need arguments): ' + [...skipped].join(', '));
+  } finally { w.close(); }
+  return fails;
+}
+async function engineViewsMain() {
+  const name = mutate.mutantArg(process.argv);
+  if (name || process.argv.includes('--mutate=__list__')) mutate.checkName(name || '__list__', Object.keys(ENGINE_MUTANTS));
+  if (!name) {
+    let fails; try { fails = await engineViewsBody(SRC); } catch (e) { fails = ['crash: ' + (e && e.message)]; }
+    if (fails.length) { for (const f of fails) console.log('FAIL ' + f); process.exit(1); }
+    console.log('ok engine views: all properties hold');
+    return;
+  }
+  const spec = ENGINE_MUTANTS[name], m = mutate.mutantDir({ edits: spec.edits, prefix: 'wv-' + name });
+  try {
+    let fails; try { fails = await engineViewsBody(m.dir); } catch (e) { fails = ['crash: ' + (e && e.message)]; }
+    // Note: a mutant dies only through its own property, never through an unrelated crash.
+    mutate.judge(name, fails.filter((f) => f.startsWith(spec.prop + ':')), fails.join(' | '));
+  } finally { m.cleanup(); }
+}
+
 // Note: RC16-hz-2 / E-033: measured push rates of the two gate views; the host rule is read from 96-ops-sim-host.js, so removing world.gate from REALTIME_VIEW or making gateRelease realtime changes the measurement and fails.
 async function gatePushRates() {
   const hostSrc = fs.readFileSync(path.join(__dirname, '../public/endurance/js/96-ops-sim-host.js'), 'utf8');

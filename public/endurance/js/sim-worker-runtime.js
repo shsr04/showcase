@@ -89,11 +89,14 @@
     send('ready', state(), m.requestId);
   }
 
+  // Note: read allowlist (method names); the host view table in 96-ops-sim-host.js must agree, see guided-worker-views-check --engine-views.
+  const READABLE = ['list', 'get', 'observe', 'status', 'summary', 'reading', 'gate', 'gateRelease', 'lighting', 'lamp', 'misting', 'fountain', 'trace', 'docIndex', 'catalogue', 'sources', 'draft', 'meta', 'snapshot', 'line', 'active', 'history', 'state', 'stateOf', 'condition', 'exposure', 'compartmentAt', 'boundary', 'areaPowered', 'hum', 'pumpRpm', 'springFlow', 'streamFlow', 'fallFlow', 'riverSpeed', 'irrigation', 'waterDesign', 'flux', 'orbitPhase', 'eclipse', 'sunFrac', 'windows', 'link', 'targets', 'at', 'risk', 'mistZones', 'detections', 'marks', 'glass', 'damage', 'breach', 'doseRate', 'pressure', 'item', 'jobs', 'search', 'record', 'readable', 'controlRecord', 'guardOpen', 'power', 'lastChange', 'chain', 'chainLines', 'alarm', 'docking', 'health', 'mask', 'carry', 'source', 'solar', 'zones', 'bus', 'breaker', 'circuit', 'load', 'pipes', 'vessels', 'revInfo', 'library', 'receiver', 'packages', 'alarms', 'view', 'gather', 'offers', 'dataset', 'datasets', 'manifest', 'text', 'received', 'resolve', 'match', 'stale', 'forProgram', 'queue', 'progress', 'pending', 'config', 'profiles', 'profile', 'evaluate', 'results', 'thresholds', 'conclusions', 'returnWalk', 'outcomeModel', 'display', 'runEnd', 'labels', 'claims', 'rows', 'schedule', 'installed', 'reception', 'comparisons', 'maneuvers', 'holdMargin', 'compareManeuver', 'pendingPlans', 'gateEmergency', 'geo', 'pipeGeo', 'pipeState', 'log'];
+
   function read(path, args) {
     const [root, method] = String(path || '').split('.');
     const api = O[root];
     if (!api || typeof api[method] !== 'function') throw new Error('unknown simulation view ' + path);
-    if (!['list', 'get', 'observe', 'status', 'summary', 'reading', 'gate', 'gateRelease', 'lighting', 'lamp', 'misting', 'fountain', 'trace', 'docIndex', 'catalogue', 'sources', 'draft', 'meta', 'snapshot', 'line', 'active', 'history', 'state', 'stateOf', 'condition', 'exposure', 'compartmentAt', 'boundary', 'areaPowered', 'hum', 'pumpRpm', 'springFlow', 'streamFlow', 'fallFlow', 'riverSpeed', 'irrigation', 'waterDesign', 'flux', 'orbitPhase', 'eclipse', 'sunFrac', 'windows', 'link', 'targets', 'at', 'risk', 'mistZones', 'detections', 'marks', 'glass', 'damage', 'breach', 'doseRate', 'pressure', 'item', 'jobs', 'search', 'record', 'readable', 'controlRecord', 'guardOpen', 'power', 'lastChange', 'chain', 'chainLines', 'alarm', 'docking', 'health', 'mask', 'carry', 'source', 'solar', 'zones', 'bus', 'breaker', 'circuit', 'load', 'pipes', 'vessels', 'revInfo', 'library', 'receiver', 'packages', 'packageFor', 'packageCount', 'gateEmergency', 'geo', 'pipeGeo', 'pipeState', 'log'].includes(method)) throw new Error('simulation view is not readable: ' + path);
+    if (!READABLE.includes(method)) throw new Error('simulation view is not readable: ' + path);
     return api[method](...(args || []));
   }
 
