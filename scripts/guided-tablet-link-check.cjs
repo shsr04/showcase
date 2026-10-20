@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Note: Thread 020 ui repairs on the full headless ship (no browser): RC19-rc-4/V-065 the tablet links to a terminal WITHOUT an injected list; V-007/V-060 landing call prompt needs a forward cone.
+// Note: Thread 020 ui repairs on the full headless ship (no browser): V-007/V-060 landing call prompt needs a forward cone.
 // Note: usage: node scripts/guided-tablet-link-check.cjs [--mutate=NAME | --mutate=__list__]; a mutant patches a product source in the loader and must exit 1 with MUTANT-KILLED.
 const assert = require('node:assert/strict');
 const { loadShip, DEFAULT_MODULES } = require('./lib/ship-headless.cjs');
@@ -8,9 +8,6 @@ const { runMutant, replaceOnce } = require('./lib/mutate.cjs');
 
 const MUTANT = (process.argv.find((a) => a.startsWith('--mutate=')) || '').slice(9);
 const MUTANTS = {
-  // Note: deadaccessor = the Thread 019 read of OPS.consoles.terminals, which does not exist.
-  deadaccessor: ['95a-ops-tablet.js', 'T.terminals = () => (OPS.ui && OPS.ui.terminals ? safe(() => OPS.ui.terminals(), []) : []) || [];', 'T.terminals = () => (OPS.consoles && OPS.consoles.terminals ? safe(() => OPS.consoles.terminals(), []) : []) || [];'],
-  tinyrange: ['95a-ops-tablet.js', 'const LINK_RANGE = 6;', 'const LINK_RANGE = 1;'],
   nocone: ['61-level-lifts.js', 'if (!H.interact.faces(eye, f, d)) continue;', ''],
   widecone: ['00-namespace.js', 'faces(eye, f, p, min = 0.3) {', 'faces(eye, f, p, min = -1.1) {'],
   nocall: ['61-level-lifts.js', 'test: (eye, f) => callTest(eye, f),', 'test: () => callTest(),'],
@@ -32,18 +29,9 @@ async function main() {
   const up = (p) => H.geo.up(p);
   const at = (p, h) => { const u = up(p); return [p[0] + u[0] * h, p[1] + u[1] * h, p[2] + u[2] * h]; };
 
-  // Note: part A, RC19-rc-4: every placed terminal is found by T.link(eye) with NO injected list, standing at its stand point.
+  // Note: part A (tablet link to a terminal) is retired by E-044: the tablet has no link and no remote reach.
   const terms = O.ui.terminals().filter((t) => t.stand);
-  assert.ok(terms.length >= 25, 'many terminals with a placed stand point: ' + terms.length);
-  const miss = [];
-  for (const t of terms) { const r = T.link(at(t.stand, EYE)); if (!r || r.id !== t.id) miss.push(t.id + ' -> ' + (r ? r.id : 'null')); }
-  assert.equal(miss.length, 0, 'the tablet links to the terminal it stands at, from the registry alone (' + miss.length + ' of ' + terms.length + ' missed): ' + miss.slice(0, 4).join(', '));
-  notes.push('link: ' + terms.length + ' of ' + terms.length + ' stands link to their own terminal without an injected list');
-  assert.equal(T.terminals().length, O.ui.terminals().length, 'T.terminals() is the one terminal registry');
-  // Note: the default list is the registry, so no placed terminal in the ship is unreachable by the tablet in principle (range and room are the only limits).
-  const far = at(terms[0].stand, 400);
-  assert.equal(T.link(far), null, 'far from every terminal there is no link');
-
+  assert.ok(!('link' in T), 'the tablet has no terminal link API');
   // Note: part B, Near me at every stand follows the shared reach rule (distance and front side) for the placed cabinets; some stand reaches a cabinet, the Ops console may reach none.
   const ops = terms.find((t) => t.id === 'term.ops.main');
   assert.ok(ops, 'the Operations console is placed');

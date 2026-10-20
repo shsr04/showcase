@@ -409,10 +409,10 @@ window.__halcyonFile = "94-ops-campaign.js";
         ],
       },
       {
-        id: 'WATCH-PLAN', rev: 2, title: 'Shelter watch: consoles, host procedures and failure behaviour', kind: 'service', terminal: 'doc.lifesupport',
+        id: 'WATCH-PLAN', rev: 3, title: 'Shelter watch: consoles, host procedures and failure behaviour', kind: 'service', terminal: 'doc.lifesupport',
         covers: { interfaces: ['RAD_REF@1'] },
         sections: [
-          S2(1, 'Existing shelter controls', 'Prepare and Save routines at existing specialist programming terminals. At Haven A, the existing SHELTER and RELEASE controls invoke shelter_refuge or release_refuge for rad.refuge.home_core; installed refuge rules perform automatic service actions.'),
+          S2(1, 'Existing shelter controls', 'Prepare and Save routines (procedures and automatic programs) at the specialist programming terminals. To change what a control starts or with which operands, edit its binding on the Ops tablet at the control (OPS-TABLET §6). At Haven A, the existing SHELTER and RELEASE controls invoke shelter_refuge or release_refuge for rad.refuge.home_core; installed refuge rules perform automatic service actions.'),
           S2(2, 'Host procedures', 'Work runs on subsystem hosts: science, comms, lighting, water and life support; coordinate by AT schedule, reachable condition or received DONE event (OPS-LANG §13).'),
           S2(3, 'Failure behaviour', 'A failed or timed-out procedure stops issuing instructions, not machinery; encode required recovery as its own step or rule. Leaving optional science idle and the economical configuration in place is a valid failure plan.'),
           S2(4, 'Returning to normal', 'release_refuge checks ring dose and solar monitors before unsealing; post-watch lighting or water can wait on the same safe condition. Example:'),
@@ -425,7 +425,7 @@ window.__halcyonFile = "94-ops-campaign.js";
   // ------------------------------------------------------------ installed routines (competent starting points, one new language idea per beat)
   function buildRoutines() {
     const R = (id, host, subsystem, rev, by, lines, extra) => Object.assign({ id, name: id, kind: 'procedure', host, subsystem, rev, by, text: P(lines) }, extra || {});
-    // Note: §12: each manually started procedure has a physical control; its BINDING is installed source edited with the procedure.
+    // Note: §12: each manually started procedure has a physical control; its BINDING is installed source hosted with the procedure and edited on the Ops tablet at the control.
     const B = (id, host, subsystem, by, control, event, proc, repeat, operands, extra) => Object.assign({
       id, name: id.replace(/^bind\./, ''), kind: 'binding', host, subsystem, rev: 1, by,
       text: P(['BINDING ' + id.replace(/^bind\./, ''), '  ON      ' + control + ' ' + event, '  RUN     ' + proc, ...(operands || []).map((o) => '            ' + o), '  REPEAT  ' + repeat, 'END']),

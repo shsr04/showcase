@@ -59,6 +59,22 @@ function killed(name, detail) { console.log('MUTANT-KILLED ' + name + (detail ? 
 function survived(name, detail) { console.log('MUTANT-SURVIVED ' + name + (detail ? ': ' + String(detail).slice(0, 300) : '')); process.exit(3); }
 function broken(name, why) { console.error('MUTANT-ERROR ' + name + ': ' + (why && why.message ? why.message : why)); process.exit(2); }
 function unknown(name, known) { broken(name, 'unknown mutant "' + name + '"; known: ' + known.join(', ')); }
+// Note: shared name gate for scripts that run their own check body: `__list__` prints the names and exits 0, an unknown name exits 2, a known one returns.
+function checkName(name, known) {
+  if (name === LIST_NAME) { console.log('MUTANTS ' + JSON.stringify(known)); process.exit(0); }
+  if (!known.includes(name)) unknown(name, known);
+}
+// Note: shared verdict for scripts that run their own check body: any failed property kills the mutant, none lets it survive.
+function judge(name, fails, detail) {
+  if (fails && (Array.isArray(fails) ? fails.length : fails)) killed(name, detail || (Array.isArray(fails) ? fails[0] : fails));
+  survived(name, detail);
+}
+// Note: the value of `--mutate=NAME` (or the given flag) in argv, '' when absent; one parser instead of a copy per script (RM20-15).
+function mutantArg(argv, flag) {
+  const p = (flag || '--mutate=');
+  const a = (argv || process.argv).find((x) => x.startsWith(p));
+  return a ? a.slice(p.length) : '';
+}
 // Note: single-mutant driver. fn() returns {failed: number of failed properties, detail}; an ERR_ASSERTION throw counts as a failed property; anything else (anchor, crash) is exit 2.
 async function runMutant(name, known, fn) {
   // Note: the name `__list__` prints the known names and exits 0 (guided-mutant-contract-check.cjs compares them with the manifest).
@@ -73,4 +89,4 @@ async function runMutant(name, known, fn) {
   survived(name, r && r.detail);
 }
 
-module.exports = { SRC, LIST_NAME, MutantAnchorError, replaceOnce, mutantDir, withMutantDir, killed, survived, broken, unknown, runMutant };
+module.exports = { SRC, LIST_NAME, MutantAnchorError, replaceOnce, mutantDir, withMutantDir, killed, survived, broken, unknown, checkName, judge, mutantArg, runMutant };

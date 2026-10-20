@@ -2,19 +2,16 @@
 /* ==== 95a-ops-tablet.js ==== */
 window.__halcyonFile = "95a-ops-tablet.js";
 { try {
-// Note: handheld Ops tablet model (C-034, G19, H16): a view and operator over the physical-control registry; it adds no authority beyond the plate's own contact.
+// Note: handheld Ops tablet model (C-034, G19, H16, E-044): acts at the aimed control only; binding edits run under a registry-resolved programming terminal (no new authority).
 (() => {
   const OPS = H.ops;
   if (!OPS || !OPS.controls || !OPS.panelControls) { H.error('95a-ops-tablet: ops core or panel controls missing'); return; }
   const safe = (fn, d) => { try { return fn(); } catch (e) { return d; } };
   const PC = OPS.panelControls;
-  // Note: unmirrored handles, taken before the worker host wraps them, so one tablet operation sends one command to the worker and never two.
-  const RAW = { press: OPS.controls.press, set: OPS.controls.set, select: OPS.controls.select };
   const localOp = PC.operate;
   // Note: the cover is main-thread state of the replica (the plate reads it directly), so the mirrored view of it is not used.
   const coverOpen = PC.guardOpen;
   let compOf = OPS.atmo && OPS.atmo.compartmentAt ? OPS.atmo.compartmentAt : null;
-  const LINK_RANGE = 6;
   const T = {};
 
   // ------------------------------------------------------------ listing (registry only; no control id or label is named here)
@@ -38,7 +35,7 @@ window.__halcyonFile = "95a-ops-tablet.js";
       out.push({
         id: d.id, label: d.label || d.id, kind: d.kind, legend: d.legend || '', legendLines, guard: !!d.guard, values: d.kind === 'selector' ? (d.values || []).slice() : null,
         station: d.station || null, stationLabel: st ? st.label : (d.location && d.location.room) || null, room: r.room, area: r.area || (d.location && d.location.area) || null,
-        subsystem: d.subsystem || null, host: d.host || null, remote: d.remote || false, onPlate: !!p && !!d.station,
+        subsystem: d.subsystem || null, host: d.host || null, onPlate: !!p && !!d.station,
       });
     }
     return out;
@@ -71,95 +68,171 @@ window.__halcyonFile = "95a-ops-tablet.js";
     return { ok: true, check: null, reason: null };
   };
 
-  // ------------------------------------------------------------ link: the tablet has no radio; it attaches to the nearest placed terminal in the same room
-  // Note: the one terminal registry with placed stand points is OPS.ui.terminals (87-ops-ui.js); RC19-rc-4: the old OPS.consoles.terminals read never existed, so the tablet never linked.
-  T.terminals = () => (OPS.ui && OPS.ui.terminals ? safe(() => OPS.ui.terminals(), []) : []) || [];
-  T.link = (eye, terminals) => {
-    if (!eye) return null;
-    const list = terminals || T.terminals();
-    let best = null;
-    for (const t of list) {
-      const p = t.stand || t.pos;
-      if (!p) continue;
-      const d = Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
-      if (d > LINK_RANGE) continue;
-      const a = T.compartmentAt(eye), b = T.compartmentAt(p);
-      if (a && b && a !== b) continue;
-      const alive = OPS.term.alive(t.id);
-      if (!best || (alive && !best.alive) || (alive === best.alive && d < best.dist)) best = { id: t.id, label: t.label, role: t.role, dist: d, alive };
-    }
-    return best;
-  };
-
-  // ------------------------------------------------------------ remote reach: each check is one table row; the first failing row is the refusal
-  const termOf = (x) => (x.link ? OPS.term.get(x.link) : null);
-  // Note: remote true = programming terminals of the control's subsystem; remote 'routine' = also Ops and Alt Ops terminals (the same rule as routine members).
-  const covers = (t, d) => {
-    if (t.role === 'prog') return !!d.subsystem && (t.caps || []).includes(d.subsystem);
-    if (d.remote === 'routine') return t.role === 'ops' || t.role === 'altops';
-    return false;
-  };
-  const CHECKS = [
-    { id: 'flag', test: (x) => (x.d.remote ? null : 'this control does not accept a networked contact') },
-    { id: 'guard', test: (x) => (x.d.guard ? 'a covered control is only operated at its plate' : null) },
-    { id: 'key', test: (x) => (x.d.kind === 'key' ? 'a key switch is only operated at its plate' : null) },
-    { id: 'host', test: (x) => (x.d.host ? null : 'this control has no network connection') },
-    { id: 'damaged', test: (x) => (x.d.alive && !safe(() => x.d.alive(), false) ? 'its panel is damaged' : null) },
-    { id: 'link', test: (x) => (x.link && termOf(x) ? null : 'no terminal in range to link to') },
-    { id: 'linkdead', test: (x) => (OPS.term.alive(x.link) ? null : 'the linked terminal ' + (termOf(x).label || x.link) + ' has no power') },
-    { id: 'authority', test: (x) => (covers(termOf(x), x.d) ? null : (termOf(x).label || x.link) + ' has no authority over ' + (x.d.subsystem || 'this control')) },
-    { id: 'power', test: (x) => (OPS.equip.alive(x.d.id) ? null : 'the control has no supply') },
-    { id: 'path', test: (x) => (OPS.net.reachable(termOf(x).node, x.d.id) ? null : 'no network path from ' + (termOf(x).label || x.link) + ' to the control') },
-  ];
-  T.remoteState = (id, link) => {
-    const d = OPS.controls.get(id);
+  // ------------------------------------------------------------ G19.3 / E-044: the tablet is not a remote device; it acts only at the aimed control's plate
+  // Note: the tablet opens on the same rule as its UI module (walk mode, no console, no captured keyboard, not paused).
+  T.canOpen = () => !!(H.app && H.app.started && !H.app.paused && !H.app.opening && !H.app.newAttemptBusy && !H.app.console && !(H.input && H.input.captured) && H.camera && H.camera.mode === 'walk');
+  // Note: the control the E prompt targets right now (any registered plate control), or null.
+  T.aimed = () => { const cur = H.interact && H.interact.current; if (!(cur && cur.def && cur.def.id === 'ops-controls')) return null; const a = PC.aimed(); return a ? a.id : null; };
+  // Note: reach of an edit or operation: the aimed control's own plate reach (position, side, room), checked on the main thread.
+  T.reach = (controlId, ctx) => {
+    const c = ctx || {};
+    const d = OPS.controls.get(controlId);
     if (!d) return { ok: false, check: 'unknown', reason: 'unknown control' };
-    const x = { d, link: link || null };
-    for (const c of CHECKS) { const why = c.test(x); if (why) return { ok: false, check: c.id, reason: why }; }
-    return { ok: true, check: null, reason: null };
+    const onPlate = !!d.station && PC.list().some((p) => p.id === controlId && !p.foreign);
+    return onPlate ? T.reachLocal(c.eye, d.station, c.stationRec) : { ok: false, check: 'plate', reason: 'this control is not on a panel plate' };
   };
-  T.checks = () => CHECKS.map((c) => c.id);
 
-  // Note: one contact through the unmirrored primitives; runs on the replica and again in the worker (command), each re-checking everything.
-  function contact(d, action, cx) {
-    if (d.kind === 'button') return RAW.press(d.id, cx, { hold: false });
-    const pos = (OPS.controls.state(d.id) || {}).position;
-    if (d.kind === 'selector') {
-      const vals = d.values || [], i = Math.max(0, vals.indexOf(pos));
-      const j = action === 'prev' ? Math.max(0, i - 1) : action === 'next' || action === undefined ? Math.min(vals.length - 1, i + 1) : vals.indexOf(action);
-      return j < 0 || j === i ? null : RAW.select(d.id, vals[j], cx);
+  // ------------------------------------------------------------ G19.4 authority: a programming terminal resolved from the registry for the aimed control (no new authority)
+  // Note: unmirrored program primitives, taken before the worker host wraps them, so one tablet edit sends one command to the worker and never a second plain prog.* command.
+  const PROG = OPS.prog || {};
+  const RAWP = { save: PROG.save, create: PROG.create, saveDraft: PROG.saveDraft, retire: PROG.retire };
+  const ROUTE = (controlId) => ({ via: 'tablet', control: controlId });
+  const tlabel = (t) => (t ? t.label || t.id : '');
+  // Note: E-047/E-048: only bindings move to the tablet; a binding program is an installed BINDING or a BINDING draft or revision text.
+  const isBindingText = (txt) => /^\s*BINDING\b/.test(String(txt || ''));
+  const names = (txt, controlId) => new RegExp('^\\s*ON\\s+' + String(controlId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s', 'm').test(String(txt || ''));
+  // Note: binding programs of a control: installed bindings whose source is the control, plus uninstalled or removed binding programs whose draft or last revision names it.
+  T.bindingsOf = (controlId) => {
+    const out = new Set();
+    for (const b of safe(() => OPS.lang.bindings({ source: controlId }), []) || []) if (b.kind === 'binding') out.add(b.program);
+    for (const v of safe(() => OPS.prog.list(), []) || []) {
+      if (v.activeRev !== null || out.has(v.id)) continue;
+      const g = safe(() => OPS.prog.get(v.id), null);
+      if (!g) continue;
+      const last = g.revisions.length ? g.revisions[g.revisions.length - 1].text : null;
+      const txt = g.draft ? g.draft.text : last;
+      if (isBindingText(txt) && names(txt, controlId)) out.add(v.id);
     }
-    const on = action === 'ON' || action === 'on' ? true : action === 'OFF' || action === 'off' ? false : typeof action === 'string' && (d.values || []).indexOf(action) >= 0 ? d.values.indexOf(action) === 1 : pos !== 'on';
-    return RAW.set(d.id, on, cx);
-  }
-  // Note: worker command; a refusal fires nothing and names the first failing check.
-  T.operateRemote = (id, action, ctx) => {
-    const link = ctx && ctx.link;
-    const rs = T.remoteState(id, link);
-    if (!rs.ok) return { ok: false, mode: 'remote', event: null, check: rs.check, reason: rs.reason };
-    const ev = contact(OPS.controls.get(id), action, { terminal: link, by: 'player', via: 'tablet', remote: true });
-    return { ok: !!ev, mode: 'remote', event: ev || null, check: null, reason: ev ? null : 'already in that position' };
+    return [...out];
+  };
+  T.isBinding = (programId) => {
+    const g = safe(() => OPS.prog.get(programId), null);
+    if (!g) return false;
+    if (g.kind === 'binding') return true;
+    const last = g.revisions.length ? g.revisions[g.revisions.length - 1].text : null;
+    return g.active === null && isBindingText(g.draft ? g.draft.text : last);
+  };
+  // Note: candidates = the registry's programming terminals of the control plus every programming terminal that lists one of its binding programs.
+  const candidates = (controlId) => {
+    const rec = safe(() => OPS.controls.record(controlId), null) || {};
+    const ids = new Set(rec.programmingTerminals || []);
+    const bp = new Set(T.bindingsOf(controlId));
+    if (bp.size) for (const t of OPS.term.list('prog')) if ((safe(() => OPS.prog.list(t.id), []) || []).some((p) => bp.has(p.id))) ids.add(t.id);
+    return [...ids];
+  };
+  const canList = (A, programId) => (safe(() => OPS.prog.list(A.id), []) || []).some((p) => p.id === programId);
+  const coversNew = (A, d) => !!A && (!d.subsystem || (A.caps || []).includes(d.subsystem));
+  // Note: one row table; the first failing row names the refusal. x = {d, programId, create}.
+  const AUTH = [
+    { id: 'control', test: (x) => (x.d ? null : 'unknown control') },
+    { id: 'registered', test: (x) => (x.cands.length ? null : 'no programming terminal is registered for ' + (x.d.label || x.d.id)) },
+    { id: 'role', test: (x) => (x.prog.length ? null : (tlabel(OPS.term.get(x.cands[0])) || x.cands[0]) + ' is not a programming terminal') },
+    { id: 'alive', test: (x) => (x.live.length ? null : tlabel(x.prog[0]) + ' has no power') },
+    { id: 'binding', test: (x) => (x.create || T.isBinding(x.programId) ? null : (x.programId || 'this program') + ' is not a binding; procedures and automatic programs are edited at their programming terminal') },
+    { id: 'chain', test: (x) => (x.create || T.bindingsOf(x.d.id).includes(x.programId) ? null : (x.programId || 'this program') + ' is not a binding of ' + (x.d.label || x.d.id)) },
+    { id: 'caps', test: (x) => (x.A ? null : tlabel(x.live[0]) + ' has no authority over ' + (x.create ? x.d.subsystem || 'this control' : x.programId)) },
+  ];
+  T.authority = (controlId, programId, opts) => {
+    const o = opts || {};
+    const d = OPS.controls.get(controlId);
+    const x = { d, programId: programId || null, create: !!o.create, cands: [], prog: [], live: [], A: null };
+    if (d) {
+      x.cands = candidates(controlId);
+      x.prog = x.cands.map((id) => OPS.term.get(id)).filter((t) => t && t.role === 'prog');
+      x.live = x.prog.filter((t) => OPS.term.alive(t.id));
+      x.A = x.live.find((t) => (x.create ? coversNew(t, d) : canList(t, programId))) || null;
+    }
+    for (const r of AUTH) { const why = r.test(x); if (why) return { ok: false, terminal: null, label: null, check: r.id, reason: why }; }
+    return { ok: true, terminal: x.A.id, label: tlabel(x.A), check: null, reason: null };
+  };
+  T.authorityChecks = () => AUTH.map((r) => r.id);
+  // Note: the control a binding program names (installed, draft or last revision), and the read-only hint a terminal shows for it.
+  T.controlOf = (programId) => {
+    const g = safe(() => OPS.prog.get(programId), null);
+    if (!g) return null;
+    if (g.bindings && g.bindings.length) return g.bindings[0].source;
+    const last = g.revisions.length ? g.revisions[g.revisions.length - 1].text : null;
+    const m = /^\s*ON\s+(\S+)\s/m.exec(String(g.draft ? g.draft.text : last || ''));
+    return m ? m[1] : null;
+  };
+  T.editHint = (programId) => {
+    const id = T.controlOf(programId);
+    const e = id ? T.entries().find((x) => x.id === id) : null;
+    const place = e ? [e.label, e.stationLabel, e.room].filter(Boolean).join(' · ') : id || 'its control';
+    return 'Edit on Ops tablet (Q) at ' + place;
+  };
+  const refuse = (a) => ({ ok: false, check: a.check, reason: a.reason, authority: null, diags: [] });
+  const tag = (r, a) => Object.assign({}, r || { ok: false }, { authority: a.terminal, route: 'tablet' });
+
+  // ------------------------------------------------------------ checked edit commands (worker-whitelisted and mirrored; each re-checks the authority rows)
+  T.saveVia = (programId, text, c) => {
+    const a = T.authority(c && c.control, programId);
+    return a.ok ? tag(RAWP.save(programId, text, a.terminal, ROUTE(c.control)), a) : refuse(a);
+  };
+  T.draftVia = (programId, text, c) => {
+    const a = T.authority(c && c.control, programId);
+    return a.ok ? tag(RAWP.saveDraft(programId, text, a.terminal, ROUTE(c.control)), a) : refuse(a);
+  };
+  T.retireVia = (programId, c) => {
+    const a = T.authority(c && c.control, programId);
+    return a.ok ? tag(RAWP.retire(programId, a.terminal, ROUTE(c.control)), a) : refuse(a);
+  };
+  // Note: Add binding: a new binding program whose draft names this control and its first declared event; nothing is installed until Save.
+  T.bindingName = (controlId) => {
+    let base = String(controlId || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    while (base.length > 38 && base.indexOf('_') >= 0) base = base.slice(base.indexOf('_') + 1);
+    base = base.slice(-38).replace(/^[^a-z]+/, '') || 'control';
+    let nm = base + '_binding';
+    for (let k = 2; safe(() => OPS.prog.find(nm), null); k++) nm = base + '_binding_' + k;
+    return nm;
+  };
+  T.createVia = (c) => {
+    const id = c && c.control;
+    const a = T.authority(id, null, { create: true });
+    if (!a.ok) return refuse(a);
+    const nm = T.bindingName(id);
+    const r = RAWP.create(nm, a.terminal, Object.assign({ kind: 'binding' }, ROUTE(id)));
+    if (!r || !r.ok) return tag(r, a);
+    const ev = String(((safe(() => OPS.controls.record(id), null) || {}).events || [])[0] || 'PRESSED').replace(/\(.*$/, '');
+    RAWP.saveDraft(r.id, 'BINDING ' + nm + '\n  ON      ' + id + ' ' + ev + '\n  RUN     procedure_name\n  REPEAT  BUSY\nEND', a.terminal, ROUTE(id));
+    return tag(r, a);
   };
 
-  // ------------------------------------------------------------ operation (main thread: eye and link are the player's)
-  // Note: ctx = {eye, link, mode: 'auto' | 'local' | 'remote', hold}; local first, remote only when the plate is out of reach.
+  // ------------------------------------------------------------ main-thread entries: reach first (position rules live here), then the checked command
+  const reached = (ctx) => T.reach(ctx && ctx.control, ctx);
+  T.save = (programId, text, ctx) => { const r = reached(ctx); return r.ok ? T.saveVia(programId, text, { control: ctx.control }) : { ok: false, check: r.check, reason: r.reason, diags: [] }; };
+  T.draft = (programId, text, ctx) => { const r = reached(ctx); return r.ok ? T.draftVia(programId, text, { control: ctx.control }) : { ok: false, check: r.check, reason: r.reason, diags: [] }; };
+  T.retire = (programId, ctx) => { const r = reached(ctx); return r.ok ? T.retireVia(programId, { control: ctx.control }) : { ok: false, check: r.check, reason: r.reason, diags: [] }; };
+  T.create = (ctx) => { const r = reached(ctx); return r.ok ? T.createVia({ control: ctx.control }) : { ok: false, check: r.check, reason: r.reason, diags: [] }; };
+
+  // ------------------------------------------------------------ G19.5 Q hint: the second key chip of the E prompt, derived from the control record
+  const altCache = new Map();
+  T.altOffer = (controlId) => {
+    if (!controlId || !T.canOpen()) return null;
+    const now = H.time && Number.isFinite(H.time.real) ? H.time.real : 0;
+    const hit = altCache.get(controlId);
+    if (hit && now - hit.t < 1) return hit.v;
+    const rec = safe(() => OPS.controls.record(controlId), null) || {};
+    const bound = (rec.bindings || []).some((b) => b.kind === 'binding');
+    const text = bound ? 'EDIT BINDING' : T.authority(controlId, null, { create: true }).ok ? 'ADD BINDING' : 'RECORD';
+    const v = { key: 'Q', text };
+    if (altCache.size > 64) altCache.clear();
+    altCache.set(controlId, { t: now, v });
+    return v;
+  };
+  T.altReset = () => altCache.clear();
+
+  // ------------------------------------------------------------ operation (main thread): only at the plate; a refusal fires nothing and names the reach check
   T.operate = (id, action, ctx) => {
     const c = ctx || {};
     const d = OPS.controls.get(id);
     if (!d) return { ok: false, mode: null, event: null, check: 'unknown', reason: 'unknown control' };
-    const mode = c.mode || 'auto';
-    const onPlate = !!d.station && PC.list().some((p) => p.id === id && !p.foreign);
-    const lr = onPlate ? T.reachLocal(c.eye, d.station, c.stationRec) : { ok: false, check: 'plate', reason: 'this control is not on a panel plate' };
-    if (mode !== 'remote' && lr.ok) {
-      const act = action === undefined && d.kind === 'button' && d.guard && !coverOpen(id) ? 'lift' : action;
-      const r = localOp(id, act, { by: 'player', via: 'tablet', local: d.station, hold: c.hold === undefined ? d.kind === 'button' : !!c.hold });
-      if (r && r.lifted) return { ok: true, mode: 'local', event: null, lifted: true, check: null, reason: null };
-      return { ok: !!r, mode: 'local', event: r || null, check: null, reason: r ? null : 'already in that position' };
-    }
-    if (mode === 'local') return { ok: false, mode: 'local', event: null, check: lr.check, reason: lr.reason };
-    const rs = T.remoteState(id, c.link);
-    if (!rs.ok) return { ok: false, mode: 'remote', event: null, check: rs.check, reason: (lr.reason ? lr.reason + '; ' : '') + rs.reason, local: lr, remote: rs };
-    return T.operateRemote(id, action, { link: c.link });
+    const lr = T.reach(id, c);
+    if (!lr.ok) return { ok: false, mode: 'local', event: null, check: lr.check, reason: lr.reason };
+    const act = action === undefined && d.kind === 'button' && d.guard && !coverOpen(id) ? 'lift' : action;
+    const r = localOp(id, act, { by: 'player', via: 'tablet', local: d.station, hold: c.hold === undefined ? d.kind === 'button' : !!c.hold });
+    if (r && r.lifted) return { ok: true, mode: 'local', event: null, lifted: true, check: null, reason: null };
+    return { ok: !!r, mode: 'local', event: r || null, check: null, reason: r ? null : 'already in that position' };
   };
 
   // ------------------------------------------------------------ honest per-control state: source, time, quality (reads only the control asked for)
@@ -174,9 +247,8 @@ window.__halcyonFile = "95a-ops-tablet.js";
     const text = live ? st.text : 'Unknown' + (st.since !== null && st.since !== undefined ? ' (last known ' + st.text + ' at ' + OPS.clock.fmt(st.since) + ')' : '');
     const onPlate = !!d.station && PC.list().some((p) => p.id === id && !p.foreign);
     const local = onPlate ? T.reachLocal(c.eye, d.station, c.stationRec) : { ok: false, check: 'plate', reason: 'not on a panel plate' };
-    const remote = T.remoteState(id, c.link);
     const pos = (OPS.controls.state(id) || {}).position;
-    return { id, source: id, t, quality: live ? 'live' : st.since !== null && st.since !== undefined ? 'last-known' : 'unavailable', since: st.since === undefined ? null : st.since, state: live ? st.state : 'unknown', text, position: live ? pos : null, local, remote, operable: local.ok || remote.ok, how: local.ok ? 'local' : remote.ok ? 'remote' : null, guardOpen: !!coverOpen(id) };
+    return { id, source: id, t, quality: live ? 'live' : st.since !== null && st.since !== undefined ? 'last-known' : 'unavailable', since: st.since === undefined ? null : st.since, state: live ? st.state : 'unknown', text, position: live ? pos : null, local, operable: local.ok, guardOpen: !!coverOpen(id) };
   };
   // Note: kind verb for the action line; the detent labels of a selector are the selectable actions.
   T.verb = (id) => {
@@ -193,9 +265,9 @@ window.__halcyonFile = "95a-ops-tablet.js";
     const o = (ev && ev.origin) || {};
     if (o.via !== 'tablet') return o.local ? 'pressed at the plate' : null;
     const t = o.terminal ? OPS.term.get(o.terminal) : null;
+    // Note: events saved before E-044 may still carry a remote origin; they are named as they happened.
     return o.remote ? 'pressed on the tablet from ' + (t ? t.label : o.terminal || 'a terminal') : 'pressed on the tablet at the plate';
   };
-  T.LINK_RANGE = LINK_RANGE;
   OPS.tablet = T;
 })();
 } catch (e) { __halcyonFileError("95a-ops-tablet.js", e); } }

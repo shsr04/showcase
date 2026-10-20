@@ -1,4 +1,5 @@
 // Note: G20 computed typography probe (A63): every text element of the listed terminals and tabs at 960x540 and 1280x720 must use the token families, sizes, weights and text colours.
+// Note: G21.6: every bold text node carries data-strong (or is one of the listed heading selectors), and attention, next and match text stay within 10% of the visible characters of each view.
 // Note: also asserts no horizontal overflow, at most 3 column offsets per indent level inside each .og-pn panel, and no panel that is only a title.
 // Note: --mutate=family|color|weight|size injects a runtime style tag; the run then holds one check that fails when the mutant is caught (manifest expect: 'fail').
 const { probe } = require('./lib/harness.cjs');
@@ -20,10 +21,14 @@ const MUTANTS = {
   // Note: tablet-only mutants prove the tablet is measured on its own (a console-only measurement would miss them).
   'tablet-family': { cat: 'family', css: '#ops-tablet, #ops-tablet * { font-family: Georgia, serif !important; }' },
   'tablet-size': { cat: 'size', css: '#ops-tablet, #ops-tablet * { font-size: 15px !important; }' },
+  // Note: bold without a reason: every muted cell turns bold, outside data-strong and the heading selectors.
+  bold: { cat: 'bold', css: '#ops-ws .muted, #ops-ws .lead, #ops-tablet .muted { font-weight: 700 !important; }' },
 };
-// Note: the Ops tablet (C-034, G19) is measured like a terminal: three tabs at both viewports through OPS.tabletUi.
-const TABLET_TABS = ['near', 'all', 'rec'];
-const CATS = ['family', 'size', 'weight', 'color'];
+// Note: the Ops tablet (C-034, G19) is measured like a terminal: its three tabs (Control, Here, Program) at both viewports through OPS.tabletUi; Control and Program show the first editable binding (data-driven).
+const TABLET_TABS = ['control', 'here', 'program'];
+const CATS = ['family', 'size', 'weight', 'color', 'bold'];
+// Note: the share of visible characters that attention, next and match may take in one view (G21.6).
+const STRONG_BUDGET = 0.10;
 
 // Note: runs in the page: measures the current tab of the open console (rootId 'ops-ws') or of the raised tablet ('ops-tablet').
 function measure(rootId) {
@@ -37,8 +42,11 @@ function measure(rootId) {
   const textOk = new Map([[col.ink, 'ink'], [col.muted, 'muted'], [col.paper, 'paper']]);
   const path = (e) => { const p = []; for (let x = e; x && x !== root && p.length < 4; x = x.parentElement) p.unshift(x.tagName.toLowerCase() + (x.className && typeof x.className === 'string' ? '.' + x.className.trim().split(/\s+/).join('.') : '')); return p.join(' > '); };
   const visible = (e) => { const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden') return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  const combos = new Map(), bad = { family: [], size: [], weight: [], color: [] };
-  let texts = 0;
+  const combos = new Map(), bad = { family: [], size: [], weight: [], color: [], bold: [] };
+  let texts = 0, shown = 0, strongShown = 0;
+  // Note: bold headings that are not a data-strong reason: the page title, the nav tab in use, the mode key, doc h1/h2, the tablet tab in use.
+  const HEADING = '.hd .tl, .nav button.on, .sk .mode, .doc-surface h1, .doc-surface h2, .doc-surface .view-title, .tb-tabs button.on';
+  const vh = window.innerHeight;
   for (const e of root.querySelectorAll('*')) {
     if (e.closest('.cws, .cwlamp') || e.tagName === 'CANVAS' || e.tagName === 'STYLE' || e.tagName === 'SCRIPT') continue;
     const own = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || (/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) && (e.value || e.placeholder));
@@ -53,6 +61,16 @@ function measure(rootId) {
     if (!sizeOk.has(c.size)) bad.size.push(Object.assign({ value: c.size }, sample));
     if (!weightOk.has(c.weight)) bad.weight.push(Object.assign({ value: c.weight }, sample));
     if (!textOk.has(c.color)) bad.color.push(Object.assign({ value: c.color === col.accent ? 'accent as text colour' : c.color }, sample));
+    const heavy = Number(c.weight) >= 600;
+    const strongEl = e.closest('[data-strong]');
+    if (heavy && !strongEl && !e.closest(HEADING)) bad.bold.push(Object.assign({ value: c.weight }, sample));
+    // Note: visible characters: own text of elements inside the viewport; strong ones count when their reason is attention, next or match.
+    const rect = e.getBoundingClientRect();
+    if (rect.bottom > 0 && rect.top < vh) {
+      const n = [...e.childNodes].filter((x) => x.nodeType === 3).reduce((a, x) => a + x.textContent.trim().length, 0);
+      shown += n;
+      if (strongEl && /^(attention|next|match)$/.test(strongEl.getAttribute('data-strong') || '')) strongShown += n;
+    }
   }
   // Note: horizontal overflow: a box whose content is wider than itself, or that reaches past the viewport.
   const overflow = [];
@@ -65,7 +83,7 @@ function measure(rootId) {
   const align = [], empty = [];
   for (const pn of root.querySelectorAll('.og-pn')) {
     if (!visible(pn)) continue;
-    const title = pn.firstElementChild && pn.firstElementChild.matches('.og-row.full.bold') ? pn.firstElementChild : null;
+    const title = pn.firstElementChild && pn.firstElementChild.matches('.og-row.full[data-strong="title"]') ? pn.firstElementChild : null;
     const rest = [...pn.children].filter((x) => x !== title && visible(x));
     if (!rest.length) empty.push({ at: path(pn), title: title ? title.textContent.trim().slice(0, 40) : null });
     const levels = new Map();
@@ -80,7 +98,7 @@ function measure(rootId) {
   }
   // Note: the dark-screen notice is the only child of .main; .unavail elsewhere marks single unreadable values.
   const unavail = !!root.querySelector('.main > .unavail:only-child');
-  return { tokens: { fam, col }, texts, combos: [...combos].map(([k, n]) => k + ' x' + n), bad, overflow: overflow.slice(0, 12), overflowCount: overflow.length, align, empty, panels: root.querySelectorAll('.og-pn').length, unavail };
+  return { tokens: { fam, col }, texts, shown, strongShown, combos: [...combos].map(([k, n]) => k + ' x' + n), bad, overflow: overflow.slice(0, 12), overflowCount: overflow.length, align, empty, panels: root.querySelectorAll('.og-pn').length, unavail };
 }
 
 probe({ file: __filename, log: (argv) => 'guided-typography-probe' + ((argv.find((a) => a.startsWith('--mutate=')) || '').replace('--mutate=', '-mutant-')) }, async (h) => {
@@ -90,7 +108,7 @@ probe({ file: __filename, log: (argv) => 'guided-typography-probe' + ((argv.find
   const { page } = await h.page({ viewport: VIEWPORTS[0] });
   if (mutant) { await page.addStyleTag({ content: MUTANTS[mutant].css }); h.log('# mutant ' + mutant + ' injected: ' + MUTANTS[mutant].css); }
   const known = await page.evaluate(() => H.ops.ui.terminals().map((t) => t.id));
-  const tally = { family: 0, size: 0, weight: 0, color: 0 };
+  const tally = { family: 0, size: 0, weight: 0, color: 0, bold: 0 };
   for (const vp of VIEWPORTS) {
     await page.setViewportSize(vp);
     const tag = vp.width + 'x' + vp.height;
@@ -115,6 +133,7 @@ probe({ file: __filename, log: (argv) => 'guided-typography-probe' + ((argv.find
         h.check(`${at}: no horizontal overflow`, !m.overflowCount, m.overflowCount ? { count: m.overflowCount, samples: m.overflow } : undefined);
         h.check(`${at}: panel rows share <= 3 column offsets per indent level`, !m.align.length, m.align.length ? m.align.slice(0, 5) : undefined);
         h.check(`${at}: no panel is only a title`, !m.empty.length, m.empty.length ? m.empty.slice(0, 5) : undefined);
+        h.check(`${at}: attention, next and match stay within ${STRONG_BUDGET * 100}% of the visible characters`, !m.shown || m.strongShown / m.shown <= STRONG_BUDGET, { shown: m.shown, strong: m.strongShown });
       }
       await page.evaluate(() => H.ops.ui.close());
       await h.step(page, 5);
@@ -123,6 +142,7 @@ probe({ file: __filename, log: (argv) => 'guided-typography-probe' + ((argv.find
     const opened = await page.evaluate(() => !!(H.ops.tabletUi && (H.ops.tabletUi.isOpen() || H.ops.tabletUi.open())));
     if (!opened) { if (!mutant) h.check(`${tag} tablet: raised through OPS.tabletUi`, false); }
     else {
+      await page.evaluate(() => { for (const c of H.ops.controls.list()) { const b = H.ops.tablet.bindingsOf(c.id).find((p) => H.ops.tablet.authority(c.id, p).ok); if (b) { H.ops.tabletUi.pick(c.id); H.ops.tabletUi.edit(b); return; } } });
       for (const tab of TABLET_TABS) {
         await page.evaluate((k) => H.ops.tabletUi.setTab(k), tab);
         await h.step(page, 10);
@@ -137,6 +157,7 @@ probe({ file: __filename, log: (argv) => 'guided-typography-probe' + ((argv.find
         h.check(`${at}: no horizontal overflow`, !m.overflowCount, m.overflowCount ? { count: m.overflowCount, samples: m.overflow } : undefined);
         h.check(`${at}: panel rows share <= 3 column offsets per indent level`, !m.align.length, m.align.length ? m.align.slice(0, 5) : undefined);
         h.check(`${at}: no panel is only a title`, !m.empty.length, m.empty.length ? m.empty.slice(0, 5) : undefined);
+        h.check(`${at}: attention, next and match stay within ${STRONG_BUDGET * 100}% of the visible characters`, !m.shown || m.strongShown / m.shown <= STRONG_BUDGET, { shown: m.shown, strong: m.strongShown });
       }
       await page.evaluate(() => H.ops.tabletUi.close());
       await h.step(page, 5);

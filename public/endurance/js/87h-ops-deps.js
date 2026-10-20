@@ -12,6 +12,9 @@ window.__halcyonFile = "87h-ops-deps.js";
   // Note: the network root is the one member of the registry group 'net.root', never an id literal.
   const ROOTS = { netGroup: 'net.root' };
   const AIRLOCK = { parts: 'bnd.airlock.{key}', volume: 'atm.lock.{key}' };
+  // Note: G21.5 supply walk: an aggregate without its own supply is expanded through these part edges; a lock volume is never a supply (it rides the cabin circuit).
+  const PARTS = { via: ['lock part'] };
+  const isVolume = (id) => String(id).startsWith(AIRLOCK.volume.replace('{key}', ''));
   // Note: network switches forward traffic without their management host, so their host link is not a dependency.
   const HOST_SKIP = { kinds: ['network'] };
   // Note: a selector matches equipment by sub, iface, group, kind, host (exact or list) and id/label patterns; a list of selectors is an OR.
@@ -53,7 +56,6 @@ window.__halcyonFile = "87h-ops-deps.js";
     ],
     robotics: [
       { from: { kind: 'robot', iface: 'ROB_SVC' }, to: { ref: 'services.ROBOTS', field: 'bus' }, via: 'charger supply (dock bus)' },
-      { from: { kind: 'robot', iface: 'ROB_SVC', label: /crawler/i }, to: { group: 'bnd.airlocks', hostOf: { sub: 'docking', iface: 'DCK_DRV' }, label: /hull/i }, via: 'exterior access airlock' },
     ],
   };
   // Note: subsystems that need no declaration of their own: the derived adapters cover them (power, network, thermal links, hosts).
@@ -113,7 +115,7 @@ window.__halcyonFile = "87h-ops-deps.js";
     declare(subsystem, rules) { decls.set(String(subsystem), [].concat(rules || [])); memo = null; declGen++; },
     pseudo: (id) => pseudoNodes.get(id) || null,
     problems: () => (api.edges(), problems.slice()),
-    edges, of, dependents, closure, layout,
+    edges, of, dependents, closure, layout, supplyOf,
   };
 
   // ------------------------------------------------------------ edges (memoised on world-time bucket and registry size, never per frame)
@@ -243,6 +245,33 @@ window.__halcyonFile = "87h-ops-deps.js";
     }
     const es = (OPS.equip ? edges() : []).filter((e) => inSet.has(e.from) && inSet.has(e.to) && (!opts || !opts.kinds || opts.kinds.includes(e.kind)));
     return { nodes: order, edges: es, extra: order.slice(ids.length) };
+  }
+
+  // Note: supply of any equipment (G21.5): its own power edges, else those of its parts; returns {target, parts, circuits, breakers [{id, circuits, parts}]} or null.
+  function supplyOf(id) {
+    if (!OPS.equip || !id) return null;
+    const parts = [], circuits = [], by = new Map(), seen = new Set();
+    const walk = (cur, depth) => {
+      if (seen.has(cur) || depth > 3) return;
+      seen.add(cur);
+      const pw = of(cur).filter((e) => e.kind === 'power');
+      if (pw.length) {
+        if (cur !== id) parts.push(cur);
+        for (const e of pw) {
+          if (!circuits.includes(e.to)) circuits.push(e.to);
+          const f = of(e.to).find((x) => x.via === 'feeder breaker');
+          if (!f) continue;
+          if (!by.has(f.to)) by.set(f.to, { id: f.to, circuits: [], parts: [] });
+          const b = by.get(f.to);
+          if (!b.circuits.includes(e.to)) b.circuits.push(e.to);
+          if (!b.parts.includes(cur)) b.parts.push(cur);
+        }
+        return;
+      }
+      for (const e of of(cur)) if (PARTS.via.includes(e.via) && !isVolume(e.to)) walk(e.to, depth + 1);
+    };
+    walk(id, 0);
+    return by.size ? { target: id, parts, circuits, breakers: [...by.values()] } : null;
   }
 
   // ------------------------------------------------------------ layout (pure): Tarjan SCC, longest-path layering, stable natural sort
@@ -415,6 +444,17 @@ window.__halcyonFile = "87h-ops-deps.js";
       const parts = OPS.equip.group(AIRLOCK.parts.replace('{key}', k)).filter(plain);
       for (const p of parts) { if (plain(card)) out.push({ from: card, to: p, via: 'lock part' }); if (plain(vol)) out.push({ from: vol, to: p, via: 'lock part' }); }
       if (plain(card) && plain(vol)) out.push({ from: card, to: vol, via: 'lock volume' });
+    }
+    return out;
+  });
+  // Note: route (G21.5): a robot depends on every boundary, airlock hatch and lane gate its route profile passes (route graph), never on a label pattern.
+  api.register('route', () => {
+    const S = OPS.services; if (!S || !S.routeBoundaries) return [];
+    const out = [], VIA = { boundary: 'door on its route', hatch: 'airlock hatch on its route', gate: 'lane gate on its route' };
+    for (const b of S.routeBoundaries()) for (const r of b.robots) {
+      if (!plain(r)) continue;
+      if (plain(b.id)) out.push({ from: r, to: b.id, via: VIA[b.kind] });
+      if (b.lock && plain(b.lock)) out.push({ from: r, to: b.lock, via: 'airlock on its route' });
     }
     return out;
   });

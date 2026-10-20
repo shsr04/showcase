@@ -177,8 +177,8 @@ out float vLogW;
 #endif
 vec4 toClip(vec3 rel) {
   vec4 c = uViewProj * vec4(rel, 1.0);
-  // Note: V-059/V-051: a vertex within 1 mm of the eye plane (float32 noise about 2e-4 m) breaks the clipper, so it moves just behind the eye (guided-clip-w-check.cjs).
-  if (abs(c.w) < 1e-3) c.w = -1e-3;
+  // Note: V-059/V-051: a vertex within 5 mm of the eye plane breaks the SwiftShader clipper (the Switchgear wedge survived 1e-3), so it moves just behind the eye (guided-clip-w-check.cjs).
+  if (abs(c.w) < 5e-3) c.w = -5e-3;
 #ifdef LOG_DEPTH
   vLogW = 1.0 + c.w;
 #endif

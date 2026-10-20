@@ -28,7 +28,8 @@ const MUTANTS = {
   'pick-noreveal': [['87a-ops-progui.js', "sel.revealPick = true;\n", '']],
   'head-codes': [[UI, 'label: OPS.diag.owner(g.key) || ((g.ifaces', 'label: ((g.ifaces']],
   'owner-untitled': [['81-ops-core.js', "flight: 'Flight and docking', ", '']],
-  'id-nowbr': [[GRID, 'ic ? idKids(v) : v', 'v']],
+  // Note: both break-point sources go: the id cell's own idKids and the post-render G.polish pass (either one alone keeps the ids breakable).
+  'id-nowbr': [[GRID, 'ic ? (G.refsOn && G.isIdToken(v.trim()) ? G.ref(v.trim()) : idKids(v)) : v', 'v'], [GRID, 'wbrText(c); }', '}']],
   'id-wbr-late': [[GRID, 'if (i) out.push(mk(\'wbr\')); out.push(part);', 'out.push(part);']],
   // Note: edits on index.html are applied to its text in memory (it is outside the JS directory copy).
   'hud-prompt-high': [['index.html', '#hud-prompt { position: absolute; left: 50%; top: 74%;', '#hud-prompt { position: absolute; left: 50%; top: 58%;']],
@@ -174,8 +175,10 @@ async function run(dir, htmlEdits = []) {
           if (/\bcodes\b|\b[A-Z]-[A-Z]{2,}\b|\b[A-Z]{2,}_[A-Z]{2,}\b|^\s*Interfaces\b/.test(head) || head.trim() === g) bad.head.push(where + ': ' + head.slice(0, 60));
         }
         // Note: RC19-rc-1: Chrome breaks an identifier only at a hyphen unless the DOM offers a <wbr> after each '.', '_' and '/'.
-        for (const c of row.children.filter((x) => cls(x).includes('id'))) {
+        for (const c0 of row.children.filter((x) => cls(x).includes('id'))) {
           seen.ids++;
+          // Note: C-011: an id cell may hold one data-ref button that carries the id text and its break points.
+          const c = c0.childNodes.length === 1 && c0.children.length === 1 && c0.children[0].hasAttribute('data-ref') ? c0.children[0] : c0;
           const nodes = c.childNodes, texts = nodes.filter((n) => n.nodeType === 3).map((n) => n.data);
           if (/[._\/]/.test(c.textContent)) seen.breakable++;
           // Note: a text part may hold a separator only as its last character; each such part but the last is followed by a wbr.

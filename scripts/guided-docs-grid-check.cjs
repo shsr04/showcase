@@ -23,7 +23,7 @@ const PILL = ['card', 'tag', 'chip'];
 const walk = (n, f) => { if (!n || n.nodeType !== 1) return; f(n); for (const c of n.childNodes) walk(c, f); };
 const cls = (n) => (n.getAttribute('class') || '').split(/\s+/).filter(Boolean);
 const where = (n) => { const p = []; for (let x = n; x && x.nodeType === 1 && p.length < 4; x = x.parentNode) p.push(x.tagName.toLowerCase() + (x.getAttribute('class') ? '.' + cls(x).join('.') : '')); return p.reverse().join(' > '); };
-const isTitleRow = (n) => n && n.nodeType === 1 && cls(n).includes('og-row') && cls(n).includes('full') && cls(n).includes('bold');
+const isTitleRow = (n) => n && n.nodeType === 1 && cls(n).includes('og-row') && cls(n).includes('full') && n.getAttribute('data-strong') === 'title';
 
 // Note: returns a list of issue strings for one rendered subtree.
 function audit(root, ctx) {
@@ -123,7 +123,7 @@ async function run(dir, kitMutant) {
       const inp = root.querySelector('input');
       ok(pid + ' inspect: one input row on top', !!inp && !!inp.closest('.og-row'), null);
       if (inp && dev) { inp.value = dev; inp.dispatch('keydown', { key: 'Enter' }); }
-      const titles = root.querySelectorAll('.og-pn > .og-row.full.bold').map((e) => e.textContent);
+      const titles = root.querySelectorAll('.og-pn > [data-strong="title"]').map((e) => e.textContent);
       ok(pid + ' inspect ' + dev + ': Relies on and Relied on by panels', !!dev && titles.some((x) => /^Relies on/.test(x)) && titles.some((x) => /^Relied on by/.test(x)), titles);
       const iss = audit(root, { doc: false });
       ok(pid + ' inspect: grid rules', iss.length === 0, iss.slice(0, 5));

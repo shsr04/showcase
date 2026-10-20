@@ -24,8 +24,8 @@
   "lg": "2be88ca4242c76e8"
  },
  "ROBOT-SERVICE": {
-  "rev": 9,
-  "fp": "49275b05d8cdc732",
+  "rev": 10,
+  "fp": "e9e647d69b83844a",
   "mp": "edb4ebe5aedd2cba",
   "lg": "ff319d1de1e214f7"
  },
@@ -42,8 +42,8 @@
   "lg": "2be88ca4242c76e8"
  },
  "OPS-LANG": {
-  "rev": 7,
-  "fp": "5696413ed7824b75",
+  "rev": 8,
+  "fp": "16927a056830b4b9",
   "mp": "1feb24f98078ca5b",
   "lg": "2be88ca4242c76e8"
  },
@@ -54,8 +54,8 @@
   "lg": "2be88ca4242c76e8"
  },
  "CTL-PANEL": {
-  "rev": 2,
-  "fp": "36528dcbf5617ad0",
+  "rev": 3,
+  "fp": "d63aac66d5b2542a",
   "mp": "0a02cea084b539f6",
   "lg": "2be88ca4242c76e8"
  },
@@ -96,8 +96,8 @@
   "lg": "16cddee025ca792f"
  },
  "WATER-SERVICE": {
-  "rev": 7,
-  "fp": "4c9451543989e922",
+  "rev": 8,
+  "fp": "595691e43043cfab",
   "mp": "da3b4f260fb41408",
   "lg": "2000bebb3e645944"
  },
@@ -108,8 +108,8 @@
   "lg": "2be88ca4242c76e8"
  },
  "CROP-LIGHT": {
-  "rev": 4,
-  "fp": "0f45d61000698267",
+  "rev": 5,
+  "fp": "d3cda322e396d661",
   "mp": "7b9bcd330f2ed3ae",
   "lg": "289a12227a42223b"
  },
@@ -120,8 +120,8 @@
   "lg": "7c8daae1781269d2"
  },
  "FAB-SERVICE": {
-  "rev": 4,
-  "fp": "3ae5bdf5330ffead",
+  "rev": 5,
+  "fp": "bf4026aa8250c9e6",
   "mp": "e4c74d63817bc749",
   "lg": "c6242cc0fa007795"
  },
@@ -132,8 +132,8 @@
   "lg": "2be88ca4242c76e8"
  },
  "OBS-OPS": {
-  "rev": 7,
-  "fp": "90b0b66806aabd9a",
+  "rev": 8,
+  "fp": "0063ac06556626cd",
   "mp": "369979f00574af37",
   "lg": "9a69a8142ca10725"
  },
@@ -144,8 +144,8 @@
   "lg": "2be88ca4242c76e8"
  },
  "COMMS-SERVICE": {
-  "rev": 10,
-  "fp": "6fa115a07f9c5207",
+  "rev": 11,
+  "fp": "1184d7f97da62a73",
   "mp": "e638d5158d8d2ccf",
   "lg": "e1e4ecae9ebb3cd7"
  },
@@ -174,8 +174,14 @@
   "lg": "2be88ca4242c76e8"
  },
  "OPS-TABLET": {
+  "rev": 2,
+  "fp": "5eb23f26d3b2743e",
+  "mp": "6dca438686eff4a9",
+  "lg": "2be88ca4242c76e8"
+ },
+ "TERMINAL-USE": {
   "rev": 1,
-  "fp": "34bfa55bf2800970",
+  "fp": "7327f2fe11d6525d",
   "mp": "6dca438686eff4a9",
   "lg": "2be88ca4242c76e8"
  },
@@ -186,8 +192,8 @@
   "lg": "2be88ca4242c76e8"
  },
  "LIFT-OPS": {
-  "rev": 6,
-  "fp": "80dc2fcb1a559e4c",
+  "rev": 7,
+  "fp": "a5610bddd0782345",
   "mp": "294dd44cf1d88147",
   "lg": "2be88ca4242c76e8"
  },
@@ -318,8 +324,8 @@
   "lg": "8712ee7cf6988185"
  },
  "WATCH-PLAN": {
-  "rev": 2,
-  "fp": "654358eaf3744dad",
+  "rev": 3,
+  "fp": "a8c50e641f19138e",
   "mp": "ab9614131bc86400",
   "lg": "2be88ca4242c76e8"
  },

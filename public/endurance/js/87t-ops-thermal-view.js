@@ -287,14 +287,16 @@ window.__halcyonFile = "87t-ops-thermal-view.js";
     return n;
   }
   const fmtT = (t) => (Number.isFinite(t) ? safe(() => O.clock.fmt(t), String(t)) : '—');
-  const ageText = (a) => (!Number.isFinite(a) ? '—' : a < 1 ? 'now' : a < 90 ? Math.round(a) + ' s' : a < 5400 ? Math.round(a / 60) + ' min' : (a / 3600).toFixed(1) + ' h');
-  // Note: G20: every block below is OPS.grid rows (lead = muted label, body, trail = muted age/quality); status reads as words, bold when not current.
+  const NB = '\u00a0';
+  const ageText = (a) => (!Number.isFinite(a) ? '—' : a < 1 ? 'now' : a < 90 ? Math.round(a) + NB + 's' : a < 5400 ? Math.round(a / 60) + NB + 'min' : (a / 3600).toFixed(1) + NB + 'h');
+  // Note: G20: every block below is OPS.grid rows (lead = muted label, body, trail = muted age/quality); status reads as words, the state word of a row that needs the player is strong=attention.
   const G = () => O.grid;
   function sampleRow(label, s) {
     const has = !!(s && s.has);
     const body = has ? `${s.text} · ${s.src || 'source not reported'} · ${fmtT(s.t)}` : 'Unknown' + (s && s.reachable === false ? ' · no path from this terminal' : '');
-    const trail = has ? (s.fresh ? '' : 'Last sample · ') + ageText(s.age) + ' · ' + s.quality : (s ? s.quality : 'none');
-    return G().row(label, body, trail, { bold: has && s.fresh ? null : 'trail' });
+    const rest = ageText(s && s.age) + ' · ' + (s && s.quality);
+    if (!has) return G().row(label, body, s ? s.quality : 'none', { strong: 'attention', cell: 'trail' });
+    return G().row(label, body, s.fresh ? rest : [G().strong('attention', 'Last sample'), ' · ' + rest]);
   }
   function sampleRows(e) {
     return [sampleRow('Controller · link_status', e.controllerPath), sampleRow('Loop · flow', e.samples.flow), sampleRow('Loop · outlet temperature', e.samples.outlet), sampleRow('Loop · inlet temperature', e.samples.inlet)];
@@ -302,18 +304,19 @@ window.__halcyonFile = "87t-ops-thermal-view.js";
   function restorationRows(e) {
     if (!e.restoration) return [G().row('Restoration', 'Configuration restoration: none reported for this controller.', null, { muted: 'body' })];
     const o = e.restoration.op, r = e.restoration.run;
-    return [G().row('Restoration', `Configuration restoration: ${o.id} ${o.status}${o.code ? ' · ' + o.code : ''}${o.detail ? ' · ' + o.detail : ''}`, fmtT(o.updated), { bold: o.code ? 'body' : null }),
+    const tail = `${o.code ? ' · ' + o.code : ''}${o.detail ? ' · ' + o.detail : ''}`;
+    return [G().row('Restoration', o.code ? ['Configuration restoration: ' + o.id + ' ', G().strong('attention', String(o.status)), tail] : `Configuration restoration: ${o.id} ${o.status}${tail}`, fmtT(o.updated)),
       r ? G().row('', `Run ${r.id}${r.program ? ' · ' + r.program : ''}`, r.status, { indent: 1 }) : null];
   }
   function supplyRows(e) {
     const out = [];
     for (const s of e.supply) for (const c of s.circuits) out.push(el('div', { 'data-supply': c.circuit },
-      G().title(`Service route supply · ${s.label || s.boundary}`),
+      G().sub(`Service route supply · ${s.label || s.boundary}`),
       G().row('Route', `The service route to ${s.serves.join(' and ')} passes ${s.label || s.boundary}, supplied by circuit ${c.circuit}.`, null),
       G().row('Bus', `Bus ${c.bus || '—'} energised: ${c.busState && c.busState.has ? c.busState.text : 'Unknown'}`, null),
-      G().row('Breaker', [`Breaker ${c.feeder}: `, el('b', null, c.feederState && c.feederState.has ? c.feederState.text : 'Unknown')], c.feederTrips && c.feederTrips.has ? `trips ${Math.round(c.feederTrips.v)}` : null),
+      G().row('Breaker', [`Breaker ${c.feeder}: `, c.feederState && c.feederState.has && /^closed$/i.test(String(c.feederState.text)) ? 'closed' : G().strong('attention', c.feederState && c.feederState.has ? String(c.feederState.text) : 'Unknown')], c.feederTrips && c.feederTrips.has ? `trips ${Math.round(c.feederTrips.v)}` : null),
       c.cable ? G().row('Conductor', `Conductor ${c.cable}: fault ${c.cableFault && c.cableFault.has ? c.cableFault.text : 'Unknown'} · insulation ${c.cableInsulation && c.cableInsulation.has ? c.cableInsulation.text : 'Unknown'}`, null) : null,
-      c.closeControl ? G().row('Control', [el('b', null, 'Physical CLOSE handle: '), `${c.closeControl.legend} · ${c.closeControl.room || 'location unavailable'}${c.feederRoom ? ' · breaker in ' + c.feederRoom : ''}`], null) : null,
+      c.closeControl ? G().row('Control', [`Physical CLOSE handle: ${c.closeControl.legend} · ${c.closeControl.room || 'location unavailable'}${c.feederRoom ? ' · breaker in ' + c.feederRoom : ''}`], null) : null,
       G().note('Check the conductor fault and supply before closing. A persisting fault trips the breaker again; it never recloses by itself. Closing restores power for the door only; it does not repair a link module or the controller path.')));
     return out;
   }
@@ -323,13 +326,13 @@ window.__halcyonFile = "87t-ops-thermal-view.js";
       const bd = k.binding ? `${k.binding.id} r${k.binding.rev} · ${k.binding.operands.map((x) => x[0] + ' = ' + x[1]).join(' · ')}` : 'No installed binding';
       const sp = k.spare ? [`Spare ${k.spare.id} (record: ${k.spare.item ? 'quantity ' + k.spare.item.qty + ', ' + (k.spare.item.lastTest ? k.spare.item.lastTest.result + ' ' + (k.spare.item.lastTest.when || '') : 'no test recorded') : 'no inventory record'})`, k.spare.overridesDefault ? 'The binding overrides the procedure default ' + k.spare.procedureDefault + '.' : null] : [];
       out.push(el('div', { 'data-link': k.slot },
-        G().row(k.room || '', k.name, k.slot, { bold: 'body' }),
-        G().row('Condition', k.observed.text, k.observed.state, { indent: 1, bold: k.observed.state === 'Passing' ? null : 'trail' }),
+        G().row(k.room || '', k.name, k.slot),
+        G().row('Condition', k.observed.text, k.observed.state, k.observed.state === 'Passing' ? { indent: 1 } : { indent: 1, strong: 'attention', cell: 'trail' }),
         G().row('Recorded module', k.recorded.module ? `${k.recorded.module} · ${k.recorded.model || ''} · recorded configuration, not a current observation` : 'No module recorded', null, { indent: 1 }),
         G().row('Physical control', k.control.legend, k.control.room || 'location unavailable', { indent: 1 }),
         G().row('Binding', bd, null, { indent: 1 }),
         sp.filter(Boolean).map((x) => G().row('', x, null, { indent: 1 })),
-        k.failedRetrieval ? G().row('Failed retrieval', `${k.failedRetrieval.code}: requested ${k.failedRetrieval.requested}; ${k.failedRetrieval.detail || ''} Record now shows quantity ${k.failedRetrieval.recordedNow}.`, null, { indent: 1, bold: 'body' }) : null,
+        k.failedRetrieval ? G().row('Failed retrieval', `${k.failedRetrieval.code}: requested ${k.failedRetrieval.requested}; ${k.failedRetrieval.detail || ''} Record now shows quantity ${k.failedRetrieval.recordedNow}.`, null, { indent: 1 }) : null,
         k.lastReplace ? G().row('Last replacement', `${k.lastReplace.id}: ${k.lastReplace.status}${k.lastReplace.code ? ' · ' + k.lastReplace.code : ''}`, null, { indent: 1 }) : null,
         k.lastCheck ? G().row('Connection check', k.lastCheck.text, null, { indent: 1 }) : null));
     }
@@ -338,7 +341,7 @@ window.__halcyonFile = "87t-ops-thermal-view.js";
   function loopBlock(e, opts, openMap) {
     const rows = [
       e.diagnosis.map((d, i) => G().row(i ? '' : 'Diagnosis', d, null)),
-      e.faults.map((f) => G().row('Condition', `${f.cls || 'condition'} · ${f.title} · ${f.cond ? 'condition present' : 'event report'} · why: ${f.why.join('; ')}`, f.acked ? 'Acknowledged' : 'Not acknowledged', { bold: f.acked ? null : 'trail' })),
+      e.faults.map((f) => G().row('Condition', `${f.cls || 'condition'} · ${f.title} · ${f.cond ? 'condition present' : 'event report'} · why: ${f.why.join('; ')}`, f.acked ? 'Acknowledged' : 'Not acknowledged', f.acked ? {} : { strong: 'attention', cell: 'trail' })),
       sampleRows(e),
       restorationRows(e),
       opts.view !== 'links' ? supplyRows(e) : null,
@@ -347,11 +350,11 @@ window.__halcyonFile = "87t-ops-thermal-view.js";
     const open = openMap.has(e.loop) ? openMap.get(e.loop) : e.faults.length > 0;
     // Note: a disclosure panel: the summary is the title row, the rows below stay in the DOM while closed.
     return el('details', { class: 'og-pn' + (e.faults.length ? ' acc' : ''), 'data-loop': e.loop, open: open ? true : null, ontoggle: (ev) => openMap.set(e.loop, ev.target.open) },
-      el('summary', { class: 'og-row full bold' }, `${e.label} · ${e.state}` + (e.docTerminal ? ' · manual at ' + e.docTerminal : '') + (e.room ? ' · ' + e.room : '')), rows);
+      el('summary', { class: 'og-row full' }, G().strong('title', e.label), ` · ${e.state}` + (e.docTerminal ? ' · manual at ' + e.docTerminal : '') + (e.room ? ' · ' + e.room : '')), rows);
   }
   function fabricateBlock(sum) {
     const rows = sum.fabricate.map((f) => el('div', { 'data-fab': f.job },
-      G().row(f.minutes + ' min', f.title, null, { bold: 'body' }),
+      G().row(f.minutes + NB + 'min', f.title, null),
       G().row('Physical control', f.control ? f.control.legend : 'No control', f.control && f.control.room || null, { indent: 1 }),
       G().row('Binding', f.binding ? f.binding.id + ' r' + f.binding.rev + ' · ' + f.binding.operands.map((x) => x[0] + ' = ' + x[1]).join(' · ') : '—', null, { indent: 1 }),
       G().note(f.note)));
@@ -374,6 +377,9 @@ window.__halcyonFile = "87t-ops-thermal-view.js";
       for (const e of sum.loops) parts.push(loopBlock(e, opts, openMap));
       if (opts.view !== 'diagnosis') parts.push(fabricateBlock(sum));
       box.replaceChildren(...parts.filter(Boolean));
+      // Note: this view redraws outside the terminal render wrapper, so it prints its own refs and text pass.
+      if (G().linkify) G().linkify(box);
+      if (G().polish) G().polish(box);
     };
     draw();
     const timer = setInterval(() => {

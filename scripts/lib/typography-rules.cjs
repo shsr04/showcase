@@ -15,6 +15,18 @@ const ALLOWED = {
   textTransform: ['none'],
   // Note: caution and warning strip (ship annunciator hardware) may use literal colours, nothing else is exempt.
   exempt: /\.(?:cws|cw-emergency|cw-warning|cw-caution|cwlamp)(?![\w-])/,
+  // Note: G21.6 (T2): bold is a semantic marker; these selectors are the only CSS that may set weight 700 (the grid option strong writes [data-strong]).
+  boldSelectors: [
+    /^(?:#ops-ws |#ops-tablet )?\[data-strong(?:=["']?\w+["']?)?\]$/,
+    /^#ops-ws \.hd \.tl$/,
+    /^#ops-ws \.nav button\.on$/,
+    /^#ops-ws \.sk \.mode$/,
+    /^#ops-ws \.doc-surface (?:h1|h2|\.view-title)$/,
+    /^#ops-tablet \.tb-tabs button\.on$/,
+  ],
+  // Note: elements whose user-agent default is bold; each terminal root must reset them to 400.
+  boldResetTags: ['b', 'strong', 'th', 'h3', 'h4', 'summary'],
+  boldResetRoots: ['#ops-ws', '#ops-tablet'],
 };
 
 // Note: scope = every 87*.js file plus these; other files are scanned only for CSS literals that style the terminal (#ops-ws, .og-).
@@ -207,9 +219,22 @@ function inlineStyles(toks, src) {
   return out;
 }
 
+// Note: G21.6: JS that makes text bold by another route than the grid option strong: a `bold:` key, a class word `bold`, or a b/strong element.
+function boldJs(toks, line) {
+  const out = [];
+  for (let k = 0; k < toks.length; k++) {
+    const a = toks[k], b = toks[k + 1], prev = toks[k - 1];
+    if (((a.t === 'id' && a.v === 'bold') || (a.t === 'str' && a.v === 'bold')) && b && b.t === 'p' && b.v === ':' && !(prev && prev.t === 'p' && prev.v === '?')) out.push({ line: line(a.s), msg: 'the bold: option (use strong with a reason)' });
+    if ((a.t === 'str' || a.t === 'tpl') && /^[\w-]+(?: [\w-]+)*$/.test(a.v) && /(^|\s)bold(\s|$)/.test(a.v)) out.push({ line: line(a.s), msg: 'class word "bold" in "' + a.v.slice(0, 40) + '"' });
+    if (a.t === 'id' && (a.v === 'el' || a.v === 'createElement') && b && b.v === '(' && toks[k + 2] && toks[k + 2].t === 'str' && /^(b|strong)$/.test(toks[k + 2].v)) out.push({ line: line(a.s), msg: 'a <' + toks[k + 2].v + '> element (use [data-strong] through the grid)' });
+    if (a.t === 'tpl' && /<(b|strong)[\s>]/.test(a.v)) out.push({ line: line(a.s), msg: 'a <b>/<strong> element in markup text' });
+  }
+  return out;
+}
+
 // Note: reads the source map { file: text } and returns the census: CSS literals, rules, inline styles, files that build CSS unseen.
 function census(files) {
-  const lits = [], rules = [], inline = [], errors = [], unread = [];
+  const lits = [], rules = [], inline = [], errors = [], unread = [], jsBold = [];
   for (const [file, src] of Object.entries(files)) {
     const inScope = SCOPE.pattern.test(file) || SCOPE.extra.includes(file);
     const toks = lex(src), line = lineAt(src);
@@ -223,11 +248,12 @@ function census(files) {
       parseCss(t.v, t.cs, (r) => { lit.rules++; rules.push(Object.assign(r, { file, line: line(r.off), lineOf: line })); }, (off, msg) => errors.push({ file, line: line(off), kind: 'PARSE', msg }));
     }
     if (!inScope) continue;
+    for (const f of boldJs(toks, line)) jsBold.push(Object.assign({ file }, f));
     for (const s of inlineStyles(toks, src)) inline.push({ file, line: line(s.off), text: s.text, via: s.via, off: s.off });
     const names = [...src.matchAll(CSS_VAR_DECL)].map((m) => m[1]);
     if (!found && (STYLE_API.test(src) || names.length)) unread.push({ file, why: STYLE_API.test(src) ? 'injects a style element or sheet' : 'declares ' + names.join(', ') });
   }
-  return { lits, rules, inline, errors, unread };
+  return { lits, rules, inline, errors, unread, jsBold };
 }
 
 const norm = (v) => v.toLowerCase().replace(/\s+/g, ' ').replace(/\s*([(),/])\s*/g, '$1').trim();
@@ -323,6 +349,23 @@ function evaluate(files) {
       checkDecl(d, { file: r.file, line: r.lineOf(d.off) }, { exempt: ex, tokenDef });
     }
   }
+  // Note: G21.6 (T1/T2): weight 700 only through the allow-listed selectors; every other bold route is a BOLD finding.
+  const boldW = (d) => (d.prop === 'font-weight' && /^(bold|bolder|[6-9]00)$/i.test(d.value.trim())) || (d.prop === 'font' && (d.value.match(/(?:[^\s(]+|\([^)]*\))+/g) || []).some((p) => /^(bold|bolder|[6-9]00)$/i.test(p)));
+  const normSel = (x) => x.trim().replace(/\s+/g, ' ');
+  for (const r of C.rules) {
+    if (r.keyframes || exemptRule(r)) continue;
+    if (!r.decls.some(boldW)) continue;
+    for (const sel of r.sel.split(',').map(normSel)) if (!ALLOWED.boldSelectors.some((re) => re.test(sel))) fail('BOLD', { file: r.file, line: r.line }, `selector "${sel}" sets bold (allowed: .hd .tl, .nav button.on, [data-strong], doc h1/h2, .sk .mode, tablet tab)`);
+  }
+  for (const f of C.jsBold) fails.push({ kind: 'BOLD', file: f.file, line: f.line, msg: f.msg });
+  if (files['87-ops-ui.js'] !== undefined) {
+    const soft = new Set();
+    for (const r of C.rules) if (r.decls.some((d) => d.prop === 'font-weight' && /^(400|normal)$/.test(d.value.trim()))) for (const sel of r.sel.split(',').map(normSel)) soft.add(sel);
+    for (const root of ALLOWED.boldResetRoots) {
+      if (!C.rules.some((r) => r.sel.split(',').some((x) => normSel(x).startsWith(root + ' ')))) continue;
+      for (const tag of ALLOWED.boldResetTags) if (!soft.has(root + ' ' + tag)) fails.push({ kind: 'BOLD', file: '-', line: 0, msg: `${root} ${tag} has no font-weight 400 reset (the browser default is bold)` });
+    }
+  }
   for (const s of C.inline) {
     const ds = decls(s.text, 0);
     for (const d of ds) checkDecl(d, { file: s.file, line: s.line }, { inline: true, via: s.via });
@@ -369,6 +412,13 @@ const MUTANTS = {
   'token-dup': { kind: 'TOKEN', rule: '--ink: #1b2127;' },
   'new-file': { kind: 'SIZE', file: ['87y-ops-new.js', "'use strict';\n{ const CSS = `\n  #ops-ws .y { font-size: 14px; }\n  `; }\n"] },
   outside: { kind: 'COLOUR', file: ['40-hud-mutant.js', "'use strict';\nconst HUD_CSS = '#ops-ws .x { color: #123456; }';\n"] },
+  'bold-kc': { kind: 'BOLD', css: '\n  #ops-ws .kc { font-weight: 700; }\n' },
+  'bold-button': { kind: 'BOLD', css: '\n  #ops-ws button.b { font-weight: 700; }\n' },
+  'bold-shorthand': { kind: 'BOLD', css: '\n  #ops-ws .tag { font: 700 var(--fs) var(--font); }\n' },
+  'bold-option': { kind: 'BOLD', append: "\n;void ({ bold: 'body' });\n" },
+  'bold-tag': { kind: 'BOLD', append: "\n;void el('b', null, 'x');\n" },
+  'bold-class': { kind: 'BOLD', append: "\n;void ({ class: 'og-row full bold' });\n" },
+  'bold-no-reset': { kind: 'BOLD', replace: ['87-ops-ui.js', /#ops-ws b, #ops-ws strong, /, '#ops-ws strong, '] },
   hidden: { kind: 'HIDDEN', file: ['87z-ops-mutant.js', "'use strict';\n{ const s = document.createElement('style'); s.textContent = '#ops-ws .z{' + 'color:#123456' + '}'; document.head.appendChild(s); }\n"] },
 };
 function mutate(files, name) {
@@ -379,6 +429,7 @@ function mutate(files, name) {
   const tokenRule = C.rules.find((r) => r.decls.some((d) => d.prop === '--fs'));
   const target = C.rules.find((r) => !r.keyframes && !r.at && r !== tokenRule && !r.sel.split(',').every((s) => ALLOWED.exempt.test(s)));
   const ins = (file, off, text) => { out[file] = out[file].slice(0, off) + text + out[file].slice(off); };
+  if (m.replace) { const [f, from, to] = m.replace; if (out[f] === undefined || !(from instanceof RegExp ? from.test(out[f]) : out[f].includes(from))) throw new Error('mutant ' + name + ': anchor not found in ' + f); out[f] = out[f].replace(from, to); return { files: out, where: f + ' (replace)' }; }
   if (m.rule) { if (!target) throw new Error('no plain CSS rule to mutate'); ins(target.file, target.bodyOff, ' ' + m.rule + ' '); return { files: out, where: target.file + ':' + target.line + ' ' + target.sel }; }
   if (m.tablet) {
     const tr = C.rules.find((r) => r.file === '87e-ops-tablet-ui.js' && /#ops-tablet/.test(r.sel) && !r.at);

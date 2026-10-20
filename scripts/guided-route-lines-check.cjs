@@ -255,6 +255,8 @@ function stationClash(H, stations) {
     ['return side * (B.inner + slot * (B.slot + B.gap) + B.slot / 2);\n  }', 'return side * (2.0 + slot * (B.slot + B.gap) + B.slot / 2);\n  }'],
     ['const OUT_Y = 0.05 + C.LANE.passage;', 'const OUT_Y = 0.05;'],
     ["if (rectsHit({ s: r.s, y: r.y, hw: r.hw + RECT_PAD, hd: r.hd + RECT_PAD }, o)) return 'obstacle';", ';'],
+    // Note: G22.4: the shared floor rule also tests obstacles, so this mutant drops its wall test too.
+    ["const fb = K.floorBlocked({ s: r.s, y: r.y, hs: r.hw, hy: r.hd }, R);", "const fb = K.floorBlocked({ s: r.s, y: r.y, hs: r.hw, hy: r.hd }, R, { ignore: ['wall'] });"],
     ["if (!w || w.hallY === undefined || !w.hallSegs) return;", 'return;'],
   ];
   const mut = await loadRing({ patch: (f, src) => (f === '37-routes.js' ? MUT37.reduce((t, [a, b]) => mutate.replaceOnce(t, a, b, f), src) : f === '30-ring.js' ? mutate.replaceOnce(mutate.replaceOnce(src, 'power: 0x9bc02a', 'power: 0xf0c020', f), 'const FLOOR_SAG = Math.pow(RIBL, 2) / (8 * R)', 'const FLOOR_SAG = 0', f) : src) });

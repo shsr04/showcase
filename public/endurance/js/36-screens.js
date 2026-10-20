@@ -1063,6 +1063,71 @@ window.__halcyonFile = "36-screens.js";
     card(238, 138, 112, 56, 'CAB ROLL'); text(roll.toFixed(0) + '°', 246, 176, 18, P.ink, 300, 'left', true);
   });
 
+  // ---- haven: cabin screen (G22.2): the C-09 wall screen shows live ship clock, caution state, the cabin's own air and the Haven A shelter log
+  L('haven', 'cabin', 1, false, (w, h) => {
+    head('Cabin C-09 · Haven A');
+    const cw = SOURCES['cw.state'].read(), air = SOURCES['atmo.core'].read(), rec = SOURCES['records.haven_a'].read();
+    card(6, 28, 170, 56, 'SHIP CLOCK'); text(H.time.clock(), 14, 68, 24, P.ink, 300, 'left', true);
+    card(182, 28, 168, 56, 'CAUTION & WARNING'); text(cw.value, 190, 62, 12, cw.alert ? P.alert : P.ok, 600, 'left', true);
+    card(6, 90, 170, 56, 'CABIN AIR'); text(ST.pressureKPa('core').toFixed(1) + ' kPa', 14, 120, 14, P.ink, 400, 'left', true); text('O2 ' + ST.o2Pct('core').toFixed(1) + ' %', 14, 138, 8, P.dim, 500, 'left', true);
+    card(182, 90, 168, 56, 'HAVEN A SHELTER LOG'); text(rec.value, 190, 120, 8, P.ink, 500);
+    card(6, 150, 344, 40, 'SOURCES');
+    text(['ship clock', cw.source, air.source, rec.source].join(' · '), 12, 176, 6.8, P.dim, 500, 'left', true);
+  });
+
+  // ------------------------------------------------------------------ data sources (G22.2): every layout is bound to one registered source; the strip shows source, time and quality
+  // Note: a source read returns {source, t (world seconds), quality good|stale|none|model|simulated, value?, alert?}; it never throws.
+  const safeRead = (id, fn) => { try { return fn(); } catch (e) { return { source: id, t: nowT(), quality: 'none', value: '—' }; } };
+  const ok = (source, extra) => Object.assign({ source, t: nowT(), quality: 'good' }, extra);
+  const hasOps = (k) => !!(H.ops && H.ops[k]);
+  const SOURCES = {
+    'ship.clock': { read: () => safeRead('ship.clock', () => ok('ship clock', { quality: hasOps('clock') ? 'good' : 'model', value: H.time.clock() })) },
+    'cw.state': { read: () => safeRead('cw.state', () => { if (!OPSF(H.ops && H.ops.cw, 'line')) return { source: 'caution & warning', t: nowT(), quality: 'none', value: 'NO C&W DATA' }; const l = H.ops.cw.line(); return ok('caution & warning', { value: l ? l.count + ' ACTIVE · ' + l.text.slice(0, 26) : 'NO ACTIVE CAUTION', alert: !!l }); }) },
+    'atmo.core': { read: () => safeRead('atmo.core', () => ok('atmosphere model · core', { quality: ST.quality('core') })) },
+    'atmo.ring': { read: () => safeRead('atmo.ring', () => ok('atmosphere model · ring', { quality: ST.quality('ring') })) },
+    'atmo.garden': { read: () => safeRead('atmo.garden', () => ok('atmosphere model · garden', { quality: ST.quality('garden') })) },
+    'boundary.gates': { read: () => safeRead('boundary.gates', () => ok('boundary model · gates', { quality: OPSF(H.ops && H.ops.world, 'gate') ? 'good' : 'model' })) },
+    'flight.windows': { read: () => safeRead('flight.windows', () => ok('flight model · contact windows', { quality: windows(1).length ? 'good' : 'none' })) },
+    'power.summary': { read: () => safeRead('power.summary', () => ok('power plant model', { quality: PW() ? 'good' : 'none' })) },
+    'cab.state': { read: () => safeRead('cab.state', () => ok('elevator controller', { quality: cabNow() ? 'good' : 'none' })) },
+    'records.medical': { read: () => safeRead('records.medical', () => { const n = recordsOf('roster').length + recordsOf('medical').length; return ok('records · medical', { quality: n ? 'good' : 'none', value: n + ' records' }); }) },
+    'records.notices': { read: () => safeRead('records.notices', () => { const n = recordsOf('notice').length; return ok('records · notices', { quality: n ? 'good' : 'none', value: n + ' notices' }); }) },
+    'records.haven_a': { read: () => safeRead('records.haven_a', () => {
+      const R = H.ops && H.ops.records; if (!OPSF(R, 'list')) return { source: 'records · store.haven_a', t: nowT(), quality: 'none', value: 'NO RECORD DATA' };
+      const own = R.list((r) => (r.copies || []).some((q) => q.store === 'store.haven_a')).sort((a, b) => ((b.provenance && b.provenance.t) || 0) - ((a.provenance && a.provenance.t) || 0));
+      return ok('records · store.haven_a', { quality: own.length ? 'good' : 'none', value: own.length ? own.length + ' kept · ' + String(own[0].title || own[0].id).slice(0, 24) : 'EMPTY LOG' });
+    }) },
+    'registry.directory': { read: () => safeRead('registry.directory', () => ok('place registry', { value: H.places.list().length + ' places' })) },
+    // Note: purely illustrative instrument pages say so in their quality field instead of posing as measurements.
+    'sim.instrument': { read: () => safeRead('sim.instrument', () => ok('instrument simulation', { quality: 'simulated' })) },
+  };
+  const BIND = {
+    'ops/schematic': 'boundary.gates', 'ops/orbit': 'ship.clock', 'ops/comms': 'flight.windows', 'ops/watch': 'cw.state',
+    'medical/vitals': 'records.medical', 'medical/roster': 'records.medical', 'medical/pharmacy': 'records.medical', 'medical/dosimetry': 'atmo.ring',
+    'labs/spectrum': 'sim.instrument', 'labs/microscope': 'sim.instrument', 'labs/samples': 'sim.instrument', 'labs/probe': 'sim.instrument',
+    'containment/cascade': 'atmo.ring', 'containment/glovebox': 'sim.instrument', 'containment/quarantine': 'records.medical', 'containment/autoclave': 'sim.instrument',
+    'crops/grow': 'atmo.garden', 'crops/nutrient': 'sim.instrument', 'crops/harvest': 'sim.instrument', 'crops/aquaponics': 'sim.instrument',
+    'power/bus': 'power.summary', 'power/battery': 'power.summary', 'power/thermal': 'power.summary', 'power/datahall': 'power.summary',
+    'lifesupport/gas': 'atmo.ring', 'lifesupport/water': 'sim.instrument', 'lifesupport/filters': 'atmo.ring', 'lifesupport/humidity': 'atmo.ring',
+    'fab/queue': 'sim.instrument', 'fab/toolpath': 'sim.instrument', 'fab/spares': 'sim.instrument', 'fab/laminate': 'sim.instrument',
+    'haven/dose': 'atmo.core', 'haven/checklist': 'records.haven_a', 'haven/messages': 'flight.windows', 'haven/daynight': 'ship.clock', 'haven/cabin': 'records.haven_a',
+    'lobby/departures': 'cab.state', 'lobby/directory': 'registry.directory', 'lobby/status': 'boundary.gates', 'lobby/notices': 'records.notices',
+    'cab/ride': 'cab.state', 'cab/gravity': 'cab.state', 'cab/central': 'cab.state',
+  };
+  for (const a of AREAS) for (const lay of LAYOUTS[a] || []) lay.src = BIND[a + '/' + lay.name] || null;
+  // Note: source reading of a layout: {id, source, t, quality}; id null and quality 'none' when the layout has no binding (a check failure).
+  function sourceOf(area, name) {
+    const lay = (LAYOUTS[area] || []).find((l) => l.name === name);
+    const src = lay && lay.src && SOURCES[lay.src];
+    return src ? Object.assign({ id: lay.src }, src.read()) : { id: null, source: null, t: null, quality: 'none' };
+  }
+  // Note: strip along the cell bottom, drawn after every layout: source · world time · quality.
+  function srcStrip(lay) {
+    const r = lay.src && SOURCES[lay.src] ? SOURCES[lay.src].read() : { source: 'NO SOURCE', t: NaN, quality: 'none' };
+    rect(0, IH - 8, IW, 8, P.bg); rect(0, IH - 8, IW, 1, P.rule);
+    text('SRC ' + r.source + ' · ' + stamp(r.t) + ' · ' + String(r.quality).toUpperCase(), 4, IH - 2, 5.6, r.quality === 'good' ? P.dim : P.warn, 500, 'left', true);
+  }
+
   // Note: fixed cell order (area by area) so every layout owns one atlas cell for the whole session.
   for (const a of AREAS) for (const lay of LAYOUTS[a] || []) { lay.cell = CELLS.length; CELLS.push(lay); }
   if (CELLS.length > NATLAS * PER) H.error('screens: ' + CELLS.length + ' layouts exceed ' + NATLAS * PER + ' atlas cells');
@@ -1196,7 +1261,7 @@ window.__halcyonFile = "36-screens.js";
     c.fillStyle = P.bg; c.fillRect(0, 0, CW, CH);
     c.save(); c.translate(PAD, PAD); c.beginPath(); c.rect(0, 0, IW, IH); c.clip();
     c.textBaseline = 'alphabetic';
-    try { lay.draw(IW, IH); } catch (e) { H.error('screens draw ' + lay.area + '/' + lay.name, e); }
+    try { lay.draw(IW, IH); srcStrip(lay); } catch (e) { H.error('screens draw ' + lay.area + '/' + lay.name, e); }
     c.restore();
     spaced(false);
     gl.bindTexture(gl.TEXTURE_2D, atlas[a].tex);
@@ -1251,16 +1316,17 @@ window.__halcyonFile = "36-screens.js";
     AREAS, CELL: { w: IW, h: IH }, MAX_PER_FRAME, MAX_HZ, stats,
     register, tint,
     get brightness() { return brightness; }, set brightness(b) { brightness = b; },
-    layouts(area) { return (LAYOUTS[area] || []).map((l) => ({ name: l.name, hz: l.hz, dark: l.dark, cell: l.cell })); },
+    layouts(area) { return (LAYOUTS[area] || []).map((l) => ({ name: l.name, hz: l.hz, dark: l.dark, cell: l.cell, src: l.src })); },
+    sourceOf, SOURCES: () => Object.keys(SOURCES),
     atlasTextures() { return atlas.slice(); },
     // Note: test hook: every registered quad as {id, area, name, pos, Y, w, h, moving}.
-    list() { return quads.filter((q) => !q.removed).map((q) => ({ id: q.id, area: q.lay.area, name: q.lay.name, pos: q.pos.slice(), Y: q.Y.slice(), w: q.w, h: q.h, moving: !!q.model })); },
+    list() { return quads.filter((q) => !q.removed).map((q) => ({ id: q.id, area: q.lay.area, name: q.lay.name, src: q.lay.src, pos: q.pos.slice(), Y: q.Y.slice(), w: q.w, h: q.h, moving: !!q.model })); },
     // Note: draws one layout into any 2D context (e.g. an elevator cab's own H.panel), scaled to w × h.
     drawCell(area, layout, ctx, w, h) {
       const lay = resolve(area, layout === undefined ? 0 : layout, 0, true), pc = c, pp = P;
       P = lay.dark ? DARK : LIGHT; c = ctx;
       ctx.save(); ctx.scale(w / IW, h / IH); ctx.beginPath(); ctx.rect(0, 0, IW, IH); ctx.clip(); ctx.textBaseline = 'alphabetic';
-      try { lay.draw(IW, IH); } catch (e) { H.error('screens drawCell ' + area, e); }
+      try { lay.draw(IW, IH); srcStrip(lay); } catch (e) { H.error('screens drawCell ' + area, e); }
       ctx.restore(); spaced(false); c = pc; P = pp;
     },
     // Note: test hook: redraw every layout now (ignores the per-frame budget).

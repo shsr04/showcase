@@ -527,9 +527,7 @@ window.__halcyonFile = "84-ops-services.js";
       const gb = avoid && NODES[best] && NODES[best].gate !== undefined && gateImpassable(NODES[best].gate);
       for (const { e, to: o } of adjacent(best)) {
         if (gb && !(best === from && back && o === back)) continue;
-        if (e.kind === 'ext' && !def.tools.includes('exterior_tether')) continue;
-        if (e.kind === 'track' && !def.track) continue;
-        if (def.exteriorOnly && e.kind !== 'ext' && o !== def.dock && best !== def.dock) continue;
+        if (!stepAllowed(def, e, best, o)) continue;
         const d = bd + edgeTime(robot, e);
         if (d < (dist.has(o) ? dist.get(o) : Infinity)) { dist.set(o, d); prev.set(o, best); }
       }
@@ -537,6 +535,36 @@ window.__halcyonFile = "84-ops-services.js";
     const path = [to];
     for (let c = to; prev.has(c); c = prev.get(c)) path.unshift(prev.get(c));
     return path;
+  }
+  // Note: the one route-profile rule (planner and route dependencies): exterior edges need a tether, track edges a track drive, exterior-only robots leave their dock only outside.
+  function stepAllowed(def, e, from, to) {
+    if (e.kind === 'ext' && !def.tools.includes('exterior_tether')) return false;
+    if (e.kind === 'track' && !def.track) return false;
+    if (def.exteriorOnly && e.kind !== 'ext' && to !== def.dock && from !== def.dock) return false;
+    return true;
+  }
+  // Note: G21.5: every boundary, airlock hatch and lane gate on the route graph with the robots whose profile passes it from their dock (a door node must lead on).
+  function routeBoundaries() {
+    const reach = (rid) => {
+      const def = ROBOTS[rid], seen = new Set([def.dock]), q = [def.dock];
+      for (let i = 0; i < q.length; i++) for (const { e, to } of adjacent(q[i])) if (!seen.has(to) && stepAllowed(def, e, q[i], to)) { seen.add(to); q.push(to); }
+      return seen;
+    };
+    const passes = (rid, R, e) => {
+      if (!R.has(e.a) || !R.has(e.b) || !stepAllowed(ROBOTS[rid], e, e.a, e.b)) return false;
+      // Note: a door node is passed only when the robot can leave it by another edge.
+      return [e.a, e.b].every((n) => !NODES[n] || NODES[n].kind !== 'door' || adjacent(n).some((x) => x.e !== e && R.has(x.to) && stepAllowed(ROBOTS[rid], x.e, n, x.to)));
+    };
+    const R = Object.fromEntries(Object.keys(ROBOTS).map((r) => [r, reach(r)]));
+    const out = [];
+    for (const e of EDGES) {
+      const id = e.boundary || e.hatch;
+      if (!id) continue;
+      const lock = e.airlock && O.atmo && O.atmo.lockKeys ? O.atmo.lockKeys().map((k) => O.atmo.lock(k)).find((v) => v && O.equip.group('bnd.airlock.' + v.lock).includes(id)) : null;
+      out.push({ id, kind: e.boundary ? 'boundary' : 'hatch', edge: [e.a, e.b], airlock: e.airlock || null, lock: lock ? lock.id : null, robots: Object.keys(ROBOTS).filter((r) => passes(r, R[r], e)) });
+    }
+    for (const n of Object.values(NODES)) if (n.gate !== undefined) out.push({ id: GATE_LEAF(n.gate), kind: 'gate', edge: null, node: n.id, airlock: null, lock: null, robots: Object.keys(ROBOTS).filter((r) => R[r].has(n.id) && adjacent(n.id).filter((x) => R[r].has(x.to) && stepAllowed(ROBOTS[r], x.e, n.id, x.to)).length >= 2) });
+    return out;
   }
   function edgeBetween(a, b) { return EDGES.find((e) => (e.a === a && e.b === b) || (e.a === b && e.b === a)) || null; }
   function edgeSpeed(robot, e) {
@@ -1425,6 +1453,15 @@ window.__halcyonFile = "84-ops-services.js";
     try { if (O.atmo && typeof O.atmo.presence === 'function') O.atmo.presence(r.gateHold.leaf, false, id); } catch (e) { /* Note: sensor fault; leaf follows its controller. */ }
     r.gateHold = null;
   }
+  // Note: G21.5: the cause of an unpowered boundary names its open feeder breaker from the dependency registry (parts expanded, lock volume excluded).
+  function noSupplyWhy(bid) {
+    try {
+      const sp = O.deps && O.deps.supplyOf ? O.deps.supplyOf(bid) : null;
+      const st = (b) => (O.power && O.power.breaker(b.id) ? O.power.breaker(b.id).state : null);
+      const bk = sp ? sp.breakers.find((b) => st(b) && st(b) !== 'closed') : null;
+      return bk ? 'no supply (' + bk.id + ' ' + st(bk) + ')' : null;
+    } catch (e) { return null; }
+  }
   function doorBoundary(bid) { try { return O.atmo && typeof O.atmo.boundary === 'function' ? O.atmo.boundary(bid) : null; } catch (e) { return null; } }
   // Note: true when the robot may enter edge e. Doors are requested locally; a door that does not open is waited at up to the route wait limit.
   function passBoundary(id, j, e) {
@@ -1433,7 +1470,10 @@ window.__halcyonFile = "84-ops-services.js";
       const st = portSt(e.airlock);
       // Note: FIX-F2: a vented lock is left or entered through its outer hatch, requested like any door.
       if (st === 'vented') { if (e.hatch) return passBoundary(id, j, { boundary: e.hatch }); clearBlock(id, j); return true; }
-      where = e.airlock; why = 'airlock ' + e.airlock + ' is ' + st + '; its exterior hatch opens only when vented';
+      // Note: G21.5: the robot waits at the airlock's hatch (equipment), not at the port key; an unpowered lock names its open breaker.
+      const lk = lockOf(e.airlock);
+      where = portHatch(e.airlock) || e.airlock;
+      why = (lk && lk.powered === false && noSupplyWhy(lk.id)) || 'airlock ' + e.airlock + ' is ' + st + '; its exterior hatch opens only when vented';
     } else if (e.collar) {
       if (S.dock && S.dock.collarSync) { clearBlock(id, j); return true; }
       where = 'docking.transfer_collar'; why = 'spindle transfer collar not synchronised'; code = 'E-DCK-0803';
@@ -1448,7 +1488,7 @@ window.__halcyonFile = "84-ops-services.js";
         if (now() - j.door.since >= 20) { j.door.passed = true; return true; }
         return false;
       }
-      if (!O.equip.alive(bid) || (b && b.blocked)) { where = bid; why = bid + ((b && b.powered === false) || !O.equip.alive(bid) ? ' does not respond (no supply or damaged); it holds its position' : ' is blocked (drive stalled or jammed)'); }
+      if (!O.equip.alive(bid) || (b && b.blocked)) { where = bid; why = (b && b.powered === false) || !O.equip.alive(bid) ? (noSupplyWhy(bid) || bid + ' does not respond (no supply or damaged); it holds its position') : bid + ' is blocked (drive stalled or jammed)'; }
       else {
         if (!j.door.requested) {
           j.door.requested = true; j.door.reqAt = now();
@@ -1499,7 +1539,11 @@ window.__halcyonFile = "84-ops-services.js";
     if (o && !O.op.finished(o)) {
       o.flags.blocked = false;
       if (status === 'done') { O.op.update(o, { status: 'done', progress: 1, note: 'arrived at ' + robotLocText(id) }); entryNote(m.job, 'at ' + robotLocText(id)); }
-      else failOp(o, code, id, detail);
+      else {
+        // Note: G21.5: a travel that ends while waiting keeps where and why it waited, so the failed order still shows its boundary and cause.
+        if (m.blocked) o.flags.blockedAt = { at: m.blocked, why: m.blockedWhy || null };
+        failOp(o, code, id, detail);
+      }
     }
   }
   function taskEnd(id, status, code, detail, result) {
@@ -2494,10 +2538,21 @@ window.__halcyonFile = "84-ops-services.js";
     }
     return rejectOp(o, 'R-DEV-0009', DCK, 'unsupported');
   }
+  // Note: G21.5: the equipment a port's passage depends on: the hatch on its route edge, else the lock card (parts expanded by the supply walk).
+  function portHatch(port) {
+    const e = EDGES.find((x) => x.airlock === port && x.hatch);
+    if (e) return e.hatch;
+    const v = lockOf(port);
+    return v ? v.id : null;
+  }
   function cycleEnd(j, o, code, detail) {
     const D = S.dock, v = lockOf(j.port);
     j.finished = true; D.busy = null;
     if (code) {
+      // Note: G21.5: a cycle that fails on an unpowered lock keeps the hatch and the open breaker, so the failed order names its remedy.
+      const noSup = v && v.powered === false ? noSupplyWhy(v.id) : null;
+      if (noSup) detail += ' · ' + noSup;
+      if (noSup && o) o.flags.blockedAt = { at: portHatch(j.port), why: noSup };
       j.failed = true; j.failCode = code; j.failDetail = j.port + ': ' + detail;
       if (o && !O.op.finished(o) && o.id === j.owner) failOp(o, code, DCK, j.failDetail);
       return;
@@ -2708,6 +2763,7 @@ window.__halcyonFile = "84-ops-services.js";
     fallbackHosts: () => fallbackHosts.slice(),
     reset: resetAll,
     NODES, EDGES, SLOTS, RSTORES, FAB_JOBS, ROBOTS,
+    routeBoundaries,
     // Note: read-only record of a slot: installed module, its installation event and the last recorded connection check (separate from controller reachability).
     linkRecord(slot) {
       const sl = S.slots[slot];

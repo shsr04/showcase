@@ -16,6 +16,8 @@ window.__halcyonFile = "37-routes.js";
   const B = C.LANE.bundle, FN_ORDER = Object.keys(FN_NAME), SLOT_MAX = Math.floor((B.outer - B.inner + B.gap) / (B.slot + B.gap) + 1e-9);
   const LINE_W = B.slot, H_LINE = 0.012, H_OUTLINE = 0.015, OUTLINE_W = 0.04, H_CROSS = 0.018, H_HALL = 0.03, PAD_H = 1.15, PX = 0.04, YS = 2.0;
   const OUT_Y = 0.05 + C.LANE.passage;
+  // Note: lateral side (sign of y) of the lane half whose belt carries travel direction dir.
+  const laneSide = (dir) => Math.sign(C.LANE.halves.find((h) => h.dir === Math.sign(dir)).y);
   const segOf = (s) => Math.floor(wrapS(s) / (C.TAU / C.N_SPOKES * R));
   // Note: bundle table: key 'segment|side' -> set of functions present, filled from the same facility registries the legs are drawn from.
   const bundleFns = new Map();
@@ -103,7 +105,9 @@ window.__halcyonFile = "37-routes.js";
     for (const g of (C.GATE_THETA || [])) if (Math.abs(wrapD(r.s, g * R)) < 5.4 + r.hw) return 'gate hatch';
     const spk = C.TAU / C.N_SPOKES * R, sl = Math.abs(wrapS(r.s) - spk * Math.round(wrapS(r.s) / spk)), dx = Math.max(0, sl - r.hw), dy = Math.max(0, Math.abs(r.y) - r.hd);
     if (Math.hypot(dx, dy) < 24) return 'spoke plaza';
-    return null;
+    // Note: G22.4: the shared floor rule (every floor text and pad of all modules, door thresholds, walls).
+    const fb = K.floorBlocked({ s: r.s, y: r.y, hs: r.hw, hy: r.hd }, R);
+    return fb ? 'floor ' + fb : null;
   }
   function padSize(rows) {
     const w = Math.max(...rows.map((r) => K.textW(r.t, r.px || PX))) + 0.5, len = rows.length > 1 ? PAD_H * 1.55 : PAD_H;
@@ -117,8 +121,8 @@ window.__halcyonFile = "37-routes.js";
       const r = { s: s + d, y: yc, hw: len / 2, hd: w / 2, why: 'decal' };
       if (padBlocked(r)) continue;
       claimed.push(r);
-      decal(s + d, yc, dir, rows, col);
-      stats.decals.push({ key, fn, side, s: wrapS(s + d), moved: Math.abs(d), s0: wrapS(s + d - len / 2), s1: wrapS(s + d + len / 2), y0: yc - w / 2, y1: yc + w / 2, text: rows.map((q) => q.t).join(' / ') });
+      decal(s + d, yc, dir, rows, col, R, { placed: true });
+      stats.decals.push({ key, fn, side, dir, s: wrapS(s + d), moved: Math.abs(d), s0: wrapS(s + d - len / 2), s1: wrapS(s + d + len / 2), y0: yc - w / 2, y1: yc + w / 2, text: rows.map((q) => q.t).join(' / ') });
       if (d) stats.decalsMoved++;
       return true;
     }
@@ -128,9 +132,22 @@ window.__halcyonFile = "37-routes.js";
   // Note: coloured pad with one or two text rows, readable by a walker moving along +s / -s (opt.axis 's', default) or +y / -y (opt.axis 'y'); the first row sits at the far end (text up = walking direction).
   // Note: a '@' in a row text becomes a lateral arrow toward opt.to = [ds, dy] (a world direction on the floor) as seen by that walker.
   function decal(s, y, dir, rows, col, base = R, opt = {}) {
-    const ax = opt.axis === 'y', mb = mbOf(s, base, 'D');
+    const ax = opt.axis === 'y';
     // Note: V-001: opt.margin narrows the pad margin (default 0.5 m) so a pad can fit a 1 m doorway.
     const w = Math.max(...rows.map((r) => K.textW(r.t, r.px || PX))) + (opt.margin === undefined ? 0.5 : opt.margin), len = rows.length > 1 ? PAD_H * 1.55 : PAD_H;
+    // Note: G22.4: a pad not already placed by a footprint search takes the nearest free spot along its reading axis (shared floor rule plus the deck claims), else it is not drawn and counts as failed.
+    const rect = ax ? { s, y, hs: w / 2, hy: len / 2 } : { s, y, hs: len / 2, hy: w / 2 };
+    if (!opt.placed) {
+      const offs = opt.offsets || [0].concat(...Array.from({ length: 12 }, (_, i) => [(i + 1) * 0.5, -(i + 1) * 0.5]));
+      const free = (q) => !K.floorBlocked(q, base) && (base !== R || !claimed.some((c) => rectsHit({ s: q.s, y: q.y, hw: q.hs, hd: q.hy }, c)));
+      const d = offs.find((o) => free(Object.assign({}, rect, ax ? { y: y + o * dir } : { s: s + o * dir })));
+      if (d === undefined) { stats.decalsFailed++; stats.decals.push({ key: opt.key || 'fixed', side: Math.sign(y), failed: true, s, text: rows.map((q) => q.t).join(' / ') }); return false; }
+      if (ax) y += d * dir; else s += d * dir;
+      rect.s = s; rect.y = y;
+      if (base === R) claimed.push({ s, y, hw: rect.hs, hd: rect.hy, why: 'decal' });
+    }
+    K.claimFloor(rect, base, { text: rows.map((q) => q.t).join(' / '), dir, axis: ax ? 'y' : 's', module: 'routes' });
+    const mb = mbOf(s, base, 'D');
     paint(mb, col);
     stats.samples.push([s, y, base, 0]);
     if (ax) flat(mb, [[s - w / 2, y - len / 2], [s + w / 2, y - len / 2], [s + w / 2, y + len / 2], [s - w / 2, y + len / 2]], base, 0.016);
@@ -155,6 +172,7 @@ window.__halcyonFile = "37-routes.js";
       off -= hgt + 0.12;
     });
     stats.labels++;
+    return true;
   }
   // Note: floor plate whose text-up is +y (dir > 0) or -y (dir < 0): x = up-direction x floor normal, as in plateM.
   function plateY(s, y, dir, base) {
@@ -226,7 +244,7 @@ window.__halcyonFile = "37-routes.js";
           pending.push({ s: sp + dirTo * 3.4, side: sg, dir: -dirTo, rows: [{ t: 'SPOKE ' + e.spoke, px: 0.05 }, { t: 'LIFT · ' + km(t) + ' KM ↑', px: 0.034 }], col, key, fn });
         }
         // Note: junction decals shortly before the crossing, one per direction, with the lateral arrow computed from the plate face; only the approach side is searched.
-        const sj = se - dirTo * 4.2, ar = latArrow(dirTo, sg, sj, sg * OUT_Y, R);
+        const sj = se - dirTo * 4.2, ar = latArrow(dirTo, sg, sj, laneSide(dirTo) * OUT_Y, R);
         pending.push({ s: sj, side: sg, dir: dirTo, rows: [{ t: fname, px: 0.05 }, { t: name + ' ' + ar, px: 0.04 }], col, key, fn, offsets: Array.from({ length: 12 }, (_, q) => -dirTo * q * 1.2) });
         stats.legs.push({ key, fn, from: e.spoke, dist: Math.round(dist) });
       }
@@ -260,7 +278,8 @@ window.__halcyonFile = "37-routes.js";
       treads(sP, yc, col);
       // Note: landing and passage to the level entrance (FR floor), then the wing hall line takes over.
       strip([[sP + 9.1, yc], [sP + 10.5, yc], [sP + 10.5, sg * 15.2]], FR, col, 0.3);
-      decal(sP + 10.5, sg * 16.2, -1, [{ t: name.split(' · ')[0] + ' ↑', px: 0.04 }], col, FR);
+      // Note: G22.4: the entrance pad reads toward the level door (walker on the passage, -sg along y) and stands clear of its threshold, moving back toward the landing if blocked.
+      decal(sP + 10.5, sg * 16.9, -sg, [{ t: name.split(' · ')[0] + ' ↑', px: 0.04 }], col, FR, { axis: 'y', key, offsets: [0, -0.4, -0.8, -1.2, -1.6, -2] });
       if (f.w) hallLine({ key, fn, k, sg, se: sP + 10.5, w: f.w }, col, FR);
     }
   }
@@ -299,6 +318,10 @@ window.__halcyonFile = "37-routes.js";
       mb.pushTransform(K.plateM(r.s, yc, 0, 't+', R));
       for (const e of [-1, 1]) mb.box([e * (maxW / 2 - 0.12), BOARD_TOP / 2, -0.08], [BOARD_POST, BOARD_TOP / 2, BOARD_POST]);
       mb.popTransform();
+      // Note: G22.6: the two posts are registered supports of the board's plates.
+      // Note: G22.6: a mounting frame behind all rows ties the narrower rows to the posts.
+      K.stackFrame(mb, 'spoke-board:' + b.key, r.s, yc, 't+', R, maxW, Math.min(...BOARD_ROWS.map((q) => q.h - 5.5 * q.px)), Math.max(...BOARD_ROWS.map((q) => q.h + 5.5 * q.px)), -0.065, 0.03);
+      for (const e of [-1, 1]) K.supportLocal('spoke-board:' + b.key, K.plateM(r.s, yc, 0, 't+', R), e * (maxW / 2 - 0.12), -0.08, 0, BOARD_TOP, R, BOARD_POST, 'post');
       stats.boards.push({ key: b.key, side: b.side, s: wrapS(r.s), y: yc, moved: Math.abs(placed.d), hw: r.hw, hd: r.hd, top: BOARD_TOP, signs });
     }
   }
@@ -321,6 +344,9 @@ window.__halcyonFile = "37-routes.js";
       mb.pushTransform(K.plateM(g.s, g.y, 0, 't+', R));
       for (const e of [-1, 1]) mb.box([e * (maxW / 2 - 0.12), BOARD_TOP / 2, -0.08], [BOARD_POST, BOARD_TOP / 2, BOARD_POST]);
       mb.popTransform();
+      // Note: G22.6: a mounting frame behind all rows ties the narrower rows to the posts.
+      K.stackFrame(mb, 'exit-gantry:' + g.key, g.s, g.y, 't+', R, maxW, Math.min(...GANTRY_ROWS.map((q) => q.h - 5.5 * q.px)), Math.max(...GANTRY_ROWS.map((q) => q.h + 5.5 * q.px)), -0.065, 0.03);
+      for (const e of [-1, 1]) K.supportLocal('exit-gantry:' + g.key, K.plateM(g.s, g.y, 0, 't+', R), e * (maxW / 2 - 0.12), -0.08, 0, BOARD_TOP, R, BOARD_POST, 'post');
       stats.gantries.push({ key: g.key, s: wrapS(g.s), y: g.y, head: wrapS(g.head), hw: 0.3, hd: maxW / 2, top: BOARD_TOP, signs });
     }
   }
@@ -333,7 +359,7 @@ window.__halcyonFile = "37-routes.js";
         if (done) break;
         const r = { s: se + d, y: sg * yc, hw: w / 2, hd: len / 2, why: 'door pad' };
         if (padBlocked(r)) continue;
-        claimed.push(r); decal(se + d, sg * yc, sg, rows, K.ROUTE_COL[fn], R, { axis: 'y' });
+        claimed.push(r); decal(se + d, sg * yc, sg, rows, K.ROUTE_COL[fn], R, { axis: 'y', placed: true });
         stats.decals.push({ key, fn, side: sg, kind: 'door', s: wrapS(se + d), moved: Math.abs(d), s0: wrapS(se + d - w / 2), s1: wrapS(se + d + w / 2), y0: sg * yc - len / 2, y1: sg * yc + len / 2, text: rows.map((q) => q.t).join(' / ') });
         done = true;
       }
@@ -347,7 +373,7 @@ window.__halcyonFile = "37-routes.js";
     // Note: cabin approach and hall junction: walkers face -y out of C-09, so these pads read along -y; the junction names the exit and the line colour.
     line({ fn: 'ops', kind: 'core', key: 'hc-cabin' }, [[U(-28), 6.2], [U(-28), 3.4]], FR, blue, 0.3, 0.012);
     decal(U(-28), 5.3, -1, [{ t: 'HALL', px: 0.03 }, { t: '↑', px: 0.03 }], blue, FR, { axis: 'y', margin: 0.3 });
-    decal(U(-28), 1.9, -1, [{ t: 'RING DECK @', px: 0.05 }, { t: 'OPERATIONS · DARK BLUE LINE', px: 0.03 }], blue, FR, { axis: 'y', to: [1, 0] });
+    decal(U(-28), 1.9, -1, [{ t: 'RING DECK @', px: 0.05 }, { t: 'OPERATIONS · SECTOR 1', px: 0.03 }], blue, FR, { axis: 'y', to: [1, 0] });
     decal(U(-14), 0, 1, [{ t: 'RING DECK →', px: 0.05 }, { t: 'STAIRS AND LIFT', px: 0.034 }], blue, FR);
     decal(U(-14), 0, -1, [{ t: 'C-09 · HOME CORE HALL', px: 0.04 }], blue, FR);
     decal(U(10.5), -9, -1, [{ t: 'RING DECK ↑', px: 0.044 }, { t: 'STAIRS · LIFT', px: 0.034 }], blue, FR, { axis: 'y' });
@@ -356,7 +382,7 @@ window.__halcyonFile = "37-routes.js";
     // Note: V-005: the red strip starts at the fork point (the blue turn), so both lines share the trunk; the fork pads stand side by side before it, each beside the trunk on its own side.
     line({ fn: 'medical', kind: 'core', key: 'hc-medical' }, [[U(10.5), 0], [U(52), 0]], FR, red, 0.3, 0.012);
     {
-      const medRows = [{ t: 'MEDICAL CENTRE ↑', px: 0.04 }, { t: 'RED LINE', px: 0.03 }], ringRows = [{ t: 'RING DECK @', px: 0.04 }, { t: 'DARK BLUE LINE', px: 0.03 }];
+      const medRows = [{ t: 'MEDICAL CENTRE ↑', px: 0.04 }, { t: 'MEDICAL · SECTOR 1', px: 0.03 }], ringRows = [{ t: 'RING DECK @', px: 0.04 }, { t: 'OPERATIONS · SECTOR 1', px: 0.03 }];
       decal(U(7), 0.2 + padSize(medRows).w / 2, 1, medRows, red, FR);
       decal(U(7), -(0.2 + padSize(ringRows).w / 2), 1, ringRows, blue, FR, { to: [0, -1] });
     }
@@ -420,7 +446,8 @@ window.__halcyonFile = "37-routes.js";
       spokeBoards();
       exitGantries();
       doorPads();
-      for (const q of pending) decalOut(q.s, q.side, q.dir, q.rows, q.col, q.key, q.fn, q.offsets);
+      // Note: G22.7 side-aware lane decals: a decal read along dir stands beside the belt half that carries dir (right-hand traffic, C.LANE.halves), so its label, arrow and adjacent belt agree.
+      for (const q of pending) decalOut(q.s, laneSide(q.dir), q.dir, q.rows, q.col, q.key, q.fn, q.offsets);
       for (const b of buckets.values()) H.render.addStatic({ mesh: b.mb.upload(), castShadow: false, maxDist: b.maxDist });
       const table = [...bundleFns.keys()].map((key) => { const [seg, side] = key.split('|').map(Number); return { seg, side, fns: bundleOrder(seg, side) }; });
       H.routes = {

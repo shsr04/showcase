@@ -6,7 +6,7 @@ const { createSimulation } = require('./lib/simulation.cjs');
 const { killed, survived, broken, unknown } = require('./lib/mutate.cjs');
 const MUTANT = process.env.DEPS_MUTANT || '';
 const MODULE_MUTANTS = ['shortest', 'idsort', 'nodir', 'noscc', 'nowater'];
-const MUTANTS = [...MODULE_MUTANTS, 'dangling', 'waterlink'];
+const MUTANTS = [...MODULE_MUTANTS, 'dangling', 'waterlink', 'crawleronly'];
 if (MUTANT && !MUTANTS.includes(MUTANT)) unknown(MUTANT, MUTANTS);
 const ALL_SUBS = ['water', 'lifesupport', 'garden', 'transport', 'docking', 'robotics', 'power', 'thermal', 'comms', 'flight', 'computers', 'science'];
 // Note: the six subsystems of Q84 must contribute declared (or table-referenced) dependencies of their own.
@@ -57,6 +57,8 @@ function checkLayout(g, rows) {
     const ev = (src) => JSON.parse(vm.runInContext('JSON.stringify((() => { ' + src + ' })())', w.sandbox));
     assert.equal(ev('return typeof H.ops.deps.layout === "function" && typeof H.ops.deps.edges === "function";'), true, 'OPS.deps API present');
     if (MODULE_MUTANTS.includes(MUTANT)) ev(`H.ops.deps._mutant = ${JSON.stringify(MUTANT)}; return 0;`);
+    // Note: crawleronly = the pre-G21.5 rule: robot->airlock edges by a crawler label pattern instead of the route graph.
+    if (MUTANT === 'crawleronly') ev(`H.ops.deps.register('route', () => []); const d = H.ops.deps.DECL.robotics; d.push({ from: { kind: 'robot', iface: 'ROB_SVC', label: /crawler/i }, to: { group: 'bnd.airlocks', hostOf: { sub: 'docking', iface: 'DCK_DRV' }, label: /hull/i }, via: 'exterior access airlock' }); H.ops.deps.declare('robotics', d); return 0;`);
     if (MUTANT === 'dangling') ev(`const d = H.ops.deps.DECL.water; d.push({ from: { group: 'water.pumps' }, to: { tpl: 'water.no_such_tank' }, via: 'mutant' }); H.ops.deps.declare('water', d); return 0;`);
 
     // Note: waterlink = a water controller edge into the link/receiver chain (the opening fixture's chain leaking into water guidance).
@@ -82,7 +84,13 @@ function checkLayout(g, rows) {
     assert.equal(ev("return H.ops.equip.group('net.root').length;"), 1, 'exactly one equipment is in the registry group net.root');
     assert.ok(E.filter((e) => e.kind === 'net').length >= 10, 'the net adapter reaches the hubs from the root: ' + E.filter((e) => e.kind === 'net').length);
     assert.ok(E.some((e) => e.via === 'runs the lock cycle'), 'the docking sequencer drives at least one airlock (host derived from the sequencer)');
-    assert.ok(E.some((e) => e.via === 'exterior access airlock'), 'a crawler robot depends on a hull airlock (host derived from the sequencer)');
+    // Note: G21.5: robot->boundary edges come from the route graph for every robot and every boundary, hatch and lane gate it passes.
+    const RB = ev('return H.ops.services.routeBoundaries();');
+    assert.ok(RB.some((b) => b.id === 'bnd.hull_door_4' && b.robots.includes('robots.service_unit_a')) && RB.some((b) => b.kind === 'hatch' && b.robots.includes('robots.hull_crawler_c')), 'route graph: service_unit_a passes bnd.hull_door_4, the crawler passes the hull airlock hatch');
+    const missRB = [];
+    for (const b of RB) for (const r of b.robots) if (!E.some((e) => e.from === r && e.to === b.id)) missRB.push(r + '>' + b.id);
+    assert.deepEqual(missRB, [], 'every robot depends on every route boundary it passes: ' + missRB.slice(0, 4).join('; '));
+    assert.ok(!E.some((e) => e.via === 'exterior access airlock'), 'no label-pattern robot->airlock rule remains');
     const NO = ev('return H.ops.deps.NO_DEPS;');
     for (const [s, why] of Object.entries(NO)) assert.ok(typeof why === 'string' && why.length > 10, 'NO_DEPS ' + s + ' has a reason');
     const terms = ev(`return H.ops.term.list('prog').map((t) => ({ id: t.id, subsystem: t.subsystem, caps: t.caps, scope: H.ops.equip.list((e) => !e.control && (t.caps.includes(e.subsystem) || t.subsystem === e.subsystem)).map((e) => ({ id: e.id, sub: e.subsystem })) }));`);

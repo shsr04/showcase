@@ -59,11 +59,17 @@ const B = 'bind.receiver_b_repair_button', B2 = 'bind.receiver_b2_repair_button'
     const counts = () => ev('return [H.ops.runs.list().length, H.ops.op.list().length, H.ops.prog.get(' + JSON.stringify(B2) + ').active.rev, H.ops.prog.get(' + JSON.stringify(B2) + ').active.text];');
     const before = counts();
     const revB = ev(`return H.ops.prog.get(${JSON.stringify(B)}).active.rev;`);
-    const bad = ev(`const r = H.ops.consoles.save(${JSON.stringify(B)}, ${JSON.stringify(bText.replace('RUN     replace_service_link', 'RUN     no_such_procedure_x'))}, ${JSON.stringify(TERM)}); return { r, m: H.ops.progui.saveMessage(r, { programId: ${JSON.stringify(B)} }), rev: H.ops.prog.get(${JSON.stringify(B)}).active.rev };`);
+    const VIA = `{ control: H.ops.tablet.controlOf(${JSON.stringify(B)}) }`;
+    // Note: E-047/E-048: a binding is saved on the Ops tablet; the terminal save route refuses it with the tablet hint.
+    const refused = ev(`const r = H.ops.consoles.save(${JSON.stringify(B)}, ${JSON.stringify(bText)}, ${JSON.stringify(TERM)}); return { r, hint: H.ops.tablet.editHint(${JSON.stringify(B)}), rev: H.ops.prog.get(${JSON.stringify(B)}).active.rev };`);
+    assert.equal(refused.r.ok, false, 'terminal save refuses a binding');
+    assert.ok(/^Edit on Ops tablet \(Q\) at /.test(refused.hint) && refused.r.note === refused.hint && refused.r.diags[0].msg === refused.hint, 'refusal names the tablet: ' + JSON.stringify(refused.r));
+    assert.equal(refused.rev, ev(`return H.ops.prog.get(${JSON.stringify(B)}).active.rev;`), 'refusal installs nothing');
+    const bad = ev(`const r = H.ops.tablet.saveVia(${JSON.stringify(B)}, ${JSON.stringify(bText.replace('RUN     replace_service_link', 'RUN     no_such_procedure_x'))}, ${VIA}); return { r, m: H.ops.progui.saveMessage(r, { programId: ${JSON.stringify(B)} }), rev: H.ops.prog.get(${JSON.stringify(B)}).active.rev };`);
     assert.equal(bad.r.ok, false);
     assert.equal(bad.m.text, 'Program is invalid! Changes not applied.');
     assert.equal(bad.rev, revB, 'invalid draft keeps the prior revision');
-    const good = ev(`const r = H.ops.consoles.save(${JSON.stringify(B)}, ${JSON.stringify(newB)}, ${JSON.stringify(TERM)}); return { r, m: H.ops.progui.saveMessage(r, { programId: ${JSON.stringify(B)}, controlId: 'comms.receiver_b.repair_button' }) };`);
+    const good = ev(`const r = H.ops.tablet.saveVia(${JSON.stringify(B)}, ${JSON.stringify(newB)}, ${VIA}); return { r, m: H.ops.progui.saveMessage(r, { programId: ${JSON.stringify(B)}, controlId: 'comms.receiver_b.repair_button' }) };`);
     assert.equal(good.r.ok, true, JSON.stringify(good.r));
     assert.equal(good.m.text, `Revision r${revB + 1} saved. Start from: Button REPAIR · LINK B / MAIN.`);
     const after = counts();
@@ -166,7 +172,10 @@ const B = 'bind.receiver_b_repair_button', B2 = 'bind.receiver_b2_repair_button'
           assert.ok(main.children.length === 1 && root && cls(root).includes('og-stack'), 'Programs root is one og-stack column for ' + r.id);
           assert.ok(root.children.length === 2 && cls(root.children[0]).includes('pg-pick') && cls(root.children[1]).includes('pg-pane') && cls(root.children[1]).includes('og-stack'), 'Pick list above one editor pane for ' + r.id);
           const order = root.children[1].children.map((c) => cls(c).find((x) => /^pg-(starts|opswrap|src|act|runwrap)$/.test(x)) || '?');
-          assert.deepEqual(order, ['pg-starts', 'pg-opswrap', 'pg-src', 'pg-act', 'pg-runwrap'], 'G20 section order Starts from, operands, Source, Actions, Latest run for ' + r.id);
+          // Note: at a terminal a binding is read only (E-047/E-048): no Actions and no Latest run, a tablet hint instead.
+          const ro = OPS.tablet.isBinding(r.id);
+          assert.deepEqual(order, ro ? ['pg-starts', 'pg-opswrap', 'pg-src'] : ['pg-starts', 'pg-opswrap', 'pg-src', 'pg-act', 'pg-runwrap'], 'G20 section order Starts from, operands, Source' + (ro ? ' (read only)' : ', Actions, Latest run') + ' for ' + r.id);
+          if (ro) assert.equal((main.querySelector('[data-fk="tablet-hint"]') || {}).textContent, 'Edit' + OPS.tablet.editHint(r.id), 'terminal binding names the tablet for ' + r.id);
           assert.ok(main.querySelector('[data-fk="start-control"]'), 'start line for ' + r.id);
           if (r.group === 'binding' && !/call_points|\(\d+ controls\)/.test(r.name)) assert.ok(/^Start control: /.test(main.querySelector('[data-fk="start-control"]').textContent), 'start control text for ' + r.id + ': ' + main.querySelector('[data-fk="start-control"]').textContent);
           rendered++;
@@ -194,15 +203,27 @@ const B = 'bind.receiver_b_repair_button', B2 = 'bind.receiver_b2_repair_button'
         assert.equal(doc.activeElement, null, 'a pick made with focus outside the list does not steal focus');
         X.ui.root = undefined;
       }
-      // Save flow through the view: invalid draft first, then a valid edit.
-      const sel = X.S(TERM); sel.prog = B; sel.node = null;
+      // Note: the terminal kit refuses to edit a binding: read-only source, the tablet hint, no editor to save from.
+      {
+        const sel0 = X.S(TERM); sel0.prog = B; sel0.node = null;
+        const m0 = mkEl('div');
+        OPS.progui.ui.editor(m0, { id: TERM }, true, X);
+        assert.equal(X.ui.editor.progId, null, 'terminal kit opens no editor for a binding');
+        assert.ok(m0.textContent.includes(OPS.tablet.editHint(B)), 'terminal kit shows the tablet hint for the binding');
+        assert.ok(!m0.querySelector('[data-fk="draft"]'), 'terminal kit shows no draft editor for the binding');
+      }
+      // Save flow through the tablet kit (binding locked, saveVia): invalid draft first, then a valid edit.
+      const ctlB = OPS.tablet.controlOf(B), authB = OPS.tablet.authority(ctlB, B);
+      assert.ok(authB.ok, 'tablet authority for ' + B + ': ' + authB.reason);
+      const XT = Object.assign({}, X, { only: B, save: (p, txt) => OPS.tablet.saveVia(p, txt, { control: OPS.tablet.controlOf(p) }) });
+      const sel = XT.S(authB.terminal); sel.prog = B; sel.node = null;
       const main = mkEl('div');
-      OPS.progui.ui.editor(main, { id: TERM }, true, X);
+      OPS.progui.ui.editor(main, { id: authB.terminal }, true, XT);
       const cur = OPS.prog.get(B).active.text;
-      X.ui.editor.view.ta.value = cur.replace('RUN     replace_service_link', 'RUN     missing_proc_q');
-      X.ui.editor.act('save');
+      XT.ui.editor.view.ta.value = cur.replace('RUN     replace_service_link', 'RUN     missing_proc_q');
+      XT.ui.editor.act('save');
       assert.equal(sel.save.text, 'Program is invalid! Changes not applied.');
-      OPS.progui.ui.editor(main, { id: TERM }, true, X);
+      OPS.progui.ui.editor(main, { id: authB.terminal }, true, XT);
       assert.ok(/Program is invalid! Changes not applied\./.test(main.querySelector('[data-fk="save-msg"]').textContent));
       console.log('DOM smoke: ' + rendered + ' program views rendered');
     }

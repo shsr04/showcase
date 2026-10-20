@@ -238,6 +238,10 @@ window.__halcyonFile = "87-ops-ui.js";
   function saveProgram(id, text, tid) {
     const P = OPS.prog;
     let r;
+    // Note: E-047: a terminal never saves a binding program; bindings are edited on the Ops tablet at their control (the tablet saves through OPS.tablet, not here).
+    const T = OPS.tablet;
+    const hint = T && T.isBinding && safe(() => T.isBinding(id), false) ? safe(() => T.editHint(id), null) || 'Edit on Ops tablet (Q) at the control' : null;
+    if (hint) { const g = P && P.get ? safe(() => P.get(id), null) : null; return { ok: false, installed: false, rev: g && g.active ? g.active.rev : null, check: 'tablet', diags: [{ code: 'V-CAP-0160', severity: 'error', msg: hint }], note: hint }; }
     if (!P || !P.save) r = { ok: false, installed: false, rev: null, diags: [{ code: '—', msg: 'procedure store not responding' }], note: 'installed revision unchanged' };
     else r = safe(() => P.save(id, text, tid), null) || { ok: false, installed: false, rev: null, diags: [{ code: '—', msg: 'controller fault during Save' }], note: 'installed revision unchanged' };
     saveLog.set(id, { t: OPS.clock.t, ok: !!r.ok, rev: r.rev, diags: r.diags || [], note: r.note || '', text: String(text) });
@@ -348,6 +352,22 @@ window.__halcyonFile = "87-ops-ui.js";
   const fmtT = (t) => (Number.isFinite(t) ? OPS.clock.fmt(t) : '—');
   // Note: V-066: a quantity and its unit are joined by a no-break space, so a narrow column never splits '47 min' across two lines.
   const NB = '\u00a0';
+  // Note: G21.6: a status text keeps its state word (up to the first ' · ' or ' — ', at most 3 words) as the only bold fragment; the rest is plain.
+  const statusNodes = (text, bad) => {
+    const s = String(text === undefined || text === null ? '' : text);
+    if (!bad || !s) return [s];
+    let head = /^.*?(?= · | — |$)/.exec(s)[0];
+    const w = head.split(' ');
+    if (w.length > 3) head = w.slice(0, 3).join(' ');
+    return [OPS.grid.strong('attention', head), s.slice(head.length)];
+  };
+  // Note: setStatus(cell, text, bad[, patch]) fills a status cell; patch mode rewrites only when text or marking changed (1 Hz in-place refresh).
+  const setStatus = (cell, text, bad, patch) => {
+    const want = OPS.grid.nb(String(text === undefined || text === null ? '' : text));
+    if (patch && cell.textContent === want && !!cell.querySelector('[data-strong]') === !!(bad && want)) return;
+    while (cell.firstChild) cell.removeChild(cell.firstChild);
+    for (const n of statusNodes(want, bad)) cell.appendChild(typeof n === 'string' ? document.createTextNode(n) : n);
+  };
   const fmtAge = (a) => (!Number.isFinite(a) ? '—' : a < 1 ? 'now' : a < 90 ? Math.round(a) + NB + 's' : a < 5400 ? Math.round(a / 60) + NB + 'min' : a < 172800 ? (a / 3600).toFixed(1) + NB + 'h' : Math.round(a / 86400) + NB + 'd');
   const fmtDur = (a) => { if (!Number.isFinite(a)) return '—'; a = Math.max(0, a); const h = Math.floor(a / 3600), m = Math.floor((a % 3600) / 60), s = Math.floor(a % 60); return (h ? h + NB + 'h ' : '') + (h || m ? String(m).padStart(h ? 2 : 1, '0') + NB + 'min ' : '') + (h ? '' : String(s).padStart(2, '0') + NB + 's'); };
   function fmtVal(v) {
@@ -445,26 +465,36 @@ window.__halcyonFile = "87-ops-ui.js";
   }
   #ops-ws .hd .clk { font-size: var(--fs-sm); }
   #ops-ws .hd .esc { font-size: var(--fs-sm); color: var(--muted); }
-  #ops-ws .hd .esc b { display: inline-block; padding: 0 4px; margin-right: 8px; border: 1px solid var(--ink); font-weight: 700; color: var(--ink); }
+  #ops-ws .hd .esc .ek { display: inline-block; padding: 0 4px; margin-right: 8px; border: 1px solid var(--ink); font-weight: 400; color: var(--ink); }
   #ops-ws .bd { flex: 1; display: flex; min-height: 0; }
   #ops-ws .nav { width: 168px; border-right: 1px solid var(--line); padding: 8px 0; display: flex; flex-direction: column; gap: 0; background: var(--paper); overflow-y: auto; overflow-x: hidden; }
   #ops-ws .nav button { all: unset; cursor: pointer; padding: 4px 12px; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--muted); overflow-wrap: anywhere; display: flex; align-items: baseline; padding-right: 8px; }
   #ops-ws .nav button:hover { background: var(--line); }
   #ops-ws .nav button.on { box-shadow: inset 3px 0 0 var(--accent); color: var(--ink); font-weight: 700; }
   #ops-ws .main { flex: 1; min-width: 0; overflow: auto; padding: 12px 16px 16px; }
-  #ops-ws h3, #ops-ws h4 { margin: 8px 0 4px; font-weight: 700; font-size: var(--fs); line-height: var(--lh); color: var(--ink); overflow-wrap: anywhere; }
+  #ops-ws .mcol { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  #ops-ws .mcol > .main { min-height: 0; }
+  #ops-ws .crumbs { display: flex; align-items: baseline; gap: 6px; padding: 2px 16px; min-width: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--muted); white-space: nowrap; overflow: hidden; border-bottom: 1px solid var(--line); }
+  #ops-ws .crumbs:empty { display: none; }
+  #ops-ws .crumbs button.cb { all: unset; cursor: pointer; color: var(--muted); border-bottom: 1px dotted currentColor; overflow: hidden; text-overflow: ellipsis; max-width: 30ch; flex: 0 1 auto; }
+  #ops-ws .crumbs button.cb.back { flex: none; color: var(--ink); }
+  #ops-ws .crumbs .cur { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+  #ops-ws .crumbs button.cb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  /* Note: G21.6 (T3): the browser default makes these bold; one reset, the only bold left is [data-strong] and the listed selectors. */
+  #ops-ws b, #ops-ws strong, #ops-ws th, #ops-ws h3, #ops-ws h4, #ops-ws summary { font-weight: 400; }
+  #ops-ws [data-strong] { font-weight: 700; }
+  #ops-ws h3, #ops-ws h4 { margin: 8px 0 4px; font-size: var(--fs); line-height: var(--lh); color: var(--ink); overflow-wrap: anywhere; }
   #ops-ws .card { background: var(--paper); border: 1px solid var(--line); padding: 8px 12px; margin-bottom: 8px; }
   #ops-ws table { border-collapse: collapse; width: 100%; }
-  #ops-ws th { text-align: left; font-weight: 700; font-size: var(--fs-sm); color: var(--muted); padding: 2px 8px 2px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  #ops-ws th { text-align: left; font-size: var(--fs-sm); color: var(--muted); padding: 2px 8px 2px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
   #ops-ws td { padding: 2px 8px 2px 0; border-bottom: 1px solid var(--line); vertical-align: top; font-size: var(--fs); line-height: var(--lh); overflow-wrap: anywhere; }
   #ops-ws code, #ops-ws pre { font-family: var(--mono, monospace); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   #ops-ws pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   #ops-ws .dim { color: var(--muted); }
-  #ops-ws .acc, #ops-ws .bad, #ops-ws .q-bad, #ops-ws .q-none { font-weight: 700; }
   #ops-ws .q-stale { color: var(--muted); }
   #ops-ws .row { display: flex; gap: 12px; align-items: flex-start; }
   #ops-ws .grow { flex: 1; min-width: 0; }
-  #ops-ws button.b { font: 700 var(--fs-sm)/var(--lh-sm) var(--font, sans-serif); padding: 4px 8px; background: var(--paper); color: var(--ink); border: 1px solid var(--ink); border-radius: 0; cursor: pointer; }
+  #ops-ws button.b { font: 400 var(--fs-sm)/var(--lh-sm) var(--font, sans-serif); padding: 4px 8px; background: var(--paper); color: var(--ink); border: 1px solid var(--ink); border-radius: 0; cursor: pointer; }
   #ops-ws button.b:hover { box-shadow: inset 3px 0 0 var(--accent); }
   #ops-ws button.b.pri { box-shadow: inset 3px 0 0 var(--accent); }
   #ops-ws button.b:disabled { color: var(--muted); border-color: var(--line); cursor: default; box-shadow: none; }
@@ -474,51 +504,51 @@ window.__halcyonFile = "87-ops-ui.js";
   #ops-ws .lst .it { padding: 4px 8px; border-bottom: 1px solid var(--line); cursor: pointer; overflow-wrap: anywhere; }
   #ops-ws .lst .it:hover { background: var(--line); }
   #ops-ws .lst .it.on { box-shadow: inset 3px 0 0 var(--accent); background: var(--line); }
-  #ops-ws .tag { font-weight: 700; margin-left: 8px; }
-  #ops-ws .unavail { padding: 32px; text-align: center; color: var(--muted); }
+  #ops-ws .tag { margin-left: 8px; }
+  #ops-ws .unavail, #ops-tablet .unavail { padding: 32px; text-align: center; color: var(--muted); }
   #ops-ws .term { background: var(--paper); border: 1px solid var(--line); padding: 4px 8px; height: 152px; overflow: auto; font: 400 var(--fs-sm)/var(--lh-sm) var(--mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
   #ops-ws .prompt { display: flex; gap: 8px; margin-top: 4px; } #ops-ws .prompt input { flex: 1; }
   #ops-ws .ed { display: flex; gap: 8px; min-height: 0; }
-  #ops-ws .code { position: relative; flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--paper); display: flex; height: max(170px, calc(89vh - 292px)); }
-  #ops-ws .code.ro { background: var(--paper); border-style: dashed; }
-  #ops-ws .gut { width: 34px; flex: none; overflow: hidden; background: var(--paper); border-right: 1px solid var(--line); color: var(--muted); font: 400 var(--fs-sm)/17px var(--mono, monospace); text-align: right; padding: 6px 4px 6px 0; white-space: pre; user-select: none; -webkit-user-select: none; }
-  #ops-ws .gut .s { color: var(--ink); }
-  #ops-ws .gut .x { color: var(--ink); font-weight: 700; }
-  #ops-ws .cw { position: relative; flex: 1; min-width: 0; overflow: hidden; }
-  #ops-ws .cw pre, #ops-ws .cw textarea { position: absolute; inset: 0; margin: 0; padding: 6px 8px; font: 400 var(--fs-sm)/17px var(--mono, monospace); white-space: pre; overflow: auto; tab-size: 2; border: 0; }
-  #ops-ws .cw pre { color: var(--ink); pointer-events: none; overflow: hidden; }
-  #ops-ws .cw textarea { background: transparent; color: transparent; caret-color: var(--ink); resize: none; outline: none; }
-  #ops-ws .cw textarea::selection { background: var(--line); color: transparent; }
-  #ops-ws .kw { font-weight: 700; } #ops-ws .num, #ops-ws .cm { color: var(--muted); }
-  #ops-ws .og-measure { position: absolute; visibility: hidden; white-space: pre; }
-  #ops-ws .qf { background: var(--line); border-bottom: 1px solid var(--accent); }
-  #ops-ws .qlayer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-  #ops-ws .qin { position: absolute; height: 17px; display: flex; align-items: stretch; pointer-events: auto; background: var(--paper); border-bottom: 1px solid var(--accent); font: 400 var(--fs-sm)/17px var(--mono, monospace); box-shadow: 0 0 0 1px var(--line); }
-  #ops-ws .qin input { height: 17px; border: 0; padding: 0 2px; background: transparent; font: 400 var(--fs-sm)/17px var(--mono, monospace); text-align: right; min-width: 3ch; }
-  #ops-ws .qin select { height: 17px; border: 0; border-left: 1px solid var(--line); padding: 0 1px; background: transparent; font: 400 var(--fs-sm)/17px var(--mono, monospace); color: var(--muted); }
-  #ops-ws .qin.ro { background: var(--line); box-shadow: none; }
-  #ops-ws .qin.ro .n { padding: 0 2px; } #ops-ws .qin.ro .u { padding: 0 3px; color: var(--muted); border-left: 1px solid var(--line); }
+  #ops-ws .code, #ops-tablet .code { position: relative; flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--paper); display: flex; height: max(170px, calc(89vh - 292px)); }
+  #ops-ws .code.ro, #ops-tablet .code.ro { background: var(--paper); border-style: dashed; }
+  #ops-ws .gut, #ops-tablet .gut { width: 34px; flex: none; overflow: hidden; background: var(--paper); border-right: 1px solid var(--line); color: var(--muted); font: 400 var(--fs-sm)/17px var(--mono, monospace); text-align: right; padding: 6px 4px 6px 0; white-space: pre; user-select: none; -webkit-user-select: none; }
+  #ops-ws .gut .s, #ops-tablet .gut .s { color: var(--ink); }
+  #ops-ws .gut .x, #ops-tablet .gut .x { color: var(--ink); }
+  #ops-ws .cw, #ops-tablet .cw { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+  #ops-ws .cw pre, #ops-tablet .cw pre, #ops-ws .cw textarea, #ops-tablet .cw textarea { position: absolute; inset: 0; margin: 0; padding: 6px 8px; font: 400 var(--fs-sm)/17px var(--mono, monospace); white-space: pre; overflow: auto; tab-size: 2; border: 0; }
+  #ops-ws .cw pre, #ops-tablet .cw pre { color: var(--ink); pointer-events: none; overflow: hidden; }
+  #ops-ws .cw textarea, #ops-tablet .cw textarea { background: transparent; color: transparent; caret-color: var(--ink); resize: none; outline: none; }
+  #ops-ws .cw textarea::selection, #ops-tablet .cw textarea::selection { background: var(--line); color: transparent; }
+  #ops-ws .kw, #ops-tablet .kw { font-weight: 400; } #ops-ws .num, #ops-tablet .num, #ops-ws .cm, #ops-tablet .cm { color: var(--muted); }
+  #ops-ws .og-measure, #ops-tablet .og-measure { position: absolute; visibility: hidden; white-space: pre; }
+  #ops-ws .qf, #ops-tablet .qf { background: var(--line); border-bottom: 1px solid var(--accent); }
+  #ops-ws .qlayer, #ops-tablet .qlayer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  #ops-ws .qin, #ops-tablet .qin { position: absolute; height: 17px; display: flex; align-items: stretch; pointer-events: auto; background: var(--paper); border-bottom: 1px solid var(--accent); font: 400 var(--fs-sm)/17px var(--mono, monospace); box-shadow: 0 0 0 1px var(--line); }
+  #ops-ws .qin input, #ops-tablet .qin input { height: 17px; border: 0; padding: 0 2px; background: transparent; font: 400 var(--fs-sm)/17px var(--mono, monospace); text-align: right; min-width: 3ch; }
+  #ops-ws .qin select, #ops-tablet .qin select { height: 17px; border: 0; border-left: 1px solid var(--line); padding: 0 1px; background: transparent; font: 400 var(--fs-sm)/17px var(--mono, monospace); color: var(--muted); }
+  #ops-ws .qin.ro, #ops-tablet .qin.ro { background: var(--line); box-shadow: none; }
+  #ops-ws .qin.ro .n, #ops-tablet .qin.ro .n { padding: 0 2px; } #ops-ws .qin.ro .u, #ops-tablet .qin.ro .u { padding: 0 3px; color: var(--muted); border-left: 1px solid var(--line); }
   #ops-ws .chiprow > button.chip { flex: none; white-space: nowrap; }
   #ops-ws button.chip { font: 400 var(--fs-sm)/var(--lh-sm) var(--font, system-ui, sans-serif); padding: 2px 8px; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 0; cursor: pointer; }
-  #ops-ws button.chip.on { box-shadow: inset 0 -2px 0 var(--accent); font-weight: 700; }
+  #ops-ws button.chip.on { box-shadow: inset 0 -2px 0 var(--accent); }
   #ops-ws .diag { padding: 4px 8px; border-left: 3px solid var(--ink); background: var(--paper); margin: 4px 0; cursor: pointer; line-height: var(--lh); overflow-wrap: anywhere; }
   #ops-ws .diag.ok { border-left-color: var(--line); cursor: default; }
   #ops-ws .dark { position: absolute; inset: 0; background: var(--ink); color: var(--paper); display: flex; align-items: center; justify-content: center; font: 400 var(--fs-sm) var(--font, system-ui, sans-serif); z-index: 6; }
   /* G20 documentation surface: same tokens as every terminal view, headings are bold 16, body column 80ch. */
   #ops-ws .doc-surface, #ops-ws .doc-surface * { font-family: var(--font, system-ui, sans-serif); }
   #ops-ws .doc-surface { text-align: left; }
-  #ops-ws .doc-surface .view-title, #ops-ws .doc-surface h1, #ops-ws .doc-surface h2, #ops-ws .doc-surface h3, #ops-ws .doc-surface h4 { font-size: var(--fs); line-height: var(--lh); font-weight: 700; margin: 12px 0 4px; }
+  #ops-ws .doc-surface .view-title, #ops-ws .doc-surface h1, #ops-ws .doc-surface h2, #ops-ws .doc-surface h3, #ops-ws .doc-surface h4 { font-size: var(--fs); line-height: var(--lh); margin: 12px 0 4px; }
+  #ops-ws .doc-surface .view-title, #ops-ws .doc-surface h1, #ops-ws .doc-surface h2 { font-weight: 700; }
   #ops-ws .doc-surface .meta, #ops-ws .doc-surface .dim { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--muted); }
   #ops-ws .doc-surface .body { max-width: 80ch; white-space: normal; margin: 4px 0 8px; }
   #ops-ws .doc-surface .og-row > .body { max-width: none; margin: 0; }
-  #ops-ws .doc-surface strong { font-weight: 700; }
   #ops-ws .doc-surface pre, #ops-ws .doc-surface code { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; font-family: var(--mono, monospace); font-size: var(--fs-sm); }
   #ops-ws .doc-surface .doc-page { container: docpage / inline-size; }
   #ops-ws .doc-surface .doc-page .sec { margin: 0; }
   #ops-ws .doc-surface .doc-table { width: 100%; max-width: 100%; table-layout: auto; margin: 4px 0 12px; border-collapse: collapse; }
-  #ops-ws .doc-surface .doc-table th { font-size: var(--fs-sm); font-weight: 700; color: var(--muted); padding: 4px 12px 4px 0; text-align: left; overflow-wrap: break-word; }
+  #ops-ws .doc-surface .doc-table th { font-size: var(--fs-sm); font-weight: 400; color: var(--muted); padding: 4px 12px 4px 0; text-align: left; overflow-wrap: break-word; }
   #ops-ws .doc-surface .doc-table td { line-height: var(--lh); padding: 4px 12px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
-  #ops-ws .doc-surface .kv-table td.key { width: 28%; font-size: var(--fs-sm); font-weight: 700; color: var(--muted); }
+  #ops-ws .doc-surface .kv-table td.key { width: 28%; font-size: var(--fs-sm); color: var(--muted); }
   #ops-ws .doc-surface .doc-steps, #ops-ws .doc-surface .doc-list, #ops-ws .doc-surface .doc-errors { max-width: 80ch; margin: 4px 0 8px; padding-left: 1.6em; }
   #ops-ws .doc-surface .doc-steps li, #ops-ws .doc-surface .doc-list li, #ops-ws .doc-surface .doc-errors li { padding: 0 0 4px 4px; }
   #ops-ws .doc-surface .doc-example { margin: 4px 0 12px; border: 1px solid var(--line); background: var(--paper); }
@@ -527,37 +557,34 @@ window.__halcyonFile = "87-ops-ui.js";
   #ops-ws .doc-surface .ex-src .ln { display: grid; grid-template-columns: 3ch 1fr; gap: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
   #ops-ws .doc-surface .ex-src .ln::before { content: attr(data-n); color: var(--muted); text-align: right; user-select: none; -webkit-user-select: none; font-size: var(--fs-sm); }
   #ops-ws .doc-surface .doc-figure { margin: 8px 0 12px; }
-  #ops-ws .doc-surface .fig-title { font-weight: 700; margin-bottom: 4px; }
+  #ops-ws .doc-surface .fig-title { margin-bottom: 4px; }
   #ops-ws .doc-surface .fig-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin: 4px 0 8px; }
   #ops-ws .doc-surface .fig-group { border: 1px solid var(--ink); padding: 4px 8px 8px; background: var(--paper); }
-  #ops-ws .doc-surface .fig-label { font-size: var(--fs-sm); font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+  #ops-ws .doc-surface .fig-label { font-size: var(--fs-sm); color: var(--muted); margin-bottom: 4px; }
   #ops-ws .doc-surface .fig-node { border: 1px solid var(--line); border-left: 3px solid var(--accent); padding: 2px 8px; margin: 4px 0; background: var(--paper); }
   #ops-ws .doc-surface .doc-method { margin: 8px 0 12px; padding-left: 8px; border-left: 2px solid var(--line); }
-  #ops-ws .doc-surface .doc-more > summary { cursor: pointer; font-weight: 700; margin: 12px 0 4px; }
+  #ops-ws .doc-surface .doc-more > summary { cursor: pointer; margin: 12px 0 4px; }
   #ops-ws .doc-surface .error-entry { margin-bottom: 12px; }
   #ops-ws .doc-surface .error-field h4 { margin: 8px 0 0; font-size: var(--fs-sm); color: var(--muted); }
   #ops-ws .doc-surface .focus { box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; background: var(--line); }
   #ops-ws .doc-surface .doc-bar { flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
   #ops-ws .doc-surface .doc-bar input { flex: 1 1 280px; max-width: 560px; font-size: var(--fs); padding: 4px 8px; }
-  #ops-ws .doc-surface .ref-id { line-height: var(--lh); font-weight: 700; overflow-wrap: anywhere; }
-  #ops-ws .doc-surface .matched { font-weight: 700; }
+  #ops-ws .doc-surface .ref-id { line-height: var(--lh); overflow-wrap: anywhere; }
   #ops-ws .doc-surface .lst { max-width: 100%; }
   @container docpage (max-width: 560px) {
     #ops-ws .doc-surface .doc-table thead { display: none; }
     #ops-ws .doc-surface .doc-table, #ops-ws .doc-surface .doc-table tbody, #ops-ws .doc-surface .doc-table tr, #ops-ws .doc-surface .doc-table td { display: block; width: 100%; }
     #ops-ws .doc-surface .doc-table tr { padding: 4px 0; border-bottom: 1px solid var(--line); }
     #ops-ws .doc-surface .doc-table td { border: 0; padding: 0; }
-    #ops-ws .doc-surface .doc-table td[data-label]::before { content: attr(data-label); display: block; font-size: var(--fs-sm); font-weight: 700; color: var(--muted); }
+    #ops-ws .doc-surface .doc-table td[data-label]::before { content: attr(data-label); display: block; font-size: var(--fs-sm); color: var(--muted); }
     #ops-ws .doc-surface .kv-table td.key { width: 100%; }
   }
   #ops-ws .kv td:first-child { width: 150px; color: var(--muted); font-size: var(--fs-sm); }
-  #ops-ws .dirty { font-weight: 700; font-size: var(--fs-sm); }
-  #ops-ws .edstate { font-size: var(--fs-sm); font-weight: 700; overflow-wrap: anywhere; }
-  #ops-ws .edstate.st-inst { color: var(--muted); font-weight: 400; }
+  #ops-ws .edstate { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  #ops-ws .edstate.st-inst { color: var(--muted); }
   #ops-ws .cons { margin: 4px 0; padding: 4px 8px; border-left: 3px solid var(--line); background: var(--paper); line-height: var(--lh); overflow-wrap: anywhere; }
-  #ops-ws .cons b { font-weight: 700; margin-right: 8px; }
   #ops-ws pre.rec { font-family: var(--mono, monospace); font-size: var(--fs-sm); overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; padding: 4px 8px; background: var(--paper); border: 1px solid var(--line); }
-  #ops-ws .kc { display: inline-block; min-width: 19px; padding: 0 4px; margin-right: 8px; border: 1px solid var(--ink); border-bottom-width: 2px; font: 700 var(--fs-sm)/17px var(--font, system-ui, sans-serif); text-align: center; color: var(--ink); background: var(--paper); }
+  #ops-ws .kc { display: inline-block; min-width: 19px; padding: 0 4px; margin-right: 8px; border: 1px solid var(--ink); border-bottom-width: 2px; font: 400 var(--fs-sm)/17px var(--font, system-ui, sans-serif); text-align: center; color: var(--ink); background: var(--paper); }
   #ops-ws button.b .kc { margin: 0 8px 0 -4px; }
   #ops-ws button.b:disabled .kc { border-color: var(--line); color: var(--muted); }
   #ops-ws button.armed, #ops-ws button.b.armed { box-shadow: 0 0 0 2px var(--accent); }
@@ -571,15 +598,15 @@ window.__halcyonFile = "87-ops-ui.js";
   #ops-ws .sk .k.off { color: var(--muted); } #ops-ws .sk .k.off .kc { color: var(--muted); border-color: var(--line); background: transparent; }
   #ops-ws .sk .k.vk .kc { border-style: dashed; }
   #ops-ws .sk .sep { width: 1px; align-self: stretch; background: var(--ink); }
-  #ops-ws .sk .msg { flex-basis: 100%; font-weight: 700; overflow-wrap: anywhere; }
+  #ops-ws .sk .msg { flex-basis: 100%; overflow-wrap: anywhere; }
   #ops-ws .sk .msg:empty { display: none; }
   #ops-ws .kmap { position: absolute; right: 16px; bottom: 44px; z-index: 5; max-height: calc(100% - 120px); overflow: auto; width: min(560px, calc(100% - 32px)); background: var(--paper); border: 1px solid var(--ink); padding: 8px 12px; }
   #ops-ws .kmap h4 { margin: 8px 0 0; font-size: var(--fs-sm); color: var(--muted); }
   #ops-ws .kmap table td { padding: 0 8px 0 0; border: 0; vertical-align: top; }
   #ops-ws .kmap table td:first-child { white-space: nowrap; width: 1%; }
   #ops-ws [data-sec].secon { box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; background: var(--line); }
-  #ops-ws .code[data-pane]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
-  #ops-ws button.ref { all: unset; cursor: pointer; font: inherit; font-weight: 700; border-bottom: 1px dotted var(--ink); }
+  #ops-ws .code[data-pane]:focus, #ops-tablet .code[data-pane]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  #ops-ws button.ref { all: unset; cursor: pointer; font: inherit; font-weight: 400; border-bottom: 1px dotted currentColor; overflow-wrap: anywhere; }
   #ops-ws [data-item] { outline: none; }
   #ops-ws .nav button:focus-visible, #ops-ws button.b:focus-visible, #ops-ws button.chip:focus-visible, #ops-ws button.ref:focus-visible,
   #ops-ws [data-item]:focus-visible, #ops-ws [data-scroll]:focus-visible, #ops-ws textarea[readonly]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -587,9 +614,9 @@ window.__halcyonFile = "87-ops-ui.js";
   #ops-ws .nav button:focus-visible { background: var(--line); }
   #ops-ws tr[data-item]:focus-visible td { background: var(--line); }
   #ops-ws input:focus, #ops-ws select:focus { box-shadow: 0 0 0 1px var(--accent); }
-  #ops-ws .code:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-  #ops-ws .qin:focus-within { box-shadow: 0 0 0 2px var(--accent); background: var(--paper); z-index: 1; }
-  #ops-ws .qin input:focus, #ops-ws .qin select:focus { box-shadow: none; background: var(--line); }
+  #ops-ws .code:focus-within, #ops-tablet .code:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  #ops-ws .qin:focus-within, #ops-tablet .qin:focus-within { box-shadow: 0 0 0 2px var(--accent); background: var(--paper); z-index: 1; }
+  #ops-ws .qin input:focus, #ops-tablet .qin input:focus, #ops-ws .qin select:focus, #ops-tablet .qin select:focus { box-shadow: none; background: var(--line); }
   #ops-ws tr .pid { display: none; } #ops-ws tr:focus .pid { display: inline; }
   /* Attention: caution and warning strip colours are IEC C&W annunciator meanings and are exempt from the terminal tokens (G20.1). */
   #ops-ws .cws { display: none; align-items: center; gap: 8px; padding: 2px 16px; font: 700 var(--fs-sm) var(--font, sans-serif); border: 0; border-bottom: 1px solid var(--line); text-align: left; width: 100%; }
@@ -609,13 +636,15 @@ window.__halcyonFile = "87-ops-ui.js";
   `;
 
   // ------------------------------------------------------------ workspace state
-  const ui = { open: null, view: null, root: null, main: null, nav: null, openedAt: 0, lastRefresh: 0, renderAt: null, dirty: false, nRender: 0, buffers: new Map(), sel: {}, termLog: new Map(), hist: new Map(), wasDark: false, armed: null, armT: 0, kmap: null, skSig: null, msg: '', msgT: 0 };
+  const ui = { open: null, view: null, root: null, main: null, nav: null, openedAt: 0, lastRefresh: 0, renderAt: null, dirty: false, nRender: 0, buffers: new Map(), read: new Set(), sel: {}, termLog: new Map(), hist: new Map(), wasDark: false, armed: null, armT: 0, kmap: null, skSig: null, msg: '', msgT: 0 };
   OPS.ui = {
     open: (id) => openConsole(id),
     close: () => closeConsole(),
     current: () => ui.open,
     // Note: test hook: number of view renders so far (guided-render-rate-check).
     renderCount: () => ui.nRender,
+    // Note: test hook: one live refresh of the open view (the 1 Hz path, full=false) for the in-place patch checks.
+    refresh: (full) => { if (ui.open) renderView(!!full); },
     view: () => ui.view,
     setView: (v) => { if (ui.open) switchView(v); },
     mode: () => (ui.open ? (editMode() ? 'EDIT' : 'CMD') : null),
@@ -630,13 +659,28 @@ window.__halcyonFile = "87-ops-ui.js";
     renderManualDetached: (d, focus) => renderManual(d, focus),
     sel: (id) => S(id),
     views: (id) => { const t = OPS.term.get(id); return t ? (VIEWS[t.role] || []).map((v) => v[0]) : []; },
+    // Note: test hooks (guided-tab-distinct-check): the ui save part, and the tab labels of a terminal as [view, label].
+    part: () => UI_PART,
+    viewLabels: (id) => { const t = OPS.term.get(id); return t ? (VIEWS[t.role] || []).map((v) => [v[0], v[1]]) : []; },
+    // Note: test hooks for the trail (guided-nav-check): follow an id, Back, Up, a crumb, the trail labels and the crumb row text.
+    nav: { go: (id) => (ui.open ? navGo(id) : false), drill: (k, patch) => (ui.open ? drill(k, patch || null) : false), back: () => (ui.open ? navBack() : false), up: () => (ui.open ? navUp() : false), to: (i) => (ui.open ? navTo(i) : false), trail: () => (ui.open ? trailOf(ui.open).map((p) => p.label) : []), crumbs: () => (ui.crumbs ? ui.crumbs.textContent : ''), crumbRow: () => ui.crumbs || null, main: () => ui.main || null, navText: () => (ui.nav ? ui.nav.textContent : '') },
   };
 
+  // Note: the ui part of a save: editor buffers, the last view per terminal and the read marks of the record lists.
+  const UI_PART = {
+    save: () => ({ buffers: Object.fromEntries(ui.buffers), read: [...ui.read], views: Object.fromEntries(Object.entries(ui.sel).filter(([, v]) => v && v.view && v.view !== 'ref').map(([k, v]) => [k, v.view])) }),
+    load(d) {
+      ui.buffers = new Map(Object.entries((d && d.buffers) || {}));
+      ui.read = new Set(Array.isArray(d && d.read) ? d.read : []);
+      // Note: the last view of each terminal survives save and reload.
+      for (const [k, v] of Object.entries((d && d.views) || {})) (ui.sel[k] || (ui.sel[k] = {})).view = v;
+    },
+  };
   const VIEWS = {
-    ops: [['overview', 'Subsystems'], ['work', 'Work'], ['runs', 'Execution'], ['diag', 'Diagnostics'], ['contacts', 'Contact windows'], ['docindex', 'Documentation index'], ['programs', 'Programs'], ['records', 'Records'], ['cw', 'Caution & warning'], ['controls', 'Controls']],
+    ops: [['overview', 'Subsystems'], ['work', 'Work'], ['runs', 'Traces'], ['diag', 'Diagnostics'], ['contacts', 'Contact windows'], ['docindex', 'Documentation index'], ['programs', 'Programs'], ['records', 'Records'], ['cw', 'Caution & warning'], ['controls', 'Controls']],
     prog: [['editor', 'Programs'], ['work', 'Work'], ['runs', 'Traces'], ['readings', 'Readings'], ['diag', 'Diagnostics'], ['inspect', 'Inspect'], ['controls', 'Controls']],
     doc: [['search', 'Search'], ['manuals', 'Manuals held'], ['errors', 'Error catalogue']],
-    stores: [['stock', 'Stock catalogue'], ['records', 'Notices']],
+    stores: [['stock', 'Stock catalogue'], ['records', 'Store records']],
     info: [['records', 'Records'], ['notices', 'Notices & schedules'], ['controls', 'Controls']],
     panel: [['panel', 'Local panel']],
   };
@@ -648,7 +692,7 @@ window.__halcyonFile = "87-ops-ui.js";
     st.id = 'ops-ui-css';
     st.textContent = (OPS.grid ? OPS.grid.css : '') + CSS;
     document.head.appendChild(st);
-    ui.root = el('div', { id: 'ops-ws', class: 'ops-console', 'data-ops-console': '', tabindex: '-1', role: 'dialog', 'aria-label': 'Console workspace' });
+    ui.root = el('div', { id: 'ops-ws', class: 'ops-console', 'data-ops-console': '', 'data-ref-host': 'console', tabindex: '-1', role: 'dialog', 'aria-label': 'Console workspace' });
     document.body.appendChild(ui.root);
     // Note: capture phase on window runs before 07-input's listeners, so console typing never reaches game keys or the pause menu.
     window.addEventListener('keydown', onKeyCapture, true);
@@ -763,6 +807,8 @@ window.__halcyonFile = "87-ops-ui.js";
     if (!ui.sel[id]) ui.sel[id] = {};
     const t = v.t;
     // Note: a programming terminal opens on Work the first time; later openings restore the player's last view (spec G2).
+    // Note: the reference card is a drill target only; a console never opens on it.
+    if (ui.sel[id].view === 'ref') ui.sel[id].view = null;
     ui.view = ui.sel[id].view || (t.role === 'prog' && VIEWS.prog.some((v) => v[0] === 'work') ? 'work' : VIEWS[t.role][0][0]);
     H.app.console = id;
     if (H.input) {
@@ -802,7 +848,7 @@ window.__halcyonFile = "87-ops-ui.js";
     // Note: two-line header (identity left, status right) so nothing truncates at 960 px.
     ui.root.appendChild(el('div', { class: 'hd' },
       el('div', { class: 'who' }, el('span', { class: 'tl' }, t.label), el('span', { class: 'sub' }, (t.room ? t.room + ' · ' : '') + (t.area || '') + ' · ' + t.id)),
-      el('div', { class: 'st' }, el('div', { class: 'row2' }, clk, el('span', { class: 'esc' }, el('b', null, 'Esc'), el('span', { class: 'lv' }, 'Leave console'))), conn)));
+      el('div', { class: 'st' }, el('div', { class: 'row2' }, clk, el('span', { class: 'esc' }, el('span', { class: 'ek' }, 'Esc'), el('span', { class: 'lv' }, 'Leave console'))), conn)));
     const nav = el('div', { class: 'nav', 'data-list': '', role: 'tablist', 'aria-label': 'Views' });
     // Note: each view carries its digit key cap (1–9 in CMD mode).
     (VIEWS[t.role] || []).forEach(([k, label], i) => nav.appendChild(el('button', { class: k === ui.view ? 'on' : '', 'data-view': k, 'data-item': '', role: 'tab', 'aria-selected': k === ui.view ? 'true' : 'false', 'aria-keyshortcuts': String(i + 1), onclick: () => switchView(k) }, el('span', { class: 'kc' }, String(i + 1)), label)));
@@ -817,7 +863,9 @@ window.__halcyonFile = "87-ops-ui.js";
     ui.cwSig = null;
     ui.root.appendChild(ui.cws);
     updateCwStrip();
-    ui.root.appendChild(el('div', { class: 'bd' }, nav, main));
+    gridHost();
+    ui.crumbs = crumbRow(t);
+    ui.root.appendChild(el('div', { class: 'bd' }, nav, el('div', { class: 'mcol' }, ui.crumbs, main)));
     ui.root.appendChild(sk);
     renderView(true);
     roveAll();
@@ -1001,15 +1049,77 @@ window.__halcyonFile = "87-ops-ui.js";
     if (d && visible(d) && d.childElementCount) { focusEl(d); return true; }
     return false;
   }
-  function switchView(k, opts) {
+  // ------------------------------------------------------------ navigation (C-011 AC-nav-2): one trail of drills per console
+  // Note: 'ref' is the hidden reference card (no tab): every followed id can open there, so no id is a dead end.
+  const canView = (t, k) => !!t && (k === 'ref' || (VIEWS[t.role] || []).some((v) => v[0] === k));
+  const TRAIL_MAX = 20;
+  const NO_SNAP = new Set(['trail', 'view']);
+  const clone = (v) => (Array.isArray(v) ? v.map(clone) : v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)])) : v);
+  function trailOf(id) { const s = S(id); return s.trail || (s.trail = []); }
+  function snapSel(sel) { const o = {}; for (const k of Object.keys(sel)) if (!NO_SNAP.has(k)) o[k] = clone(sel[k]); return o; }
+  function viewLabel(t, k) { if (k === 'ref') return 'Reference'; const v = (VIEWS[t.role] || []).find((x) => x[0] === k); return v ? v[1] : k; }
+  // Note: a crumb names the view and, when there is one, its selected subject.
+  function placeLabel(t, view, sel) {
+    const subj = view === 'ref' ? sel.ref : view === 'work' ? sel.work : view === 'runs' ? sel.run : view === 'controls' ? sel.ctl : view === 'editor' ? sel.prog : view === 'programs' ? sel.pview : view === 'readings' ? sel.rdFocus : view === 'diag' ? sel.diagFocus : view === 'cw' ? sel.cwFocus : null;
+    return viewLabel(t, view) + (subj ? ' · ' + subj : '');
+  }
+  function place() {
+    const t = OPS.term.get(ui.open), sel = S(ui.open), a = document.activeElement;
+    return { view: ui.view, sel: snapSel(sel), scroll: docScroll(), focus: a && ui.root && ui.root.contains(a) ? fkey(a) : null, label: placeLabel(t, ui.view, sel) };
+  }
+  // Note: the plain switch (no trail change); false when this console has no such view.
+  function showView(k, opts) {
     const t = OPS.term.get(ui.open);
-    if (!t || !(VIEWS[t.role] || []).some((v) => v[0] === k)) return false;
+    if (!canView(t, k)) return false;
     stashEditor();
     ui.view = k;
     S(ui.open).view = k;
     renderShell();
     if (!(opts && opts.detail && focusDetail())) focusDefault(true);
     return true;
+  }
+  // Note: a root switch (tab click, digit key, console letter, C&W strip) starts a new trail.
+  function switchView(k, opts) {
+    const t = OPS.term.get(ui.open);
+    if (!canView(t, k) || k === 'ref') return false;
+    trailOf(ui.open).length = 0;
+    return showView(k, opts);
+  }
+  // Note: one drill pushes one trail entry, and only when the target view exists here (a failed switch pushes nothing).
+  function drill(k, patch, opts) {
+    const t = OPS.term.get(ui.open);
+    if (!canView(t, k)) return false;
+    const from = place();
+    const tr = trailOf(ui.open);
+    tr.push(from);
+    if (tr.length > TRAIL_MAX) tr.shift();
+    if (patch) Object.assign(S(ui.open), patch);
+    return showView(k, opts);
+  }
+  // Note: the drill entry handed to 87a (its callers set the selection first, then switch).
+  function drillView(k, opts) { return drill(k, null, opts); }
+  function restorePlace(p) {
+    const sel = S(ui.open);
+    for (const k of Object.keys(sel)) if (!NO_SNAP.has(k)) delete sel[k];
+    Object.assign(sel, clone(p.sel));
+    showView(p.view);
+    restoreDocScroll(p.scroll);
+    const e = p.focus ? findByKey(p.focus) : null;
+    if (e) { focusEl(e, false); roveAll(); drawSoftKeys(); }
+  }
+  // Note: Back: one step along the trail; Up: back to the trail root; a crumb: back to that entry.
+  function navBack() { const p = trailOf(ui.open).pop(); if (!p) return false; restorePlace(p); return true; }
+  function navUp() { const tr = trailOf(ui.open); if (!tr.length) return false; const p = tr[0]; tr.length = 0; restorePlace(p); return true; }
+  function navTo(i) { const tr = trailOf(ui.open); if (i < 0 || i >= tr.length) return false; const p = tr[i]; tr.length = i; restorePlace(p); return true; }
+  // Note: follows an id at this console: its first place here, else the reference card (held-at rows, tablet hint, catalogue entry).
+  function navGo(id) {
+    const t = OPS.term.get(ui.open);
+    if (!t || !id) return false;
+    const r = OPS.ref.resolve(id, t.id);
+    OPS.ctx.subject = { id, label: r.label, kind: r.kind, from: t.id };
+    const h = r.here[0];
+    if (h && drill(h.view, Object.assign({}, h.sel), { detail: true })) return true;
+    return drill('ref', { ref: id }, { detail: true });
   }
   // Note: focus areas cycled with Tab / Shift+Tab in CMD mode: the nav, then each marked region of the view in document order.
   function regions() {
@@ -1037,21 +1147,14 @@ window.__halcyonFile = "87-ops-ui.js";
       if (e && focusEl(e)) return;
     }
   }
-  // Note: Backspace: from a detail pane back to its list, else back along followed references.
+  // Note: Backspace: one step back along the trail; with an empty trail, from a detail pane back to its list.
   function goBack() {
+    if (navBack()) return true;
     const a = document.activeElement;
     const pane = a && a.closest && a.closest('[data-detail]');
     if (pane && ui.main.contains(pane)) {
       const e = listEntry(pane.parentElement) || listEntry(ui.main);
       if (e) { focusEl(e); return true; }
-    }
-    const sel = S(ui.open);
-    const h = sel.hist && sel.hist.pop();
-    if (h) {
-      Object.assign(sel, { q: h.q, open: h.open, man: h.man, ef: h.ef });
-      switchView(h.view, { detail: true });
-      restoreDocScroll(h.scroll);
-      return true;
     }
     return false;
   }
@@ -1076,15 +1179,13 @@ window.__halcyonFile = "87-ops-ui.js";
     setTimeout(apply, 50);
   }
   // Note: manual references and error codes inside documentation are followed at this documentation terminal (search), never opened inline elsewhere.
+  // Note: Back returns to the same filter, query, selection and scroll (trail entry: snapSel + docScroll, restored by restorePlace).
   function followRef(ref) {
-    const sel = S(ui.open);
-    sel.hist = sel.hist || [];
-    sel.hist.push({ view: ui.view, q: sel.q, open: sel.open, man: sel.man, ef: sel.ef, scroll: docScroll() });
-    if (sel.hist.length > 20) sel.hist.shift();
+    const t = OPS.term.get(ui.open);
+    if (!canView(t, 'search')) return navGo(ref);
     // Note: a code followed inside the catalogue stays there, filtered to that entry.
-    if (ui.view === 'errors' && /^[EVR]-[A-Z]+-\d{4}$/.test(ref)) { sel.ef = ref; switchView('errors', { detail: true }); return; }
-    sel.q = ref; sel.open = null;
-    switchView('search', { detail: true });
+    if (ui.view === 'errors' && /^[EVR]-[A-Z]+-\d{4}$/.test(ref)) return drill('errors', { ef: ref }, { detail: true });
+    return drill('search', { q: ref, open: null }, { detail: true });
   }
   const REF_RE = /([A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)*\s?§\s?\d+(?:\.\d+)*)|(\b[A-Z]-[A-Z]{2,6}-\d{4}\b)/g;
   function refNodes(text) {
@@ -1142,6 +1243,8 @@ window.__halcyonFile = "87-ops-ui.js";
     const onScroll = !!(a && a.hasAttribute && a.hasAttribute('data-scroll'));
     if (/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End)$/.test(k)) {
       if (onItem) { listKey(e, a); return true; }
+      // Note: Home off a list item and off a scroll pane goes up to the trail root (Up).
+      if (k === 'Home' && !onScroll && navUp()) return true;
       if (onScroll) return false;
       const le = listEntry(ui.main);
       if (le && visible(le)) { focusEl(le); return true; }
@@ -1232,7 +1335,7 @@ window.__halcyonFile = "87-ops-ui.js";
   };
   VKEYS.search = VKEYS.manuals = VKEYS.errors = () => [{ k: 'r', label: 'NEXT REF', on: !!(ui.main && ui.main.querySelector('button.ref')), run: (shift) => cycleRef(shift ? -1 : 1) }];
   // Note: console-wide letters (fallback when the view does not use the letter): jump to a view.
-  const ROLEKEYS = { prog: [['e', 'editor', 'EDITOR'], ['t', 'runs', 'TRACES'], ['g', 'readings', 'READINGS'], ['d', 'diag', 'DIAG'], ['i', 'inspect', 'INSPECT']], ops: [['k', 'cw', 'C&W'], ['t', 'runs', 'EXECUTION'], ['d', 'diag', 'DIAG'], ['p', 'programs', 'PROGRAMS']] };
+  const ROLEKEYS = { prog: [['e', 'editor', 'EDITOR'], ['t', 'runs', 'TRACES'], ['g', 'readings', 'READINGS'], ['d', 'diag', 'DIAG'], ['i', 'inspect', 'INSPECT']], ops: [['k', 'cw', 'C&W'], ['t', 'runs', 'TRACES'], ['d', 'diag', 'DIAG'], ['p', 'programs', 'PROGRAMS']] };
   ROLEKEYS.altops = ROLEKEYS.ops;
   function softKeys() {
     const t = OPS.term.get(ui.open);
@@ -1241,6 +1344,9 @@ window.__halcyonFile = "87-ops-ui.js";
     const add = (x) => { if (x && !seen.has(x.k)) { seen.add(x.k); out.push(x); } };
     for (const b of ui.main.querySelectorAll('[data-sk]')) if (visible(b)) add({ k: b.dataset.sk, label: b.dataset.sl || b.textContent.trim(), el: b, on: !b.disabled, arm: b.hasAttribute('data-arm') });
     for (const x of VKEYS[ui.view] ? VKEYS[ui.view](t) : []) add(x);
+    // Note: U goes up to the trail root; R steps through the followable ids of the view.
+    if (trailOf(t.id).length) add({ k: 'u', label: 'UP', on: true, run: () => navUp() });
+    if (ui.main.querySelector('button.ref')) add({ k: 'r', label: 'NEXT REF', on: true, run: (shift) => cycleRef(shift ? -1 : 1) });
     for (const [k, v, label] of ROLEKEYS[t.role] || []) {
       if (v === ui.view) continue;
       add({ k, label, on: true, role: true, run: () => { switchView(v); if (k === 'e') editDraft(); } });
@@ -1334,7 +1440,7 @@ window.__halcyonFile = "87-ops-ui.js";
     const keys = edit ? [] : softKeys();
     // Note: movement keys are listed only where the view has something to move through.
     const moves = !edit && !!(primaryList() || (ui.main && ui.main.querySelector('[data-sec]')));
-    const back = !edit && !!((ui.main && ui.main.querySelector('[data-detail]')) || (S(ui.open).hist || []).length);
+    const back = !edit && !!((ui.main && ui.main.querySelector('[data-detail]')) || trailOf(ui.open).length);
     const common = edit ? editKeys(a) : [[views > 1 ? '1–' + views : null, 'view'], [moves ? '↑↓' : null, 'select'], [moves ? '[ ]' : null, 'item'], ['⏎', 'open'], [back ? '⌫' : null, 'back'], ['Tab', 'area'],
       [ui.main && ui.main.querySelector('[data-slash]') ? '/' : null, ui.main && ui.main.querySelector('[data-slash][data-fk=lookup]') ? 'look up' : 'search'], ['?', 'keys'], ['Esc', 'leave']].filter((x) => x[0]);
     const armedK = ui.armed ? ui.armed.k : null;
@@ -1374,7 +1480,7 @@ window.__halcyonFile = "87-ops-ui.js";
     box.appendChild(el('h4', null, 'Views'));
     box.appendChild(tbl((VIEWS[t.role] || []).map(([, l], i) => [String(i + 1), l.toLowerCase()])));
     box.appendChild(el('h4', null, 'CMD mode'));
-    box.appendChild(tbl([[['↑', '↓', 'PgUp', 'PgDn', 'Home', 'End'], 'move in the list or scroll the pane'], [['←', '→', '[', ']'], 'previous / next item (section inside a document)'], ['⏎', 'open the selected row · edit the draft'], ['⌫', 'back to the list, then back along followed references'], [['Tab', '⇧Tab'], 'next / previous area'], ['/', 'search or lookup field (EDIT mode)'], ['?', 'this key map'], ['Esc', 'leave the console']]));
+    box.appendChild(tbl([[['↑', '↓', 'PgUp', 'PgDn', 'Home', 'End'], 'move in the list or scroll the pane'], [['←', '→', '[', ']'], 'previous / next item (section inside a document)'], ['⏎', 'open the selected row · edit the draft'], ['⌫', 'back one step along the trail (empty trail: from a detail back to its list)'], [['U', 'Home'], 'up to the start of the trail'], [['Tab', '⇧Tab'], 'next / previous area'], ['/', 'search or lookup field (EDIT mode)'], ['?', 'this key map'], ['Esc', 'leave the console']]));
     box.appendChild(el('h4', null, 'EDIT mode'));
     box.appendChild(tbl([['Esc', 'back to CMD mode (nothing is lost)'], ['Tab', 'draft: indent · fields: next field'], ['⏎', 'look up / search / set'], ['↑↓', 'lookup: history · quantity: step (⇧ ×10) · unit: choose']]));
     box.appendChild(el('div', { class: 'dim', style: 'margin-top:6px' }, 'Ctrl, Alt, Cmd and F-keys stay with the browser.'));
@@ -1402,6 +1508,247 @@ window.__halcyonFile = "87-ops-ui.js";
   };
   function sectionTitle(txt, extra) { return el('h3', null, txt, extra || null); }
   function unavailable(main, what) { main.innerHTML = ''; main.appendChild(el('div', { class: 'unavail' }, what)); }
+
+  // ------------------------------------------------------------ references (C-011 AC-nav-1, C-024): one resolver over the registries, no id whitelist
+  // Note: OPS.ctx.subject is session state only (never saved): the last followed subject, offered as Continue at another console and read by the tablet.
+  OPS.ctx = OPS.ctx || { subject: null };
+  let gridReady = null;
+  function gridHost() {
+    const G = OPS.grid;
+    if (!G || !G.linkify) return null;
+    if (gridReady !== G) {
+      gridReady = G;
+      G.refHost('console', (id) => { if (ui.open) navGo(id); });
+      // Note: a token links only when a registry knows it (refKnown), never by its shape.
+      G.resolves = refKnown;
+    }
+    return G;
+  }
+  // Note: re-links a subtree that a handler rebuilt outside a view render (filters, lookups).
+  const relink = (node) => { const G = gridHost(); if (G && node) { G.linkify(node); if (G.polish) G.polish(node); } };
+  const RUN_RE = /^[A-Z][A-Z0-9]+-\d+$/, ERR_RE = /^[EVRW]-[A-Z]{2,6}-\d{4}$/, DLOG_RE = /^D\d{6}$/, CW_RE = /^[A-Z][A-Z_]+:/;
+  const hasView = (t, v) => !!t && (VIEWS[t.role] || []).some((x) => x[0] === v);
+  const listsProg = (t, pid) => !!(t && OPS.prog && OPS.prog.list) && (safe(() => OPS.prog.list(t.id), []) || []).some((p) => p.id === pid);
+  const opsTerms = () => OPS.term.list().filter((x) => x.role === 'ops' || x.role === 'altops');
+  // Note: readings scope per terminal (devices and what they rely on), cached for 10 s of simulation time.
+  const rdScope = new Map();
+  function readingsHas(t, id) {
+    if (!hasView(t, 'readings')) return false;
+    const b = Math.floor(OPS.clock.t / 10), hit = rdScope.get(t.id);
+    if (hit && hit.b === b) return hit.set.has(id);
+    const set = new Set((safe(() => readingsModel(t).rows, []) || []).map((r) => r.id));
+    rdScope.set(t.id, { b, set });
+    return set.has(id);
+  }
+  // Note: an order or event id resolves only when the store holds it.
+  function opOrEventExists(id) {
+    if (id.startsWith('OP-')) return !!(OPS.op && OPS.op.get && safe(() => OPS.op.get(id), null));
+    const E = OPS.events;
+    return !!(E && ((E.get && safe(() => E.get(id), null)) || (E.chain && (safe(() => E.chain(id), []) || []).length)));
+  }
+  // Note: a manual resolves by its id, ref, code or alias only (no title prefix guess).
+  function manualsExact(ref) {
+    const key = String(ref || '').replace(/\s*§.*$/, '').replace(/\s*·.*$/, '').trim().toUpperCase();
+    const rr = OPS.content && OPS.content.resolveRef ? safe(() => OPS.content.resolveRef(ref), null) : null;
+    if (rr) return manualsFor(ref);
+    return key ? manualsFor(ref).filter((d) => [d.id, d.ref, d.code, ...(d.aliases || [])].some((x) => x && String(x).toUpperCase() === key)) : [];
+  }
+  // Note: C-011/C-024: the link test for text tokens, the same registries as resolveNow without the per-terminal places; cached for one simulation tick.
+  const knownCache = new Map();
+  let knownAt = null;
+  function refKnown(id) {
+    id = String(id || '').trim();
+    if (!id) return false;
+    if (knownAt !== OPS.clock.t) { knownCache.clear(); knownAt = OPS.clock.t; }
+    if (knownCache.has(id)) return knownCache.get(id);
+    const v = !!(OPS.term.get(id)
+      || (OPS.controls && OPS.controls.get && safe(() => OPS.controls.get(id), null))
+      || (prog() && prog().get && safe(() => prog().get(id), null))
+      || OPS.equip.get(id)
+      || (OPS.deps && OPS.deps.pseudo && safe(() => OPS.deps.pseudo(id), null))
+      || (RUN_RE.test(id) && !/^(OP|EV)-/.test(id) && runs() && runs().get && safe(() => runs().get(id), null))
+      || (/^(OP|EV)-\d+$/.test(id) && opOrEventExists(id))
+      || (DLOG_RE.test(id) && (safe(() => OPS.diag.log(), []) || []).some((x) => x.id === id))
+      || (CW_RE.test(id) && OPS.cw && OPS.cw.active && ((safe(() => OPS.cw.active(), []) || []).some((x) => x.id === id) || (safe(() => OPS.cw.history(200), []) || []).some((x) => x.id === id)))
+      || (ERR_RE.test(id) && OPS.diag.get(id))
+      || (OPS.records && OPS.records.get && safe(() => OPS.records.get(id), null))
+      || (OPS.stores && OPS.stores.item && safe(() => OPS.stores.item(id), null))
+      || (/§|^[A-Z][A-Z0-9-]+$/.test(id) && manualsExact(id).length)
+      || (OPS.services && OPS.services.NODES && OPS.services.NODES[id]));
+    knownCache.set(id, v);
+    return v;
+  }
+  function resolveNow(id, t) {
+    const r = { id, kind: 'unknown', label: 'Reference unavailable', here: [], heldAt: [], place: null, tablet: null, entry: null };
+    const add = (v, sel) => { if (hasView(t, v) || (t && v === 'panel' && t.role === 'panel')) r.here.push({ view: v, sel }); };
+    const held = (ids) => { for (const x of ids) { const w = OPS.term.get(x); if (w && !r.heldAt.some((h) => h.terminal === w.id)) r.heldAt.push({ terminal: w.id, label: w.label, room: w.room || w.area || '' }); } };
+    const T = OPS.tablet, P = prog();
+    const tt = OPS.term.get(id);
+    if (tt) { r.kind = 'terminal'; r.label = tt.label; held([id]); return r; }
+    const ctl = OPS.controls && OPS.controls.get ? safe(() => OPS.controls.get(id), null) : null;
+    if (ctl) {
+      const rec = controlRecord(id), h = rec ? controlHint(rec, t ? t.id : null) : null;
+      r.kind = 'control'; r.label = (h && h.human) || ctl.label || id;
+      r.place = h ? h.place + (h.area ? ' · ' + h.area : '') : null;
+      add('controls', { ctl: id, cf: '', cfold: true });
+      held(rec ? rec.progTerms : []);
+      r.tablet = 'Operate it there; edit its binding on the Ops tablet (Q) at ' + (r.place || 'the control');
+      return r;
+    }
+    const g = P && P.get ? safe(() => P.get(id), null) : null;
+    if (g) {
+      const bind = !!(T && T.isBinding && safe(() => T.isBinding(id), false));
+      r.kind = bind ? 'binding' : 'program'; r.label = (g.name || id) + (g.active ? ' r' + g.active.rev : '');
+      const progs = OPS.term.list('prog').filter((x) => listsProg(x, id));
+      if (t && t.role === 'prog' && progs.some((x) => x.id === t.id)) add('editor', { prog: id, node: bind ? 'binding' : 'procedure', nodeSet: id, bind: null, diags: null, save: null });
+      else if (t && (t.role === 'ops' || t.role === 'altops') && listsProg(t, id)) add('programs', { pview: id });
+      held(progs.map((x) => x.id));
+      // Note: a program no terminal lists (a controller rule) still names its host controller, which is a ref onward.
+      if (!r.place && g.host) r.place = 'runs on ' + g.host;
+      if (bind) r.tablet = safe(() => T.editHint(id), null);
+      return r;
+    }
+    const dev = OPS.equip.get(id), ps = !dev && OPS.deps && OPS.deps.pseudo ? safe(() => OPS.deps.pseudo(id), null) : null;
+    if (dev || ps) {
+      r.kind = 'equipment'; r.label = (dev && dev.label) || (ps && ps.label) || id;
+      if (t && t.role === 'panel' && t.panel && t.panel.device === id) add('panel', {});
+      if (readingsHas(t, id)) add('readings', { rdFocus: id });
+      if (dev && hasView(t, 'inspect')) add('inspect', { lookup: id });
+      for (const x of OPS.term.list()) if ((x.panel && x.panel.device === id) || readingsHas(x, id)) held([x.id]);
+      return r;
+    }
+    if (RUN_RE.test(id) && !/^(OP|EV)-/.test(id)) {
+      const R = runs(), run = R && R.get ? safe(() => R.get(id), null) : null;
+      // Note: only a run the store holds resolves; in worker mode a new run links once the worker's answer arrives.
+      if (run) {
+        r.kind = 'run'; r.label = 'Run ' + id + (run && run.program ? ' · ' + run.program : '');
+        if (!t || t.role !== 'prog' || !run || listsProg(t, run.program) || run.terminal === t.id) add('runs', { run: id });
+        held(opsTerms().map((x) => x.id));
+        if (run) held(OPS.term.list('prog').filter((x) => listsProg(x, run.program)).map((x) => x.id));
+        return r;
+      }
+    }
+    if (/^(OP|EV)-\d+$/.test(id) && opOrEventExists(id)) {
+      const isOp = id.startsWith('OP-');
+      const op = isOp && OPS.op && OPS.op.get ? safe(() => OPS.op.get(id), null) : null;
+      r.kind = isOp ? 'order' : 'event'; r.label = (isOp ? 'Work order ' : 'Event ') + id + (op ? ' · ' + [op.kind, op.device].filter(Boolean).join(' ') : '');
+      const row = t && hasView(t, 'work') ? (workRowsFor(t) || []).find((w) => (isOp ? w.operationId === id : w.eventId === id)) : null;
+      if (row) add('work', { work: workKey(row) });
+      if (op && op.device && readingsHas(t, op.device)) add('readings', { rdFocus: op.device });
+      held(opsTerms().map((x) => x.id));
+      return r;
+    }
+    if (DLOG_RE.test(id)) {
+      const d = (safe(() => OPS.diag.log(), []) || []).find((x) => x.id === id);
+      if (d) {
+        r.kind = 'diagnostic'; r.label = id + ' · ' + d.code + (d.title ? ' · ' + d.title : '');
+        add('diag', { diagFocus: id });
+        if (d.run) add('runs', { run: d.run });
+        held(opsTerms().map((x) => x.id));
+        return r;
+      }
+    }
+    if (CW_RE.test(id) && OPS.cw && OPS.cw.active) {
+      const a = (safe(() => OPS.cw.active(), []) || []).find((x) => x.id === id) || (safe(() => OPS.cw.history(200), []) || []).find((x) => x.id === id);
+      if (a) {
+        r.kind = 'alarm'; r.label = a.title || id;
+        add('cw', { cwFocus: id });
+        held(opsTerms().map((x) => x.id));
+        return r;
+      }
+    }
+    const def = ERR_RE.test(id) ? OPS.diag.get(id) : null;
+    if (def) {
+      r.kind = 'error'; r.label = id + ' · ' + (def.title || '');
+      r.entry = def;
+      if (hasView(t, 'errors')) add('errors', { ef: id });
+      r.here.push({ view: 'ref', sel: { ref: id } });
+      held(docTerminalsFor(def.refs || [], null));
+      return r;
+    }
+    const rec = OPS.records && OPS.records.get ? safe(() => OPS.records.get(id), null) : null;
+    if (rec) {
+      r.kind = 'record'; r.label = rec.title || id;
+      // Note: a notice, schedule or roster opens on the Notices tab where the console has one, every other record on Records.
+      if (isNoticeRecord(rec) && hasView(t, 'notices')) add('notices', { recN: id, recNq: '' }); else add('records', { rec: id, recq: '' });
+      held(OPS.term.list().filter((x) => hasView(x, 'records') || hasView(x, 'notices')).map((x) => x.id));
+      return r;
+    }
+    const item = OPS.stores && OPS.stores.item ? safe(() => OPS.stores.item(id), null) : null;
+    if (item) {
+      r.kind = 'stock'; r.label = item.label || item.name || id;
+      add('stock', { item: id, q: '' });
+      held(OPS.term.list().filter((x) => hasView(x, 'stock')).map((x) => x.id));
+      return r;
+    }
+    const mans = /§|^[A-Z][A-Z0-9-]+$/.test(id) ? manualsExact(id) : [];
+    if (mans.length) {
+      r.kind = 'manual'; r.label = mans[0].ref || mans[0].id;
+      if (hasView(t, 'search') && mans.some((d) => d.terminal === t.id || (d.terminals || []).includes(t.id))) add('search', { q: id, open: null });
+      held(docTerminalsFor([id], null));
+      return r;
+    }
+    const node = OPS.services && OPS.services.NODES ? OPS.services.NODES[id] : null;
+    if (node) { r.kind = 'place'; r.label = node.label || id; return r; }
+    return r;
+  }
+  const refCache = new Map();
+  // Note: {id, kind, label, here: [{view, sel}], heldAt: [{terminal, label, room}], place, tablet, entry}; cached per terminal and id for one simulation tick.
+  function resolveRef(id, tid) {
+    id = String(id || '').trim();
+    const t = OPS.term.get(tid) || null, key = (tid || '') + '|' + id, now = OPS.clock.t, hit = refCache.get(key);
+    if (hit && hit.at === now) return hit.r;
+    const r = resolveNow(id, t);
+    if (refCache.size > 4000) refCache.clear();
+    refCache.set(key, { at: now, r });
+    return r;
+  }
+  OPS.ref = { resolve: resolveRef };
+  // Note: the reference card: what the id is, where it opens here, where it is held, the tablet hand-off and an error's catalogue entry inline.
+  RENDER.ref = (main, t, full) => {
+    if (!full) return;
+    const G = OPS.grid, sel = S(t.id), id = sel.ref;
+    main.innerHTML = '';
+    const r = resolveRef(id, t.id);
+    const rows = [G.row('Reference', r.kind === 'unknown' ? r.label : r.label + ' · ' + r.kind, null, { wide: true }), G.row('Id', id, null, { wide: true })];
+    if (r.place) rows.push(G.row('Place', r.place, null, { wide: true }));
+    for (const h of r.here.filter((x) => x.view !== 'ref')) rows.push(G.buttons(G.button('Open in ' + viewLabel(t, h.view), () => drill(h.view, Object.assign({}, h.sel), { detail: true }))));
+    for (const h of r.heldAt) if (h.terminal !== t.id) rows.push(G.row('Held at', `${r.label} · held at ${h.label}${h.room ? ' (' + h.room + ')' : ''}`, null, { wide: true }));
+    if (r.tablet) rows.push(G.row('Edit', r.tablet, null, { wide: true }));
+    if (!r.here.length && !r.heldAt.length && !r.tablet && r.kind !== 'unknown') rows.push(G.note('Not shown at any terminal.'));
+    const panels = [G.panel(r.kind === 'unknown' ? 'Reference unavailable' : 'Reference', rows, { accent: true })];
+    const e = r.entry;
+    if (e) {
+      const er = [G.row('Code', id + ' · ' + (e.title || ''), null, { wide: true })];
+      for (const [k, v] of [['Meaning', e.desc || e.description || e.text], ['Causes', [].concat(e.causes || []).join(' · ')], ['Remedy', [].concat(e.remedy || e.remedies || e.actions || []).join(' · ')], ['Manual', [].concat(e.refs || []).join(' · ')]]) if (v) er.push(G.row(k, String(v), null, { wide: true }));
+      panels.push(G.panel('Error catalogue entry', er));
+    }
+    main.appendChild(el('div', { 'data-detail': '', tabindex: '0', 'data-scroll': '', 'data-region': '', 'data-k': 'ref-detail', 'aria-label': 'Reference' }, G.stack(...panels)));
+  };
+  // Note: breadcrumb row above the view (AC-nav-3): ‹ Back, the trail with middle crumbs collapsed to …, the current place; with an empty trail, Continue (AC-nav-5).
+  function crumbRow(t) {
+    const row = el('div', { class: 'crumbs', 'data-crumbs': '', role: 'navigation', 'aria-label': 'Trail' });
+    const tr = trailOf(t.id);
+    if (tr.length) {
+      row.appendChild(el('button', { class: 'cb back', type: 'button', tabindex: '-1', 'data-fk': 'nav-back', title: 'Backspace', onclick: () => navBack() }, '‹ Back'));
+      const shown = tr.length > 3 ? [0, null, tr.length - 1] : tr.map((_, i) => i);
+      for (const i of shown) {
+        row.appendChild(el('span', { class: 'sep' }, '›'));
+        if (i === null) row.appendChild(el('span', { class: 'gap', title: tr.slice(1, -1).map((p) => p.label).join(' › ') }, '…'));
+        else row.appendChild(el('button', { class: 'cb', type: 'button', tabindex: '-1', 'data-fk': 'crumb:' + i, onclick: () => navTo(i) }, tr[i].label));
+      }
+      row.appendChild(el('span', { class: 'sep' }, '›'));
+      row.appendChild(el('span', { class: 'cur' }, placeLabel(t, ui.view, S(t.id))));
+      return row;
+    }
+    const s = OPS.ctx.subject;
+    if (s && s.id && s.from !== t.id) {
+      const r = resolveRef(s.id, t.id);
+      const h = r.here.find((x) => x.view !== 'ref');
+      if (h) row.appendChild(el('button', { class: 'cb cont', type: 'button', tabindex: '-1', 'data-fk': 'nav-continue', onclick: () => navGo(s.id) }, `Continue: ${r.label} ›`));
+    }
+    return row;
+  }
 
   // -- Ops: unresolved conditions (OPS.faults, 87b): C&W annunciations plus device conditions still observed; ACK never removes a condition from this list.
   const faultCache = new Map(), faultPending = new Set();
@@ -1479,7 +1826,7 @@ window.__halcyonFile = "87-ops-ui.js";
     const s = o && o.sample;
     const body = s ? `${fmtVal(s.v)} · ${s.src || 'source not reported'} · ${fmtT(s.t)}` : (o && o.reachable === false ? 'Unknown' : '—');
     const trail = s ? fmtAge(OPS.age(s)) + ' · ' + s.quality : (o && o.reachable === false ? 'no path' : 'none');
-    return OPS.grid.row(label, body, trail, { bold: s && s.quality === 'good' ? null : 'trail' });
+    return OPS.grid.row(label, body, trail, { strong: s && s.quality === 'good' ? null : 'attention', cell: 'trail' });
   }
   // Note: returns the Active faults panels (list, selected condition, related measurements), top to bottom.
   function renderFaults(t, fd, redraw) {
@@ -1489,28 +1836,28 @@ window.__halcyonFile = "87-ops-ui.js";
     if (!fd.ok) return [G.panel(TITLE, [G.note('Current C&W state is unavailable from the simulation.')])];
     const items = fd.items;
     // Note: a view older than 5 s says so instead of presenting its values as current.
-    const stale = performance.now() - fd.at > 5000 ? G.row('Last sample', fmtT(fd.sampledAt), 'refresh pending', { bold: 'trail' }) : null;
+    const stale = performance.now() - fd.at > 5000 ? G.row('Last sample', fmtT(fd.sampledAt), 'refresh pending', { strong: 'attention', cell: 'trail' }) : null;
     if (!items.length) return [G.panel(TITLE, [stale, G.note('No annunciated conditions and no reported device condition remain.')])];
     const selected = items.find((x) => x.key === sel.fault) || items[0];
     sel.fault = selected.key;
-    const list = G.list(items.map((a) => G.row(fmtT(a.t), `${F.classText(a)} · ${F.headline(a)} · ${a.where || 'Location not reported'} · ${a.stateText}`, F.ackText(a), { item: 'fault:' + a.key, on: a.key === selected.key, bold: a.acked ? null : 'trail', onclick: () => { S(t.id).fault = a.key; redraw(); } })), { keep: 'fault-list', label: 'Active faults' });
+    const list = G.list(items.map((a) => G.row(fmtT(a.t), `${F.classText(a)} · ${F.headline(a)} · ${a.where || 'Location not reported'} · ${a.stateText}`, F.ackText(a), { item: 'fault:' + a.key, on: a.key === selected.key, strong: a.acked ? null : 'attention', cell: 'trail', onclick: () => { S(t.id).fault = a.key; redraw(); } })), { keep: 'fault-list', label: 'Active faults' });
     const chk = selected.check;
     const checkRow = !selected.device ? null : !chk
-      ? G.row('Current check', `${selected.device} · no readable status field from this console`, 'Unknown', { bold: 'trail' })
+      ? G.row('Current check', `${selected.device} · no readable status field from this console`, 'Unknown', { strong: 'attention', cell: 'trail' })
       : chk.reachable
         ? G.row('Current check', `${selected.device}.${chk.field} · responding${chk.sample ? ' · sampled ' + fmtT(chk.sample.t) : ''}`, chk.sample ? chk.sample.quality : 'responding')
-        : G.row('Current check', `${selected.device}.${chk.field} · no response from this console${chk.sample ? ' · last sample ' + fmtT(chk.sample.t) : ''}`, chk.sample ? 'no response' : 'Unknown', { bold: 'trail' });
+        : G.row('Current check', `${selected.device}.${chk.field} · no response from this console${chk.sample ? ' · last sample ' + fmtT(chk.sample.t) : ''}`, chk.sample ? 'no response' : 'Unknown', { strong: 'attention', cell: 'trail' });
     const doc = selected.doc;
     const trace = selected.diags.find((d) => d.run);
     const detail = G.panel(`${F.classText(selected)} · ${F.ackText(selected)}${selected.annunciated ? ' · annunciation active' : ''}`, [
-      G.row('Condition', F.headline(selected), null, { bold: 'body' }),
-      G.row(selected.state === 'present' ? 'Current' : selected.state === 'unknown' ? 'Current state' : 'Event report', selected.stateText, selected.state === 'unknown' ? 'Unknown' : null, { bold: selected.state === 'unknown' ? 'trail' : null }),
+      G.row('Condition', F.headline(selected), null),
+      G.row(selected.state === 'present' ? 'Current' : selected.state === 'unknown' ? 'Current state' : 'Event report', selected.stateText, selected.state === 'unknown' ? 'Unknown' : null, { strong: selected.state === 'unknown' ? 'attention' : null, cell: 'trail' }),
       G.row('Source', `${selected.src || 'Unknown'} · observed ${fmtT(selected.t)}${selected.where ? ' · ' + selected.where : ''}`, null),
       selected.diags.map((d) => G.row(d.code, `${d.title || ''}${d.detail ? ' · ' + d.detail : ''}${d.device ? ' · reported by ' + d.device : ''}`, fmtT(d.t))),
       checkRow,
       selected.deviceLabel ? G.row('Location', `${selected.deviceLabel}${selected.where ? ' · ' + selected.where : ''}`, null) : null,
       doc ? G.row('Documentation', `${doc.label}${doc.where ? ' · ' + doc.where : ''}`, null) : null,
-      trace ? G.buttons(G.button(`Open run trace ${trace.run}`, () => { S(t.id).run = trace.run; switchView('runs', { detail: true }); })) : null,
+      trace ? G.buttons(G.button(`Open run trace ${trace.run}`, () => drill('runs', { run: trace.run }, { detail: true }))) : null,
     ], { accent: true });
     const out = [G.panel(TITLE, [stale, list]), detail];
     const adapter = fd.adapter[selected.key];
@@ -1551,7 +1898,7 @@ window.__halcyonFile = "87-ops-ui.js";
       hist = [G.list(data.history.slice(-12).reverse().map((h) => {
         const current = activeById.get(h.id), latest = latestById.get(h.id);
         const status = current ? `${current.acked ? 'Acknowledged' : 'Not acknowledged'} · ${current.cond ? 'condition present' : 'no continuous condition'}` : latest && latest.what === 'clear' ? 'Cleared' : 'Not active';
-        const r = G.row(fmtT(h.t), `${h.what || 'event'} · ${h.title || h.code || h.id || 'C&W event'} · source ${h.src || (current && current.src) || h.terminal || 'not recorded'}`, status, { bold: current && !current.acked ? 'trail' : null });
+        const r = G.row(fmtT(h.t), `${h.what || 'event'} · ${h.title || h.code || h.id || 'C&W event'} · source ${h.src || (current && current.src) || h.terminal || 'not recorded'}`, statusNodes(status, current && !current.acked));
         r.setAttribute('data-event-id', h.id || '');
         return r;
       }), { keep: 'cw-history', label: 'Recent C&W history' })];
@@ -1582,11 +1929,11 @@ window.__halcyonFile = "87-ops-ui.js";
           const { s, reach } = readField(t.id, d, m.name);
           reachD = reachD || reach;
           if (!s || s.quality !== 'good') nBad++;
-          if (sel.open[sub]) sub2.push(G.row(d.id + '.' + m.name, s ? `${fmtVal(s.v)} · ${s.src || '—'}` : '—', s ? fmtAge(OPS.age(s)) + ' · ' + s.quality : 'none', { indent: 1, bold: s && s.quality === 'good' ? null : 'trail' }));
+          if (sel.open[sub]) sub2.push(G.row(d.id + '.' + m.name, s ? `${fmtVal(s.v)} · ${s.src || '—'}` : '—', s ? fmtAge(OPS.age(s)) + ' · ' + s.quality : 'none', { indent: 1, strong: s && s.quality === 'good' ? null : 'attention', cell: 'trail' }));
         }
         if (reachD || !obs.length) nReach++;
       }
-      const head = G.row(sub, `${devs.length} units · ${nReach} responding`, nBad ? `${nBad} not current` : null, { item: 'sub:' + sub, bold: nBad ? 'trail' : 'lead', onclick: () => { sel.open[sub] = !sel.open[sub]; redraw(); } });
+      const head = G.row(sub, `${devs.length} units · ${nReach} responding`, nBad ? `${nBad} not current` : null, { item: 'sub:' + sub, strong: nBad ? 'attention' : null, cell: 'trail', onclick: () => { sel.open[sub] = !sel.open[sub]; redraw(); } });
       head.setAttribute('aria-expanded', sel.open[sub] ? 'true' : 'false');
       rows.push(head, ...sub2);
     }
@@ -1661,21 +2008,32 @@ window.__halcyonFile = "87-ops-ui.js";
   // Note: G20.2 chain: trigger, run, work order, effect, top to bottom; every key keeps its data-wf cell so the 1 Hz patch updates text in place.
   const WORK_ORDER = [['start', 'Trigger'], ['origin', 'Event'], ['caller', 'Run'], ['wait', 'Run waits'], ['order', 'Work order'], ['status', 'Status'], ['inputs', 'Accepted inputs'], ['executor', 'Executor'], ['time', 'Started'], ['estimate', 'Progress'], ['result', 'Effect'], ['followups', 'Follow-up'], ['abort', 'Stop']];
   function workSig(rows) { return rows.map((r) => workKey(r) + ':' + r.group).join('|'); }
-  function workDetailSig(row) { return [workKey(row), row.controlId, row.bindingProgramId, row.programId, (row.timeline || []).map((x) => x.key + x.state).join(','), (row.conditions || []).map((c) => c.id + c.state).join(','), Object.keys(workFields(row)).filter((k) => workFields(row)[k]).join(',')].join('|'); }
+  function workDetailSig(row) { return [workKey(row), row.next ? row.next.text : '', row.controlId, row.bindingProgramId, row.programId, (row.timeline || []).map((x) => x.key + x.state).join(','), (row.conditions || []).map((c) => c.id + c.state).join(','), Object.keys(workFields(row)).filter((k) => workFields(row)[k]).join(',')].join('|'); }
   const failedState = (s) => s === 'failed' || s === 'blocked';
   // Note: phases and conditions read as rows below the work order, in time order.
   function workTimelineRows(row) {
     const GL = { completed: 'done', current: 'now', blocked: 'blocked', pending: 'pending', failed: 'failed' };
-    return row.timeline.map((x) => OPS.grid.row(GL[x.state] || x.state, x.label + (x.error ? ' · ' + x.error : ''), null, { wide: true, bold: x.state === 'current' || failedState(x.state) ? 'body' : null, muted: x.state === 'pending' ? 'body' : null, indent: 1 }));
+    return row.timeline.map((x) => OPS.grid.row(GL[x.state] || x.state, x.label + (x.error ? ' · ' + x.error : ''), null, { wide: true, strong: failedState(x.state) ? 'attention' : null, cell: 'lead', muted: x.state === 'pending' ? 'body' : null, indent: 1 }));
   }
   function workRowsTable(rows, t, rerender) {
     const G = OPS.grid;
     return G.list(rows.map((row) => {
       const key = workKey(row), selected = S(t.id).work === key;
-      const r = G.row(fmtT(row.createdAt), row.label, row.statusLabel || 'Unknown', { item: 'work:' + key, on: selected, opens: true, bold: failedState(row.state) ? 'trail' : null, onclick: () => { S(t.id).work = key; rerender(); } });
+      const r = G.row(fmtT(row.createdAt), row.label, null, { item: 'work:' + key, on: selected, opens: true, cls: 'under', onclick: () => { S(t.id).work = key; rerender(); } });
+      setStatus(r.querySelector('.trail'), row.statusLabel || 'Unknown', failedState(row.state));
       r.querySelector('.trail').setAttribute('data-wf', 'status:' + key);
       return r;
     }), { keep: 'work-list-' + (rows[0] ? rows[0].group : ''), tall: rows.length > 5, label: 'Work' });
+  }
+  // Note: one helper for every read-only binding reference (Work card, Controls record): `Binding · <id> r<rev> · Edit on Ops tablet (Q) at <control place>`.
+  function bindingRow(id, rev) {
+    const G = OPS.grid, T = OPS.tablet, P = prog();
+    const g = P && P.get ? safe(() => P.get(id), null) : null;
+    const r = rev !== undefined && rev !== null ? rev : g && g.active ? g.active.rev : null;
+    const hint = T && T.editHint ? safe(() => T.editHint(id), null) : null;
+    const b = G.row('Binding', [G.ref(id), (r !== null ? ' r' + r : '') + ' · ' + (hint || 'Edit on Ops tablet (Q) at the control')], null, { wide: true });
+    b.setAttribute('data-binding', id);
+    return b;
   }
   function workDetailCard(row, t) {
     const G = OPS.grid;
@@ -1685,21 +2043,39 @@ window.__halcyonFile = "87-ops-ui.js";
     const rows = [];
     for (const [k, name] of WORK_ORDER) {
       if (!F[k]) continue;
-      const r = G.row(name, F[k], null, { wide: true, bold: k === 'status' && failedState(row.state) ? 'body' : null });
+      const r = G.row(name, k === 'status' ? '' : F[k], null, { wide: true });
+      if (k === 'status') setStatus(r.children[1], F[k], failedState(row.state));
       r.children[1].setAttribute('data-wf', k);
       rows.push(r);
       if (k === 'status' && row.timeline && row.timeline.length) rows.push(...workTimelineRows(row));
     }
-    for (const c of row.conditions || []) rows.push(G.row(c.state === 'met' ? 'Met' : c.state === 'unmet' ? 'Not met' : 'Unknown', `${c.label}${c.detail ? ' — ' + c.detail : ''}${c.source ? ' · source ' + c.source : ''}${Number.isFinite(c.sampledAt) ? ' · ' + fmtT(c.sampledAt) : ''}`, null, { wide: true, bold: c.state === 'unmet' ? 'lead' : null }));
+    // Note: conditions print in array order (dependents first); each names its own ids as refs: the CLOSE control, the retrip error code, the parts and circuits it checks.
+    for (const c of row.conditions || []) {
+      const txt = `${c.label}${c.detail ? ' — ' + c.detail : ''}${c.source ? ' · source ' + c.source : ''}${Number.isFinite(c.sampledAt) ? ' · ' + fmtT(c.sampledAt) : ''}`;
+      const ids = [c.control && c.control.id, c.retrip && c.retrip.code, ...(c.parts || []), ...(c.circuits || [])].filter((x, i, a) => typeof x === 'string' && x && a.indexOf(x) === i && !txt.includes(x));
+      const cr = G.row(c.state === 'met' ? 'Met' : c.state === 'unmet' ? 'Not met' : 'Unknown', ids.length ? [txt, ' · ', ids.slice(0, 6).flatMap((x, i) => (i ? [' · ', G.ref(x)] : [G.ref(x)])), ids.length > 6 ? ' and ' + (ids.length - 6) + ' more' : ''] : txt, null, { wide: true, strong: c.state === 'unmet' ? 'attention' : null, cell: 'lead' });
+      cr.setAttribute('data-condition', c.id || '');
+      rows.push(cr);
+    }
+    // Note: the one Next line of the card (C-003 AC7, strong 'next'), then the ids it names as refs (control, panel, binding, error).
+    const nx = row.next || null;
+    if (nx && nx.text) {
+      const nr = G.row('Next', nx.text, null, { wide: true, strong: 'next' });
+      nr.setAttribute('data-next', '');
+      rows.push(nr);
+      const via = [nx.control, nx.panel, nx.binding, nx.error, nx.then].filter((x, i, a) => x && typeof x === 'string' && a.indexOf(x) === i);
+      if (via.length) rows.push(G.row('Via', via.flatMap((x, i) => (i ? [' · ', G.ref(x)] : [G.ref(x)])), null, { wide: true, muted: 'body' }));
+    }
+    // Note: E-047: a binding is a read-only reference here, with where it is edited (the Ops tablet at its control).
+    if (row.bindingProgramId) rows.push(bindingRow(row.bindingProgramId, row.bindingRevision));
     const btns = [];
     if (row.controlId) {
       const localRec = OPS.consoles && OPS.consoles.controlRecord ? safe(() => OPS.consoles.controlRecord(row.controlId), null) : null;
       const where = row.startControl && row.startControl.where || localRec && localRec.where || (localRec && localRec.progTerms || []).map(termWhere).join(' · ') || 'Location unavailable';
-      btns.push(G.button(`Control record · location: ${where}`, () => { S(t.id).ctl = row.controlId; switchView('controls'); }));
+      if (hasView(t, 'controls')) btns.push(G.button(`Control record · location: ${where}`, () => drill('controls', { ctl: row.controlId, cf: '', cfold: true })));
     }
     const list = prog() ? safe(() => prog().list(t.id), []) || [] : [];
-    if (t.role === 'prog' && row.bindingProgramId && list.some((p) => p.id === row.bindingProgramId)) btns.push(G.button('Edit control binding', () => { stashEditor(); S(t.id).prog = row.bindingProgramId; if (row.controlId) S(t.id).pgctl = row.controlId; S(t.id).bind = row.bindingProgramId; switchView('editor'); }));
-    if (t.role === 'prog' && row.programId && list.some((p) => p.id === row.programId)) btns.push(G.button('Inspect procedure', () => { stashEditor(); S(t.id).prog = row.programId; if (row.controlId) S(t.id).pgctl = row.controlId; if (row.bindingProgramId) S(t.id).bind = row.bindingProgramId; switchView('editor'); }));
+    if (t.role === 'prog' && row.programId && list.some((p) => p.id === row.programId)) btns.push(G.button('Inspect procedure', () => drill('editor', { prog: row.programId, pgctl: row.controlId || null, bind: row.bindingProgramId || null, node: 'procedure', nodeSet: row.programId, diags: null, save: null })));
     if (btns.length) rows.push(G.buttons(...btns));
     const pn = G.panel(F.name, rows, { keep: true, accent: failedState(row.state) });
     pn.setAttribute('data-work-detail', workKey(row)); pn.setAttribute('data-sig', workDetailSig(row));
@@ -1711,7 +2087,7 @@ window.__halcyonFile = "87-ops-ui.js";
     if (main.getAttribute('data-work-sig') !== sig || !main.querySelector('[data-wf]')) return false;
     for (const row of rows) {
       const cell = main.querySelector(`[data-wf="status:${workKey(row)}"]`);
-      if (cell) cell.textContent = row.statusLabel || 'Unknown';
+      if (cell) setStatus(cell, row.statusLabel || 'Unknown', failedState(row.state), true);
     }
     const sel = S(t.id).work || workKey(rows[0]);
     const row = rows.find((r) => workKey(r) === sel) || null;
@@ -1719,7 +2095,7 @@ window.__halcyonFile = "87-ops-ui.js";
     if (!row || !card) return !row && !card;
     if (card.getAttribute('data-work-detail') !== workKey(row) || card.getAttribute('data-sig') !== workDetailSig(row)) return false;
     const F = workFields(row);
-    for (const [k] of WORK_ORDER) { const e = card.querySelector(`[data-wf="${k}"]`); if (e && e.textContent !== F[k]) e.textContent = F[k]; }
+    for (const [k] of WORK_ORDER) { const e = card.querySelector(`[data-wf="${k}"]`); if (!e) continue; if (k === 'status') setStatus(e, F[k], failedState(row.state), true); else if (e.textContent !== OPS.grid.nb(F[k])) e.textContent = OPS.grid.nb(F[k]); }
     return true;
   }
   RENDER.work = (main, t, full) => {
@@ -1769,8 +2145,8 @@ window.__halcyonFile = "87-ops-ui.js";
     const failEntry = (r.trace || []).slice().reverse().find((x) => x.diag || x.kind === 'error' || x.kind === 'fail');
     const R = (lead, body, o) => G.row(lead, body, null, Object.assign({ wide: true }, o));
     const head = [];
-    head.push(R('Run', `${r.id} · source ${r.program} r${r.rev === undefined ? '?' : r.rev}`, { bold: 'body' }));
-    head.push(R('Status', `${String(r.status || '').toUpperCase()} · started ${fmtT(r.started)}${r.ended !== undefined && r.ended !== null ? ' · ended ' + fmtT(r.ended) : ''}`, { bold: r.status === 'failed' ? 'body' : null }));
+    head.push(R('Run', `${r.id} · source ${r.program} r${r.rev === undefined ? '?' : r.rev}`));
+    head.push(R('Status', [...statusNodes(String(r.status || '').toUpperCase(), r.status === 'failed'), ` · started ${fmtT(r.started)}${r.ended !== undefined && r.ended !== null ? ' · ended ' + fmtT(r.ended) : ''}`]));
     // Note: provenance (spec §12.3): originating event, its source control or equipment, the binding or trigger and its revision, or the calling run.
     const og = r.origin || null;
     if (og && (og.event || og.source || og.binding || og.trigger)) {
@@ -1797,14 +2173,14 @@ window.__halcyonFile = "87-ops-ui.js";
       const target = dg ? dg.device || dg.target : null;
       // Note: diag.docTerminal may be an id or a printed label; resolve both to terminal ids so each location prints once.
       const docs = [...new Set([...(dg && dg.docTerminal ? [dg.docTerminal] : []), ...docTerminalsFor(refs, target)].map(termIdOf))];
-      panels.push(G.panel('Diagnostic', [R('Code', `${code} · ${def ? def.title : dg && dg.title ? dg.title : ''}`, { bold: 'body' }), target ? R('Target', target) : null, dg && dg.id ? R('Diagnostic', dg.id + ' · ' + fmtT(dg.t)) : null, refs.length ? R('References', refs.join(' · ')) : null, docs.length ? R('Documentation', docs.map(termWhere).join(' · ')) : null], { accent: true }));
+      panels.push(G.panel('Diagnostic', [R('Code', `${code} · ${def ? def.title : dg && dg.title ? dg.title : ''}`), target ? R('Target', target) : null, dg && dg.id ? R('Diagnostic', dg.id + ' · ' + fmtT(dg.t)) : null, refs.length ? R('References', refs.join(' · ')) : null, docs.length ? R('Documentation', docs.map(termWhere).join(' · ')) : null], { accent: true }));
     }
     const tr = r.trace || [];
     panels.push(G.panel('Execution trace', tr.slice(-60).map((x) => {
       const d = x.diag ? (typeof x.diag === 'object' ? x.diag.code + (x.diag.id ? ' · ' + x.diag.id : '') : x.diag) : '';
       const body = (x.step !== undefined && x.step !== null ? String(x.step).padStart(3, '0') + ' · ' : '') + (x.kind && !String(x.text || '').toUpperCase().startsWith(x.kind.toUpperCase()) ? x.kind.toUpperCase() + ' ' : '') + (x.text || '')
         + (x.detail ? ' · ' + (typeof x.detail === 'string' ? x.detail : safe(() => JSON.stringify(x.detail), '')) : '') + (x.op ? ' · op ' + (x.op.id || x.op) : '');
-      return G.row(fmtT(x.t), body, d, { bold: x.diag ? 'trail' : null });
+      return G.row(fmtT(x.t), body, d, { strong: x.diag ? 'attention' : null, cell: 'trail' });
     })));
     return G.stack(...panels);
   }
@@ -1816,7 +2192,7 @@ window.__halcyonFile = "87-ops-ui.js";
     const workerReady = H.simThread && H.simThread.mode === 'worker' && H.simThread.ready;
     if (workerReady && !data) {
       main.innerHTML = '';
-      main.appendChild(G.stack(G.panel(t.role === 'prog' ? 'Runs of procedures held here' : 'Execution status · all controllers', G.note('Reading current controller runs from the simulation worker.'))));
+      main.appendChild(G.stack(G.panel(t.role === 'prog' ? 'Runs of procedures held here' : 'Traces · runs of all controllers', G.note('Reading current controller runs from the simulation worker.'))));
       return;
     }
     if (!data && !R) return unavailable(main, 'Controller execution records unavailable');
@@ -1830,10 +2206,10 @@ window.__halcyonFile = "87-ops-ui.js";
     }
     list = list.slice().sort((a, b) => (b.started || 0) - (a.started || 0));
     main.innerHTML = '';
-    const title = t.role === 'prog' ? 'Runs of procedures held here' : 'Execution status · all controllers';
+    const title = t.role === 'prog' ? 'Runs of procedures held here' : 'Traces · runs of all controllers';
     if (!list.length) { main.appendChild(G.stack(G.panel(title, G.note('No runs recorded.')))); return; }
     if (!sel.run || !list.some((r) => r.id === sel.run)) sel.run = ((list.find((r) => r.status === 'running' || r.status === 'waiting')) || list.find((r) => r.status === 'failed') || list[0]).id;
-    const lst = G.list(list.map((r) => G.row(fmtT(r.started), `${r.id} · ${r.program} r${r.rev}${r.diag ? ' · ' + (r.diag.code || r.diag) : ''}`, r.status, { item: 'run:' + r.id, on: r.id === sel.run, opens: true, bold: r.status === 'failed' ? 'trail' : null, onclick: rowFocus(() => { sel.run = r.id; RENDER.runs(main, t, true); }) })), { keep: 'runs-list', label: 'Runs' });
+    const lst = G.list(list.map((r) => G.row(fmtT(r.started), `${r.id} · ${r.program} r${r.rev}${r.diag ? ' · ' + (r.diag.code || r.diag) : ''}`, r.status, { item: 'run:' + r.id, on: r.id === sel.run, opens: true, strong: r.status === 'failed' ? 'attention' : null, cell: 'trail', onclick: rowFocus(() => { sel.run = r.id; RENDER.runs(main, t, true); }) })), { keep: 'runs-list', label: 'Runs' });
     const cur = list.find((r) => r.id === sel.run) || safe(() => R && R.get(sel.run), null);
     const detail = el('div', { tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'run-detail', 'aria-label': 'Run trace' }, cur ? traceBlock(cur, t.id) : null);
     main.appendChild(G.stack(G.panel(title, [lst]), detail));
@@ -1860,7 +2236,7 @@ window.__halcyonFile = "87-ops-ui.js";
       // Note: Enter (or a click) on an entry with an execution opens that run's trace.
       const hasRun = !!(d.run && R && safe(() => R.get(d.run), null));
       const origin = [d.run, d.program ? d.program + (d.rev !== undefined && d.rev !== null ? ' r' + d.rev : '') : null, d.step !== undefined && d.step !== null ? 'step ' + String(d.step).padStart(3, '0') : null, d.terminal ? termLabel(d.terminal) : null].filter(Boolean).join(' · ');
-      return G.row(fmtT(d.t), `${d.code} · ${d.title || d.id}${d.detail ? ' · ' + d.detail : ''}${d.device ? ' · ' + d.device : ''}${origin ? ' · ' + origin : ''}`, hasRun ? 'Enter: Trace' : null, { item: 'diag:' + d.id, opens: hasRun, onclick: hasRun ? () => { S(t.id).run = d.run; switchView('runs', { detail: true }); } : null });
+      return G.row(fmtT(d.t), `${d.code} · ${d.title || d.id}${d.detail ? ' · ' + d.detail : ''}${d.device ? ' · ' + d.device : ''}${origin ? ' · ' + origin : ''}`, hasRun ? 'Enter: Trace' : null, { item: 'diag:' + d.id, on: S(t.id).diagFocus === d.id, opens: hasRun, onclick: hasRun ? () => drill('runs', { run: d.run }, { detail: true }) : null });
     });
     main.appendChild(G.stack(G.panel('Diagnostics log', [G.list(rows, { keep: 'diag-list', tall: true, label: 'Diagnostics' })], { accent: true })));
     main.scrollTop = keep;
@@ -1892,7 +2268,7 @@ window.__halcyonFile = "87-ops-ui.js";
     const CW = cwApi();
     main.innerHTML = '';
     const TITLE = 'Caution & warning · ship-wide annunciator';
-    const only = (text) => main.appendChild(G.stack(G.panel(TITLE, [G.row('System', text, null, { bold: 'body' })])));
+    const only = (text) => main.appendChild(G.stack(G.panel(TITLE, [G.row('System', text, null, { strong: 'attention', cell: 'body' })])));
     if (!CW) { only('Caution and warning system not installed.'); return; }
     const st = safe(() => CW.status(), null);
     if (!st || !st.alive) { only('C&W system not responding (no supply, battery exhausted).'); return; }
@@ -1903,7 +2279,7 @@ window.__halcyonFile = "87-ops-ui.js";
     const ackId = CW_ACK[t.id] || null;
     const ackRec = ackId ? OPS.consoles.controlRecord(ackId) : null;
     const head = [
-      G.row('Not acknowledged', String(unacked.length), null, { bold: unacked.length ? 'body' : null }),
+      G.row('Not acknowledged', String(unacked.length), null, { strong: unacked.length ? 'attention' : null, cell: 'body' }),
       G.row('Supply', 'supply ' + st.supply + ' · battery ' + Math.round(st.battery * 100) + ' %', null),
       G.row('Acknowledge', ackRec ? `acknowledge with the ${ackRec.label || ackId} button on this desk (${ackId}${ackRec.bindings.length ? ' · binding ' + ackRec.bindings.map((b) => b.entry || b.program).join(', ') : ' · no binding installed'})` : 'no acknowledge control fitted at this console', null),
     ];
@@ -1917,7 +2293,7 @@ window.__halcyonFile = "87-ops-ui.js";
     }
     if (!list.length) head.push(G.note('No alarm annunciated. Advisories are in Diagnostics.'));
     // Note: the lamp is the exempt annunciator colour (G20.1); state is the trail word, bold while not acknowledged.
-    const alarms = list.map((a) => G.row([el('span', { class: 'cwlamp l-' + a.cls + (a.acked ? '' : ' flash') }), CW_CLS[a.cls]], `${a.title} · ${a.where || 'location not reported'} · source ${a.src || 'not reported'} · since ${fmtT(a.t)}`, (a.acked ? 'acknowledged' + (a.ackBy ? ' · ' + termLabel(a.ackBy) : '') : 'Not acknowledged') + (a.cond ? '' : ' · condition cleared'), { item: 'cw:' + a.id, bold: a.acked ? null : 'trail' }));
+    const alarms = list.map((a) => G.row([el('span', { class: 'cwlamp l-' + a.cls + (a.acked ? '' : ' flash') }), CW_CLS[a.cls]], `${a.title} · ${a.where || 'location not reported'} · source ${a.src || 'not reported'} · since ${fmtT(a.t)}`, [a.acked ? 'acknowledged' + (a.ackBy ? ' · ' + termLabel(a.ackBy) : '') : G.strong('attention', 'Not acknowledged'), a.cond ? '' : ' · condition cleared'], { item: 'cw:' + a.id, on: S(t.id).cwFocus === a.id }));
     const hist = (safe(() => CW.history(30), []) || []).slice().reverse();
     main.appendChild(G.stack(
       G.panel(TITLE, [head, alarms.length ? G.list(alarms, { keep: 'cw-active', label: 'Active alarms' }) : null], { accent: unacked.length > 0 }),
@@ -1939,7 +2315,7 @@ window.__halcyonFile = "87-ops-ui.js";
     // Note: listed passes are numbered in order; the planner's window id (which skips infeasible passes) stays in the tooltip.
     const rows = ws.map((w, wi) => {
       const st = !w.feasible ? 'unreachable' : now < w.open ? 'forecast' : now <= w.close ? 'open' : 'closed';
-      return G.row('Pass ' + (wi + 1), `${w.endpoint || '—'} · opens ${fmtT(w.open)} · closes ${fmtT(w.close)}`, st + (st === 'forecast' ? ' · in ' + fmtDur(w.open - now) : st === 'open' ? ' · closes in ' + fmtDur(w.close - now) : ''), { item: 'cw:' + w.id, bold: st === 'open' || st === 'unreachable' ? 'trail' : null, tip: 'planner window ' + w.id });
+      return G.row('Pass ' + (wi + 1), `${w.endpoint || '—'} · opens ${fmtT(w.open)} · closes ${fmtT(w.close)}`, st + (st === 'forecast' ? ' · in ' + fmtDur(w.open - now) : st === 'open' ? ' · closes in ' + fmtDur(w.close - now) : ''), { item: 'cw:' + w.id, tip: 'planner window ' + w.id });
     });
     const fst = OPS.flight.state ? safe(() => OPS.flight.state(), null) : null;
     main.appendChild(G.stack(
@@ -1969,7 +2345,7 @@ window.__halcyonFile = "87-ops-ui.js";
         const tt = d.terminal || (d.terminals && d.terminals[0]);
         const mid = d.manual || d.ref || d.id;
         if (f && !(`${mid} ${d.title} ${d.kind || ''} ${termLabel(tt)}`.toLowerCase().includes(f))) continue;
-        lst.appendChild(G.row(mid, `${d.title || ''}${d.kind ? ' · ' + d.kind : ''} · held at ${tt ? termWhere(tt) : d.terminalLabel || d.location || '—'}`, d.rev ? 'rev ' + d.rev : null, { item: 'idx:' + mid, bold: 'lead' }));
+        lst.appendChild(G.row(mid, `${d.title || ''}${d.kind ? ' · ' + d.kind : ''} · held at ${tt ? termWhere(tt) : d.terminalLabel || d.location || '—'}`, d.rev ? 'rev ' + d.rev : null, { item: 'idx:' + mid }));
       }
     };
     q.addEventListener('input', () => { draw(); roveAll(); });
@@ -2035,6 +2411,7 @@ window.__halcyonFile = "87-ops-ui.js";
       out.textContent = log.join('\n');
       out.scrollTop = out.scrollHeight;
       deps.replaceChildren(...depsPanels(line));
+      relink(out); relink(deps);
     };
     inp.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); go(); return; }
@@ -2068,12 +2445,22 @@ window.__halcyonFile = "87-ops-ui.js";
   RENDER.inspect = (main, t, full) => {
     if (!full) return;
     main.innerHTML = '';
+    // Note: a followed equipment id (sel.lookup) is looked up once, as if typed.
+    const sel = S(t.id);
+    if (sel.lookup) {
+      const log = ui.termLog.get(t.id) || [], hist = ui.hist.get(t.id) || [];
+      ui.termLog.set(t.id, log); ui.hist.set(t.id, hist);
+      if (hist[hist.length - 1] !== sel.lookup) hist.push(sel.lookup);
+      log.push('? ' + sel.lookup, ...lookup(sel.lookup, t));
+      while (log.length > 400) log.shift();
+      sel.lookup = null;
+    }
     main.appendChild(lookupBlock(t));
   };
 
   // -- programs (Ops / Alt Ops): inspection only; each program shows how it is started
   // Note: installed source as a wrapping mono block of the grid kit (no sideways scroll), highlighted with the two styling tools.
-  function srcPre(text) { const p = OPS.grid.code(''); p.innerHTML = highlight(text || '', [], new Set()); return p; }
+  function srcPre(text) { const p = OPS.grid.code(''); p.setAttribute('data-noref', ''); p.innerHTML = highlight(text || '', [], new Set()); return p; }
   RENDER.programs = (main, t, full) => {
     if (!full && busy()) return;
     const P = prog(), G = OPS.grid;
@@ -2094,8 +2481,8 @@ window.__halcyonFile = "87-ops-ui.js";
       const K = OPS.consoles;
       const st = K.programStarts(g.id);
       const editAt = OPS.term.list('prog').filter((x) => (safe(() => P.list(x.id), []) || []).some((p) => p.id === g.id)).map((x) => x.label);
-      det.appendChild(G.panel('Program', [G.row('Program', g.name, g.kind || 'procedure', { bold: 'body' }),
-        G.row('Installed', 'r' + (g.active ? g.active.rev : '—') + ' on ' + (g.host || '—') + (g.active && g.active.appliedAt !== undefined && g.active.appliedAt !== null ? ' · since ' + fmtT(g.active.appliedAt) : ''), g.running ? 'Running' : '', { bold: g.running ? 'trail' : null }),
+      det.appendChild(G.panel('Program', [G.row('Program', g.name, g.kind || 'procedure'),
+        G.row('Installed', 'r' + (g.active ? g.active.rev : '—') + ' on ' + (g.host || '—') + (g.active && g.active.appliedAt !== undefined && g.active.appliedAt !== null ? ' · since ' + fmtT(g.active.appliedAt) : ''), g.running ? 'Running' : ''),
         ...(st.length ? st.map((x, i) => G.row(i ? '' : 'Started by', K.startText(x))) : [G.row('Started by', 'no binding or trigger installed')]),
         G.row('Edited at', editAt.join(' · ') || '—')], { cls: 'pg-rec' }));
       det.appendChild(G.panel('Installed source', srcPre(g.active ? g.active.text : ''), { cls: 'pg-src' }));
@@ -2113,11 +2500,15 @@ window.__halcyonFile = "87-ops-ui.js";
   function controlGroups(t) {
     const K = OPS.consoles, all = K.controls();
     const here = new Set((t.role === 'prog' && prog() ? safe(() => prog().list(t.id), []) || [] : []).map((p) => p.id + ':' + p.activeRev));
-    const sig = all.length + '|' + [...here].join(',');
+    // Note: G22.3: an unplaced or removed panel control leaves no entry, but only once placement has run (headless and early renders keep the registry).
+    const PC = OPS.panelControls;
+    const placedRun = !!(PC && PC.unplaced && PC.stations && (safe(() => PC.stations(), []) || []).some((x) => x.placed));
+    const sig = all.length + '|' + placedRun + '|' + [...here].join(',');
     const hit = ctlGroups.get(t.id);
     if (hit && hit.sig === sig) return hit;
     const held = [], beside = [], near = [], other = [];
     for (const c of all) {
+      if (placedRun && PC.unplaced(c.id)) continue;
       const h = K.controlHint(K.controlRecord(c.id), t.id);
       if (!h) continue;
       const d = OPS.controls && OPS.controls.get ? safe(() => OPS.controls.get(c.id), null) : null;
@@ -2163,7 +2554,7 @@ window.__halcyonFile = "87-ops-ui.js";
       const tl = (x) => (OPS.term.get(x) || {}).label || x;
       const stt = OPS.panelControls && OPS.panelControls.status ? safe(() => OPS.panelControls.status(rec.id), null) : null;
       const R = (lead, body, o) => G.row(lead, body, null, Object.assign({ wide: true }, o));
-      const rows = [R('Control', `${h.human} · ${rec.id}`, { bold: 'body' })];
+      const rows = [R('Control', `${h.human} · ${rec.id}`)];
       if (stt) rows.push(R('Status', stt.text, { fk: 'ctl-status' }));
       rows.push(R('Where', h.place + (h.area ? ' · ' + h.area : '')));
       if (!rec.bindings.length) rows.push(R('Starts', 'Nothing: no binding installed, operating it starts nothing.'));
@@ -2175,12 +2566,12 @@ window.__halcyonFile = "87-ops-ui.js";
       // Note: bindings and procedures open in this terminal's Programs view when it can edit them; the last run opens its trace.
       const here = new Set((safe(() => prog().list(t.id), []) || []).map((p) => p.id));
       const btns = [];
-      for (const b of rec.bindings) {
-        if (b.program && here.has(b.program)) btns.push(G.button('Edit control binding', () => { stashEditor(); Object.assign(S(t.id), { prog: b.program, node: 'binding', nodeSet: b.program, bind: null, pgctl: rec.id, diags: null, save: null }); switchView('editor'); }));
-        if (b.entry && here.has(b.entry)) btns.push(G.button('Inspect procedure', () => { stashEditor(); Object.assign(S(t.id), { prog: b.entry, node: 'procedure', nodeSet: b.entry, bind: b.program, pgctl: rec.id, diags: null, save: null }); switchView('editor'); }));
-      }
-      if (h.lastRun && (VIEWS[t.role] || []).some((v) => v[0] === 'runs')) btns.push(G.button('Open last trace', () => { S(t.id).run = h.lastRun; switchView('runs', { detail: true }); }, { act: 'ctl-trace' }));
-      if (stt && stt.state !== 'ready' && (VIEWS[t.role] || []).some((v) => v[0] === 'work')) btns.push(G.button('Open Work', () => { if (OPS.panelControls.acknowledgeView) safe(() => OPS.panelControls.acknowledgeView(rec.id)); switchView('work'); }));
+      // Note: E-047: bindings are read-only references here (edited on the Ops tablet at the control); procedures open read-write in Programs where this terminal lists them.
+      const T = OPS.tablet;
+      for (const b of rec.bindings) if (b.program && T && T.isBinding && safe(() => T.isBinding(b.program), false)) rows.push(bindingRow(b.program, b.rev));
+      for (const b of rec.bindings) if (b.entry && here.has(b.entry)) btns.push(G.button('Inspect procedure', () => drill('editor', { prog: b.entry, node: 'procedure', nodeSet: b.entry, bind: b.program, pgctl: rec.id, diags: null, save: null })));
+      if (h.lastRun && hasView(t, 'runs')) btns.push(G.button('Open last trace', () => drill('runs', { run: h.lastRun }, { detail: true }), { act: 'ctl-trace' }));
+      if (stt && stt.state !== 'ready' && hasView(t, 'work')) btns.push(G.button('Open Work', () => { if (OPS.panelControls.acknowledgeView) safe(() => OPS.panelControls.acknowledgeView(rec.id)); drill('work'); }));
       if (btns.length) rows.push(G.buttons(...btns));
       det.appendChild(G.panel(h.legend, rows, { keep: true, sec: 'ctl-record' }));
     } else det.appendChild(G.panel('Control', G.note('Select a control.'), { keep: true }));
@@ -2189,7 +2580,7 @@ window.__halcyonFile = "87-ops-ui.js";
     // Note: the rest of the registry stays a collapsed reference (G20.4).
     if (other.length) {
       const open = !!sel.cfold || !!f;
-      const head = G.row(null, `${open ? '▾' : '▸'} All other controls (${other.length})`, null, { item: 'ctl-fold', opens: true, bold: 'body', wide: true, onclick: () => { sel.cfold = !sel.cfold; redraw(); } });
+      const head = G.row(null, `${open ? '▾' : '▸'} All other controls (${other.length})`, null, { item: 'ctl-fold', opens: true, wide: true, onclick: () => { sel.cfold = !sel.cfold; redraw(); } });
       panels.push(G.panel('Reference', [head, open ? G.list(other.map(mk), { keep: 'ctl-other', tall: true, label: 'Other controls' }) : null]));
     }
     main.appendChild(G.stack(...panels));
@@ -2262,7 +2653,7 @@ window.__halcyonFile = "87-ops-ui.js";
   // Note: plain code editor: line gutter, highlight layer under a transparent textarea, annotated quantity fields laid over their tokens, live editor-supplied step numbers.
   function codeView(text, { readonly, onChange, badLines, fk }) {
     // Note: the editable draft pane is a CMD-mode stop of its own (Enter or E edits); the read-only pane scrolls with the arrows.
-    const wrap = el('div', { class: 'code' + (readonly ? ' ro' : ''), tabindex: readonly ? null : '0', 'data-pane': readonly ? null : '', 'data-region': readonly ? null : '', 'data-fk': readonly ? null : (fk || 'code') + '-pane', 'aria-label': readonly ? null : 'Draft · Enter or E to edit' });
+    const wrap = el('div', { class: 'code' + (readonly ? ' ro' : ''), 'data-noref': '', tabindex: readonly ? null : '0', 'data-pane': readonly ? null : '', 'data-region': readonly ? null : '', 'data-fk': readonly ? null : (fk || 'code') + '-pane', 'aria-label': readonly ? null : 'Draft · Enter or E to edit' });
     const gut = el('div', { class: 'gut' });
     const cw = el('div', { class: 'cw' });
     const pre = el('pre', { 'aria-hidden': 'true' });
@@ -2417,7 +2808,9 @@ window.__halcyonFile = "87-ops-ui.js";
     if (ed && ed.progId && ed.view && ed.view.ta) { if (ed.view.ta.value !== ed.base) ui.buffers.set(ed.progId, ed.view.ta.value); else ui.buffers.delete(ed.progId); }
   }
   // Note: the Programs view (searchable list, control/binding/procedure chain, exact Save feedback) lives in 87a-ops-progui.js; this hands it the console internals.
-  const progKit = () => ({ prog, lang, runs, S, ui, stashEditor, codeView, traceBlock, busy, unavailable, fmtDiag, switchView, roveAll, focusEl });
+  const progKit = () => ({ prog, lang, runs, S, ui, stashEditor, codeView, traceBlock, busy, unavailable, fmtDiag, switchView: drillView, roveAll, focusEl });
+  // Note: the console's pure helpers for hosts that mount the G2 editor elsewhere (the Ops tablet, 87e).
+  OPS.ui.editorKit = () => ({ codeView, traceBlock, fmtDiag, unavailable });
   RENDER.editor = (main, t, full) => {
     const U = OPS.progui && OPS.progui.ui;
     if (!U) { if (full) unavailable(main, 'programming view not loaded'); return; }
@@ -2445,8 +2838,9 @@ window.__halcyonFile = "87-ops-ui.js";
     for (const m of membersOf(d, ['obs', 'setting'])) {
       const { s } = readField(t.id, d, m.name);
       const q = s ? s.quality || 'good' : 'none';
-      const body = (s ? fmtVal(s.v) : '—') + (m.kind === 'setting' ? ' (setting)' : '') + (s ? ' · ' + (s.src || '—') + ' · ' + (q === 'good' ? 'good' : q) : ' · no sample');
-      out.push(G.row(m.name, body, s ? fmtAge(OPS.clock.t - s.t) : '—', { indent: indent || 1, bold: q === 'good' ? null : 'body' }));
+      const state = s ? q : 'no sample';
+      const body = [(s ? fmtVal(s.v) : '—') + (m.kind === 'setting' ? ' (setting)' : '') + (s ? ' · ' + (s.src || '—') : '') + ' · ', q === 'good' ? state : G.strong('attention', state)];
+      out.push(G.row(m.name, body, s ? fmtAge(OPS.clock.t - s.t) : '—', { indent: indent || 1 }));
     }
     return out;
   }
@@ -2481,6 +2875,10 @@ window.__halcyonFile = "87-ops-ui.js";
       groups.get(k).rows.push(r);
     }
     const out = [];
+    // Note: a followed equipment id (rdFocus, L3) opens its group and level band once and marks its row.
+    const focus = sel.rdFocus || null, force = !!focus && sel.rdFocusDone !== focus;
+    if (force) sel.rdFocusDone = focus;
+    const mark = (row, id) => { if (focus && id === focus) { row.classList.add('on'); row.setAttribute('data-autofocus', ''); } return row; };
     const deviceRow = (r, indent) => {
       const d = byId.get(r.id), e = OPS.equip.get(r.id), key = 'dev:' + r.id, isOpen = !!open[key];
       const label = (e && e.label && e.label !== r.id ? e.label + ' · ' : '') + r.id;
@@ -2488,12 +2886,13 @@ window.__halcyonFile = "87-ops-ui.js";
         const ps = OPS.deps.pseudo ? OPS.deps.pseudo(r.id) : null;
         const pr = G.row(ps ? ps.kind || 'relies on' : 'relies on', label + (r.scc ? ' · mutual' : ''), 'L' + r.level, { indent, muted: true, tip: 'Not read at this terminal' });
         pr.setAttribute('data-dep', r.id);
-        return [pr];
+        return [mark(pr, r.id)];
       }
       const canOpen = readable(d);
       const inline = canOpen && !isOpen ? inlineReadings(t, d) : '';
       const row = G.row(canOpen ? (isOpen ? '▾' : '▸') : '', label + (r.scc ? ' · mutual' : '') + (inline ? ' · ' + inline : ''), 'L' + r.level, { indent, item: key, opens: canOpen, onclick: canOpen ? toggle(key) : null });
       row.setAttribute('data-sec', r.id); row.setAttribute('data-dep', r.id);
+      mark(row, r.id);
       return [row, ...(isOpen ? readingRows(t, d, indent ? indent + 1 : 1) : [])];
     };
     for (const g of [...groups.values()].sort((a, b) => a.level - b.level)) {
@@ -2504,10 +2903,12 @@ window.__halcyonFile = "87-ops-ui.js";
     const items = [];
     for (const g of [...groups.values()]) g.first = M.rows.indexOf(g.rows[0]);
     for (const g of [...groups.values()].sort((a, b) => a.first - b.first)) {
-      if (g.rows.length <= 1) { items.push({ level: g.level, nodes: g.rows.flatMap((r) => deviceRow(r, 0)) }); continue; }
+      const hasFocus = !!focus && g.rows.some((r) => r.id === focus);
+      if (g.rows.length <= 1) { items.push({ level: g.level, focus: hasFocus, nodes: g.rows.flatMap((r) => deviceRow(r, 0)) }); continue; }
+      if (hasFocus && force) open['grp:' + g.k] = true;
       const gk = 'grp:' + g.k, isOpen = !!open[gk] || !!sel.rdAll;
       const names = g.rows.slice(0, 2).map((r) => (OPS.equip.get(r.id) || {}).label || r.id).join(', ');
-      items.push({ level: g.level, nodes: [G.row(isOpen ? '▾' : '▸', `${g.rows.length} ${g.scope ? 'devices' : 'not read here'} · ${g.sig.replace(/^extra:/, '').replace(/:-$/, '').replace(/:/, ' · ')} · ${names}…`, 'L' + g.level, { item: gk, opens: true, bold: 'body', onclick: toggle(gk) }), ...(isOpen ? g.rows.flatMap((r) => deviceRow(r, 1)) : [])] });
+      items.push({ level: g.level, focus: hasFocus, nodes: [G.row(isOpen ? '▾' : '▸', `${g.rows.length} ${g.scope ? 'devices' : 'not read here'} · ${g.sig.replace(/^extra:/, '').replace(/:-$/, '').replace(/:/, ' · ')} · ${names}…`, 'L' + g.level, { item: gk, opens: true, onclick: toggle(gk) }), ...(isOpen ? g.rows.flatMap((r) => deviceRow(r, 1)) : [])] });
     }
     // Note: a long hierarchy folds into contiguous level bands (order is untouched); the top band starts open so the first screen shows the dependents.
     const BAND = 8;
@@ -2519,8 +2920,9 @@ window.__halcyonFile = "87-ops-ui.js";
         if (cur && (cur.items.length < BAND || cur.last === it.level)) { cur.items.push(it); cur.last = it.level; } else bands.push({ first: it.level, last: it.level, items: [it] });
       }
       bands.forEach((bd, i) => {
+        if (force && bd.items.some((it) => it.focus)) open['band:' + bd.first] = true;
         const bk = 'band:' + bd.first, isOpen = open[bk] === undefined ? i === 0 : !!open[bk];
-        out.push(G.row(isOpen ? '▾' : '▸', `Levels L${bd.first}${bd.last !== bd.first ? '–L' + bd.last : ''} · ${bd.items.length} rows`, 'L' + bd.first, { item: bk, opens: true, bold: 'body', onclick: () => { open[bk] = !isOpen; redraw(); } }));
+        out.push(G.row(isOpen ? '▾' : '▸', `Levels L${bd.first}${bd.last !== bd.first ? '–L' + bd.last : ''} · ${bd.items.length} rows`, 'L' + bd.first, { item: bk, opens: true, onclick: () => { open[bk] = !isOpen; redraw(); } }));
         if (isOpen) for (const it of bd.items) out.push(...it.nodes);
       });
     }
@@ -2533,10 +2935,10 @@ window.__halcyonFile = "87-ops-ui.js";
     const opsL = OPS.op.list((o) => M.scope.has(o.device)).slice(-40).reverse();
     if (opsL.length) {
       const hOpen = !!sel.rdHist;
-      const head = G.row(hOpen ? '▾' : '▸', `Command history (${opsL.length})`, null, { item: 'rd-hist', opens: true, bold: 'body', wide: true, onclick: () => { sel.rdHist = !sel.rdHist; redraw(); } });
+      const head = G.row(hOpen ? '▾' : '▸', `Command history (${opsL.length})`, null, { item: 'rd-hist', opens: true, wide: true, onclick: () => { sel.rdHist = !sel.rdHist; redraw(); } });
       const rows = hOpen ? opsL.map((o) => {
         const og = o.origin || {};
-        return G.row(fmtT(o.updated), `${o.id} ${o.kind} · ${o.device}.${o.member}${[og.program ? og.program + ' r' + og.rev : null, og.run, og.terminal ? termLabel(og.terminal) : null].filter(Boolean).length ? ' · ' + [og.program ? og.program + ' r' + og.rev : null, og.run, og.terminal ? termLabel(og.terminal) : null].filter(Boolean).join(' · ') : ''}`, o.status + (o.error ? ' · ' + o.error.code : '') + (Number.isFinite(o.progress) ? ' · ' + Math.round(o.progress * 100) + ' %' : ''), { bold: OPS.op.failed(o) ? 'trail' : null });
+        return G.row(fmtT(o.updated), `${o.id} ${o.kind} · ${o.device}.${o.member}${[og.program ? og.program + ' r' + og.rev : null, og.run, og.terminal ? termLabel(og.terminal) : null].filter(Boolean).length ? ' · ' + [og.program ? og.program + ' r' + og.rev : null, og.run, og.terminal ? termLabel(og.terminal) : null].filter(Boolean).join(' · ') : ''}`, [...statusNodes(o.status, OPS.op.failed(o)), (o.error ? ' · ' + o.error.code : '') + (Number.isFinite(o.progress) ? ' · ' + Math.round(o.progress * 100) + NB + '%' : '')]);
       }) : [];
       panels.push(G.panel('Command history', [head, ...rows]));
     }
@@ -2558,7 +2960,7 @@ window.__halcyonFile = "87-ops-ui.js";
     for (const f of P.fields) {
       if (!OPS.memberOf(dev.id, f) && !(dev.impl && dev.impl.read && safe(() => dev.impl.read(f, { terminal: t.id, local: true }), null))) continue;
       const { s } = readField(t.id, dev, f);
-      readings.push(G.row(f, s ? `${fmtVal(s.v)} · ${s.src || '—'} · sampled ${fmtT(s.t)}` : '—', s ? fmtAge(OPS.age(s)) + ' · ' + s.quality : 'none', { bold: s && s.quality === 'good' ? null : 'trail' }));
+      readings.push(G.row(f, s ? `${fmtVal(s.v)} · ${s.src || '—'} · sampled ${fmtT(s.t)}` : '—', s ? fmtAge(OPS.age(s)) + ' · ' + s.quality : 'none', { strong: s && s.quality === 'good' ? null : 'attention', cell: 'trail' }));
     }
     const K = OPS.consoles;
     const ctl = [];
@@ -2577,16 +2979,16 @@ window.__halcyonFile = "87-ops-ui.js";
         // Note: a rotary selector with labelled detents; turning to another detent fires SELECTED(value); the current detent is the pressed (bold, accent-outlined) button.
         const pos = rec ? rec.position : null;
         const det = (rec && OPS.controls.get(cid) && OPS.controls.get(cid).values) || [];
-        ctl.push(G.row(label, G.buttons(...det.map((v) => el('button', { class: 'b' + (v === pos ? ' pri' : ''), 'data-ctl': member + ':' + v, 'aria-pressed': v === pos ? 'true' : 'false', onclick: () => { sel.msg = said(K.panelPress(t.id, member, v)); RENDER.panel(main, t, true); } }, v))), pos === null || pos === undefined ? null : 'at ' + pos, { bold: 'trail' }));
+        ctl.push(G.row(label, G.buttons(...det.map((v) => el('button', { class: 'b' + (v === pos ? ' pri' : ''), 'data-ctl': member + ':' + v, 'aria-pressed': v === pos ? 'true' : 'false', onclick: () => { sel.msg = said(K.panelPress(t.id, member, v)); RENDER.panel(main, t, true); } }, v))), pos === null || pos === undefined ? null : 'at ' + pos));
         ctl.push(G.row('', info, null, { muted: 'body' }));
       }
     }
     if (!ctl.length) ctl.push(G.note('No local controls fitted on this panel. Commands reach this unit only through its controller programs.'));
-    if (sel.msg) ctl.push(G.row('Result', sel.msg, null, { bold: 'body' }));
+    if (sel.msg) ctl.push(G.row('Result', sel.msg, null));
     const opsL = OPS.op.list((o) => o.device === dev.id).slice(-12).reverse();
-    const opRows = opsL.map((o) => { const og = o.origin || {}; return G.row(fmtT(o.updated), `${o.id} · ${o.member} · ${og.local ? 'local panel' : [og.program ? og.program + ' r' + og.rev : null, og.run, og.terminal ? termLabel(og.terminal) : null].filter(Boolean).join(' · ') || '—'}`, o.status + (o.error ? ' · ' + o.error.code : ''), { bold: OPS.op.failed(o) ? 'trail' : null }); });
+    const opRows = opsL.map((o) => { const og = o.origin || {}; return G.row(fmtT(o.updated), `${o.id} · ${o.member} · ${og.local ? 'local panel' : [og.program ? og.program + ' r' + og.rev : null, og.run, og.terminal ? termLabel(og.terminal) : null].filter(Boolean).join(' · ') || '—'}`, [...statusNodes(o.status, OPS.op.failed(o)), o.error ? ' · ' + o.error.code : '']); });
     main.appendChild(G.stack(
-      G.panel(TITLE, [G.row('Unit', el('b', null, dev.label || dev.id), null), G.row('Id', dev.id + (ifs ? ' · ' + ifs : ''), null), G.note('Local instruments over the panel\'s own wiring; no network path is used. ' + (P.supply === 'mech' ? 'Mechanical position indicator and handle; works without supply.' : 'Panel is fed from the device supply.'))]),
+      G.panel(TITLE, [G.row('Unit', dev.label || dev.id, null), G.row('Id', dev.id + (ifs ? ' · ' + ifs : ''), null), G.note('Local instruments over the panel\'s own wiring; no network path is used. ' + (P.supply === 'mech' ? 'Mechanical position indicator and handle; works without supply.' : 'Panel is fed from the device supply.'))]),
       G.panel('Readings', readings),
       G.panel('Controls fitted · each contact fires its event; installed bindings decide what happens', ctl, { region: true }),
       G.panel('Operations on this unit · all origins', opRows)));
@@ -2660,7 +3062,7 @@ window.__halcyonFile = "87-ops-ui.js";
       const rs = docSearch(t.id, q.value);
       if (!q.value.trim()) { lst.appendChild(G.note('Enter a reference.')); body.innerHTML = ''; return; }
       if (!rs.length) { lst.appendChild(G.note('Nothing held at this terminal matches. The shared index at Operations lists every manual and its terminal.')); body.innerHTML = ''; return; }
-      for (const r of rs) lst.appendChild(G.row(KIND_LABEL[r.kind], [el('b', null, r.id), r.title ? ' · ' + r.title : '', r.matched.length ? ' · matched ' : '', r.matched.length ? el('b', null, r.matched.join(' · ')) : ''], null, { item: r.key, opens: true, onclick: () => open(r) }));
+      for (const r of rs) lst.appendChild(G.row(KIND_LABEL[r.kind], [r.id, r.title ? ' · ' + r.title : '', r.matched.length ? ' · matched ' : '', r.matched.length ? OPS.grid.strong('match', r.matched.join(' · ')) : ''], null, { item: r.key, opens: true, onclick: () => open(r) }));
       open(rs.find((r) => r.key === sel.open) || rs[0]);
     };
     q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(q._t); run(); } });
@@ -2678,7 +3080,7 @@ window.__halcyonFile = "87-ops-ui.js";
     if (!man.length) { unavailable(main, 'No manuals held here.'); return; }
     const body = el('div', { class: 'og-stack', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': 'man-detail', 'aria-label': 'Manual' });
     if (!sel.man || !man.some((d) => d.id === sel.man)) sel.man = man[0].id;
-    const lst = G.list(man.map((d) => G.row('rev ' + d.rev, [el('b', null, d.ref || d.id), ' · ' + d.title], null, { item: 'man:' + d.id, on: d.id === sel.man, opens: true, onclick: () => { sel.man = d.id; show(); } })), { keep: 'man-list', label: 'Manuals' });
+    const lst = G.list(man.map((d) => G.row('rev ' + d.rev, [d.ref || d.id, ' · ' + d.title], null, { item: 'man:' + d.id, on: d.id === sel.man, opens: true, onclick: () => { sel.man = d.id; show(); } })), { keep: 'man-list', label: 'Manuals' });
     const show = () => { body.innerHTML = ''; body.appendChild(renderManual(man.find((d) => d.id === sel.man))); body.scrollTop = 0; for (const c of lst.children) c.classList.toggle('on', c.dataset.k === 'man:' + sel.man); roveAll(); };
     body.appendChild(renderManual(man.find((d) => d.id === sel.man)));
     main.appendChild(G.stack(G.panel('Manuals held here', [lst]), body));
@@ -2724,7 +3126,7 @@ window.__halcyonFile = "87-ops-ui.js";
       for (const g of errorGroups(shown)) {
         const gOpen = sel.eg[g.key] === undefined ? filtered : sel.eg[g.key];
         // Note: no lead: the owner key is a chapter id, not a word for the player (RC17-ui-4).
-        const head = G.row('', g.label, g.codes.length + (g.codes.length === 1 ? ' entry' : ' entries'), { item: 'errg:' + g.key, bold: 'body', onclick: () => keepFocus(() => { sel.eg[g.key] = !gOpen; draw(); }) });
+        const head = G.row('', g.label, g.codes.length + (g.codes.length === 1 ? ' entry' : ' entries'), { item: 'errg:' + g.key, onclick: () => keepFocus(() => { sel.eg[g.key] = !gOpen; draw(); }) });
         head.setAttribute('data-group', g.key);
         head.setAttribute('aria-expanded', gOpen ? 'true' : 'false');
         const rows = [head];
@@ -2775,9 +3177,10 @@ window.__halcyonFile = "87-ops-ui.js";
       for (const [k, v] of [['Item', it.name || '—'], ['Model', it.model || '—'], ['Category', it.category || '—'], ['Declared types', (it.types || []).join(', ') || '—'], ['Specification', spec], ['Compatibility', it.compatibility ? [it.compatibility.class ? 'class ' + it.compatibility.class : null, it.compatibility.connector ? 'connector ' + it.compatibility.connector : null, it.compatibility.for ? 'for ' + it.compatibility.for : null].filter(Boolean).join(' · ') || '—' : '—'], ['Recorded quantity', fmtVal(it.qty) + ' (record, not a fresh count)'], ['Locker', it.lockerLabel ? it.lockerLabel + (it.store ? ' · ' + it.store : '') : loc], ['Consulted at', it.consult ? it.consult.label : '—'], ['Reservation', res], ['Last test (record)', it.lastTest ? [it.lastTest.result, it.lastTest.when, it.lastTest.source].filter(Boolean).join(' · ') : 'none recorded'], ['Last count (record)', it.lastCount ? [it.lastCount.result, it.lastCount.when, it.lastCount.source].filter(Boolean).join(' · ') : 'none recorded']]) rows.push(...kv(k, v));
       rows.push(G.note('Inventory record. A recorded test is not a present observation; viewing this record reserves nothing and starts no retrieval.'));
       // Note: H4a: a failed retrieval shows what was requested and the count corrected by that observation, and nothing before it.
-      const fails = (Array.isArray(it.retrievalFailures) ? it.retrievalFailures : []).map((f) => G.row(f.when, `E-STO-0303 · requested ${f.requested} · found none at recorded location · record corrected ${f.recordedBefore} to ${f.correctedTo}`, f.job || f.op, { bold: 'body' }));
+      const fails = (Array.isArray(it.retrievalFailures) ? it.retrievalFailures : []).map((f) => G.row(f.when, `E-STO-0303 · requested ${f.requested} · found none at recorded location · record corrected ${f.recordedBefore} to ${f.correctedTo}`, f.job || f.op));
       const ch = (it.condition || []).slice().sort((a, b) => (b.t || 0) - (a.t || 0)).map((c) => G.row(fmtT(c.t) + (Number.isFinite(c.t) ? ' (' + fmtAge(OPS.clock.t - c.t) + ' ago)' : ''), fmtVal(c.result) + (c.note ? ' · ' + c.note : ''), c.source || null));
       body.appendChild(G.stack(G.panel(it.id, rows), G.panel('Failed retrieval', fails, { accent: fails.length > 0 }), G.panel('Condition and test history', ch), accessCard(t, it)));
+      relink(lst); relink(body);
     };
     const run = () => {
       sel.q = q.value;
@@ -2785,7 +3188,7 @@ window.__halcyonFile = "87-ops-ui.js";
       const rs = safe(() => St.search(q.value.trim()), []) || [];
       if (!rs.length) { lst.appendChild(G.note('No matching stock records.')); body.innerHTML = ''; return; }
       for (const r of rs.slice(0, 120)) {
-        const row = G.row(r.qty !== undefined ? 'qty ' + fmtVal(r.qty) : '', [el('b', null, r.id), ' · ' + [r.name, r.model].filter(Boolean).join(' · ')], r.category || null, { item: 'stock:' + r.id, opens: true, onclick: () => open(r.id) });
+        const row = G.row(r.qty !== undefined ? 'qty ' + fmtVal(r.qty) : '', [r.id, ' · ' + [r.name, r.model].filter(Boolean).join(' · ')], r.category || null, { item: 'stock:' + r.id, opens: true, onclick: () => open(r.id) });
         row.setAttribute('data-id', r.id);
         lst.appendChild(row);
       }
@@ -2835,7 +3238,7 @@ window.__halcyonFile = "87-ops-ui.js";
     const rows = [G.note('Separate from the inventory entry above. Readings along the robot retrieval route from the Fabrication Hall robot bay, as observed from this console now.')];
     // Note: the route reads top to bottom, one node per row, from the stock location to the robot bay.
     path.forEach((id, i) => rows.push(G.row(i ? '' : 'Route', N(id), i === 0 ? 'location' : i === path.length - 1 ? 'robot bay' : 'step ' + i)));
-    const row = (what, field, s, note) => rows.push(G.row(what, `${field}: ${s ? fmtVal(s.v) : note || '—'}${s ? ' · ' + (s.src || 'source not reported') + ' · ' + fmtT(s.t) + ' (' + fmtAge(OPS.age(s)) + ')' : ''}`, s ? s.quality : 'none', { bold: s && s.quality === 'good' ? null : 'trail' }));
+    const row = (what, field, s, note) => rows.push(G.row(what, `${field}: ${s ? fmtVal(s.v) : note || '—'}${s ? ' · ' + (s.src || 'source not reported') + ' · ' + fmtT(s.t) + ' (' + fmtAge(OPS.age(s)) + ')' : ''}`, s ? s.quality : 'none', { strong: s && s.quality === 'good' ? null : 'attention', cell: 'trail' }));
     const readDev = (what, id, fields) => {
       const dev = OPS.equip.get(id);
       if (!dev) { row(what, id, null, 'not registered'); return; }
@@ -2879,50 +3282,85 @@ window.__halcyonFile = "87-ops-ui.js";
     }
     return out;
   }
-  const NOTICE_CATS = new Set(['notice', 'schedule', 'roster', 'message', 'log']);
-  function recordsView(main, t, notices) {
+  // Note: G21.7: one category map splits the record set into a Records side and a Notices side; a terminal's list tab prints exactly one side.
+  const NOTICE_SIDE = { cats: new Set(['notice', 'schedule', 'roster']), types: /^(NOTICE|SCHEDULE|ROSTER)$/ };
+  const isNoticeRecord = (r) => NOTICE_SIDE.cats.has(r.category) || NOTICE_SIDE.types.test(String(r.type || ''));
+  const RECORD_SIDES = { records: (r) => !isNoticeRecord(r), notices: isNoticeRecord, all: () => true };
+  // Note: a terminal with a Notices tab keeps notices out of its Records tab; a terminal with one list tab (ops, stores) prints the whole set.
+  const recordSide = (t, view) => (view === 'notices' ? 'notices' : hasView(t, 'notices') ? 'records' : 'all');
+  const FORCE_S = 14 * 86400;
+  // Note: assumption, no record carries a validity date, so a notice stays in force 14 days after posting unless it names validUntil or supersededBy; schedules and rosters are standing.
+  const inForce = (r, now, at) => !r.supersededBy && (Number.isFinite(r.validUntil) ? r.validUntil >= now : (r.category === 'notice' || /^NOTICE$/.test(String(r.type))) ? now - at <= FORCE_S : true);
+  // Note: arrival = when the first live copy was stored here; a seeded record falls back to its recorded time.
+  const arrivalT = (r) => { const ts = (r.copies || []).map((c) => c.t).filter(Number.isFinite); return ts.length ? Math.min(...ts) : (r.provenance || {}).t; };
+  // Note: only a record that arrived during the run can be unread; the seeded archive is not news. Opening it in this console marks it read (persisted with the ui part).
+  const readKey = (tid, id) => tid + '|' + id;
+  const isUnread = (tid, r) => Number.isFinite(arrivalT(r)) && arrivalT(r) >= 0 && !ui.read.has(readKey(tid, r.id));
+  function recordsView(main, t, view) {
     const sel = S(t.id), G = OPS.grid;
-    const key = notices ? 'recN' : 'rec';
+    const side = recordSide(t, view);
+    const key = view === 'notices' ? 'recN' : 'rec';
     main.innerHTML = '';
-    const q = el('input', { type: 'text', placeholder: 'filter', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'aria-label': 'Filter records' });
+    const q = el('input', { type: 'text', placeholder: 'filter', autocomplete: 'off', 'data-slash': '', 'data-results': '', 'aria-label': side === 'notices' ? 'Filter notices' : 'Filter records' });
     q.value = sel[key + 'q'] || '';
-    const lst = G.list([], { keep: key + '-list', label: 'Records', tall: true });
+    const lst = G.list([], { keep: key + '-list', label: side === 'notices' ? 'Notices and schedules' : 'Records', tall: true });
     const body = el('div', { class: 'og-stack', tabindex: '0', 'data-detail': '', 'data-scroll': '', 'data-region': '', 'data-k': key + '-detail', 'aria-label': 'Record' });
-    const all = recordsAt(t.id, (r) => r.category !== 'config' && !/_CFG$/.test(r.type) && (!notices || NOTICE_CATS.has(r.category) || /NOTICE|SCHEDULE/.test(r.type))).sort((a, b) => ((b.r.provenance || {}).t || 0) - ((a.r.provenance || {}).t || 0));
+    const all = recordsAt(t.id, (r) => r.category !== 'config' && !/_CFG$/.test(r.type) && RECORD_SIDES[side](r)).sort((a, b) => (arrivalT(b.r) || 0) - (arrivalT(a.r) || 0) || String(a.r.id).localeCompare(String(b.r.id)));
+    const item = (x) => {
+      const r = x.r, at = arrivalT(r), cat = r.category || r.type;
+      const trail = !x.ok ? [cat + ' · ', G.strong('attention', 'unavailable')] : side !== 'notices' && isUnread(t.id, r) ? [G.strong('attention', 'unread'), ' · ' + cat] : cat;
+      return G.row(fmtT(at), r.title || r.id, trail, { item: key + ':' + r.id, on: sel[key] === r.id, opens: true, onclick: () => keepFocus(() => { sel[key] = r.id; ui.read.add(readKey(t.id, r.id)); draw(); }) });
+    };
     const draw = () => {
       sel[key + 'q'] = q.value;
       lst.innerHTML = '';
       const f = q.value.trim().toLowerCase();
       const vis = all.filter((x) => !f || `${x.r.id} ${x.r.type} ${x.r.title} ${x.r.category || ''} ${x.r.location || ''}`.toLowerCase().includes(f));
-      if (!vis.length) { lst.appendChild(G.note('No records available through this console.')); body.innerHTML = ''; return; }
-      for (const x of vis) lst.appendChild(G.row(fmtT((x.r.provenance || {}).t), x.r.title || x.r.id, (x.r.category || x.r.type) + (x.ok ? '' : ' · unavailable'), { item: key + ':' + x.r.id, on: sel[key] === x.r.id, opens: true, bold: x.ok ? null : 'trail', onclick: () => keepFocus(() => { sel[key] = x.r.id; draw(); }) }));
+      if (!vis.length) { lst.appendChild(G.note(side === 'notices' ? 'No notices or schedules available through this console.' : 'No records available through this console.')); body.innerHTML = ''; return; }
+      if (side === 'notices') {
+        // Note: the board: In force first, Earlier below; a group without entries prints no heading.
+        const now = OPS.clock.t;
+        for (const [name, want] of [['In force', true], ['Earlier', false]]) {
+          const grp = vis.filter((x) => inForce(x.r, now, arrivalT(x.r)) === want);
+          if (!grp.length) continue;
+          lst.appendChild(G.sub(name));
+          for (const x of grp) lst.appendChild(item(x));
+        }
+      } else for (const x of vis) lst.appendChild(item(x));
       const cur = vis.find((x) => x.r.id === sel[key]) || vis[0];
       sel[key] = cur.r.id;
-      for (const c of lst.children) c.classList.toggle('on', c.dataset.k === key + ':' + cur.r.id);
+      for (const c of lst.children) if (c.dataset && c.dataset.k) c.classList.toggle('on', c.dataset.k === key + ':' + cur.r.id);
       body.innerHTML = '';
       const r = cur.r, pv = r.provenance || {};
       const rows = [];
       for (const [k, v] of [['Record', r.id + ' · ' + r.type], ['Category', (r.category || '—') + (r.evidence ? ' · evidence' : '')], ['Location', r.location || '—'], ['Source', pv.source || '—'], ['Recorded', fmtT(pv.t) + (Number.isFinite(pv.t) ? ' (' + fmtAge(OPS.clock.t - pv.t) + ' ago)' : '')], ['Note', pv.note || '—']]) rows.push(G.row(k, v, null));
-      if (cur.copies.length) cur.copies.forEach((c, i) => rows.push(G.row(i ? '' : 'Copies', c.store, cur.live.includes(c) ? 'read' : 'no response', { bold: cur.live.includes(c) ? null : 'trail' })));
+      if (cur.copies.length) cur.copies.forEach((c, i) => rows.push(G.row(i ? '' : 'Copies', c.store, cur.live.includes(c) ? 'read' : 'no response', { strong: cur.live.includes(c) ? null : 'attention', cell: 'trail' })));
       else rows.push(G.row('Copies', 'local', null));
-      rows.push(cur.ok ? G.code(recText(r)) : G.row('Contents', 'No surviving copy reachable from this console · contents unavailable', null, { bold: 'body' }));
+      rows.push(cur.ok ? G.code(recText(r)) : G.row('Contents', 'No surviving copy reachable from this console · contents unavailable', null));
       body.appendChild(G.panel(r.title || r.id, rows));
+      relink(lst); relink(body);
     };
     q.addEventListener('input', () => { draw(); roveAll(); });
     const bar = G.row('Filter', q, null);
     bar.setAttribute('data-region', '');
-    main.appendChild(G.stack(G.panel(notices ? 'Notices, schedules and messages as configured' : 'Station records · through reachable record stores, with provenance', [bar, lst]), body));
+    const title = side === 'notices' ? 'Notices and schedules · in force and earlier' : t.role === 'stores' ? 'Store records · held at this store' : side === 'records' ? 'Records · newest arrival first, with provenance' : 'Station records · through reachable record stores, with provenance';
+    main.appendChild(G.stack(G.panel(title, [bar, lst]), body));
     draw();
   }
-  RENDER.records = (main, t, full) => { if (full) recordsView(main, t, false); };
-  RENDER.notices = (main, t, full) => { if (full) recordsView(main, t, true); };
+  RENDER.records = (main, t, full) => { if (full) recordsView(main, t, 'records'); };
+  RENDER.notices = (main, t, full) => { if (full) recordsView(main, t, 'notices'); };
 
   // Note: every view render (click, key or the 1 s live refresh) keeps keyboard focus, caret and list scroll on the same control.
+  // Note: documentation views keep their own manual references (refNodes); every other view prints ids as refs (C-011 AC-nav-1).
+  const DOC_VIEWS = new Set(['search', 'manuals', 'errors', 'docindex']);
   for (const k of Object.keys(RENDER)) {
     const f = RENDER[k];
     RENDER[k] = (main, t, full) => {
       const st = ui.open && ui.root ? snapFocus() : null;
-      f(main, t, full);
+      const G = gridHost();
+      if (!G || DOC_VIEWS.has(k)) (G ? G.noRefs : (x) => x())(() => f(main, t, full));
+      else { f(main, t, full); G.linkify(main); }
+      if (G && G.polish) G.polish(main);
       if (ui.open) decorateKeys();
       if (st && ui.open) restoreFocus(st);
       if (ui.open) drawSoftKeys();
@@ -3285,14 +3723,7 @@ window.__halcyonFile = "87-ops-ui.js";
         // Note: fallback until 07-input ignores the pointer-lock loss caused by opening a console.
         if (e && e.paused && ui.open && performance.now() - ui.openedAt < 800 && !H.app.consolePauseGuard) H.app.setPaused(false);
       });
-      OPS.persist.register('ui', {
-        save: () => ({ buffers: Object.fromEntries(ui.buffers), views: Object.fromEntries(Object.entries(ui.sel).filter(([, v]) => v && v.view).map(([k, v]) => [k, v.view])) }),
-        load(d) {
-          ui.buffers = new Map(Object.entries((d && d.buffers) || {}));
-          // Note: the last view of each terminal survives save and reload.
-          for (const [k, v] of Object.entries((d && d.views) || {})) (ui.sel[k] || (ui.sel[k] = {})).view = v;
-        },
-      });
+      OPS.persist.register('ui', UI_PART);
     },
     update() {
       if (screensPending.length) flushScreens(false);

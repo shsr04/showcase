@@ -18,8 +18,8 @@ window.__halcyonFile = "87d-ops-docview.js";
       // Note: G20 grid pieces built with ctx.el (the docs check renders with a minimal fake DOM); class names match OPS.grid in 87c.
       // Note: same cell rule as OPS.grid: a blank cell has no child (its grid column collapses) and an identifier token gets the 'id' class.
       const cell = (c, v) => (v === null || v === undefined || v === false || (typeof v === 'string' && !v.trim()) ? el('div', { class: c }) : el('div', { class: c + (OPS.grid && OPS.grid.idClass ? OPS.grid.idClass(v) : '') }, OPS.grid && OPS.grid.idKids && OPS.grid.idClass(v) ? OPS.grid.idKids(v, el) : v));
-      const row = (lead, body, trail, o) => el('div', { class: 'og-row' + (o && o.cls ? ' ' + o.cls : '') + (o && o.bold ? ' bold' : '') }, cell('lead', lead), cell('body', body), cell('trail', trail));
-      const note = (text, o) => el('div', { class: 'og-row full muted' + (o && o.bold ? ' bold' : '') + (o && o.cls ? ' ' + o.cls : '') }, text);
+      const row = (lead, body, trail, o) => el('div', { class: 'og-row' + (o && o.cls ? ' ' + o.cls : '') }, cell('lead', lead), cell('body', body), cell('trail', trail));
+      const note = (text, o) => el('div', { class: 'og-row full muted' + (o && o.cls ? ' ' + o.cls : '') }, text);
       const page = (cls, attrs) => el('section', Object.assign({ class: 'og-pn doc-page' + (cls ? ' ' + cls : '') }, attrs || {}));
 
       // ---------------------------------------------------------- typed catalogue pieces
@@ -100,7 +100,7 @@ window.__halcyonFile = "87d-ops-docview.js";
         }
         // Note: groups read top to bottom as rows: lead = group label (first node only), body = node label and note, trail = node id.
         const groups = el('div', { class: 'fig-rows' });
-        for (const g of b.groups || []) (g.nodes && g.nodes.length ? g.nodes : [{}]).forEach((n, i) => groups.appendChild(row(i ? '' : g.label, n.label || n.id ? [el('strong', null, n.label || n.id), n.note ? ' · ' : null, n.note ? txt(n.note) : null] : '', n.id && n.label ? n.id : '', { cls: 'fig-node' })));
+        for (const g of b.groups || []) (g.nodes && g.nodes.length ? g.nodes : [{}]).forEach((n, i) => groups.appendChild(row(i ? '' : g.label, n.label || n.id ? [n.label || n.id, n.note ? ' · ' : null, n.note ? txt(n.note) : null] : '', n.id && n.label ? n.id : '', { cls: 'fig-node' })));
         fig.appendChild(groups);
         if (b.links && b.links.length) fig.appendChild(table({ columns: ['From', 'Via', 'To'], rows: b.links.map((l) => [l.from, l.via, l.to]) }));
         if (b.note) fig.appendChild(el('div', { class: 'body meta' }, txt(b.note)));
@@ -119,7 +119,7 @@ window.__halcyonFile = "87d-ops-docview.js";
         const params = Object.entries(m.params || {});
         if (params.length) mx.appendChild(table({ columns: ['Parameter', 'Type / unit', 'Meaning', 'Default / limits'], rows: params.map(([n, p]) => [n, typeText(p), one(p.doc) || '—', limitsText(p)]) }));
         const done = one(m.completion) || Object.entries(m.flags || {}).map(([k, v]) => k + ': ' + one(v)).join('; ');
-        if (m.result || done) mx.appendChild(el('div', { class: 'body' }, el('strong', null, 'Returns '), txt((m.result || 'operation handle') + (done ? ' · ' + done : ''))));
+        if (m.result || done) mx.appendChild(el('div', { class: 'body' }, 'Returns ', txt((m.result || 'operation handle') + (done ? ' · ' + done : ''))));
         if (m.errors && m.errors.length) mx.appendChild(errorLinks(m.errors));
         if (m.refs && m.refs.length) mx.appendChild(el('div', { class: 'body meta' }, txt(m.refs.join(' · '))));
         return mx;
@@ -248,7 +248,7 @@ window.__halcyonFile = "87d-ops-docview.js";
         const box = page();
         box.appendChild(el('h1', null, d.title || d.id));
         box.appendChild(note(`${d.ref || d.id} · revision ${d.rev}${d.kind ? ' · ' + d.kind : ''}${via ? ' · includes ' + via : ''}`));
-        if (!OPS.docs.readable(d)) { box.appendChild(note(`Manual store ${d.store} not responding · contents unreadable`, { bold: true })); return box; }
+        if (!OPS.docs.readable(d)) { box.appendChild(note(`Manual store ${d.store} not responding · contents unreadable`)); return box; }
         const cv = d.covers || {};
         const cl = [cv.equipment && cv.equipment.length ? 'Equipment ' + cv.equipment.join(', ') : null].filter(Boolean);
         if (cl.length) box.appendChild(note(cl.join(' · ')));

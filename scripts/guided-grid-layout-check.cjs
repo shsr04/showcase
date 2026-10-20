@@ -17,6 +17,7 @@ const CHAR_PX = 11.2;
 const GAP = 16;
 const TERM_W = 640;   // Note: content width of a console main column at 960x540 (viewport minus nav and paddings).
 const TABLET_W = 450; // Note: list row width inside the 520 px tablet (panel padding, borders, scrollbar taken off).
+const TABLET_WIDE_W = 880; // Note: row width inside the wide tablet at 960x540 (min(960px, 96vw) = 922 px less padding, panel and scrollbar).
 const MIN_BODY = { term: 220, tablet: 220 };
 
 // Note: MUTANTS = [file, from, to]; `from` must occur exactly once so a refactor cannot silently disarm a mutant.
@@ -29,7 +30,7 @@ const MUTANTS = {
   'hyphen-break': ['87c-ops-grid.js', '.og-row .id { word-break: normal; overflow-wrap: break-word; }', '.og-row .id { word-break: break-all; }'],
   'table-anywhere': ['87-ops-ui.js', '#ops-ws .doc-surface .doc-table td { line-height: var(--lh); padding: 4px 12px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }', '#ops-ws .doc-surface .doc-table td { line-height: var(--lh); padding: 4px 12px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }'],
   'legend-arrow': ['87c-ops-grid.js', "/^\\s*[→←↑↓⇒]/.test(x) ? ' ' : sep", 'sep'],
-  'tablet-lead': ['87e-ops-tablet-ui.js', "G.row('', [above(it.g.room), el('b', null, it.g.label)]", "G.row(it.g.room || 'Room', [el('b', null, it.g.label)]"],
+  'tablet-lead': ['87e-ops-tablet-ui.js', "G.row('', [above(it.g.room), it.g.label]", "G.row(it.g.room || 'Room', [it.g.label]"],
   'tablet-plural': ['87e-ops-tablet-ui.js', "G.plural(it.g.rows.length, 'control')", "it.g.rows.length + ' controls'"],
 };
 if (process.argv.includes('--list-mutants')) { console.log(Object.keys(MUTANTS).join('\n')); process.exit(0); }
@@ -60,12 +61,16 @@ const cls = (e) => String(e.className || '').split(/\s+/).filter(Boolean);
 const emptyEl = (e) => !e.children.length && !String(e.textContent || '').length;
 const blankEl = (e) => !e.children.length && !String(e.textContent || '').trim();
 const isInside = (e, id) => { for (let n = e; n; n = n.parentNode) if (n.id === id) return true; return false; };
+const upTo = (e, id) => { for (let n = e; n; n = n.parentNode) if (n.id === id) return n; return null; };
+// Note: a class on the tablet root (#ops-tablet.wide, the Program tab) applies only while the root carries it.
+const rootClassOk = (sel, row) => { const q = /#ops-tablet((?:\.[\w-]+)+)/.exec(sel); if (!q) return true; const t = upTo(row, 'ops-tablet'); return !!t && q[1].split('.').filter(Boolean).every((c) => cls(t).includes(c)); };
 function tokensOf(rules, row) {
   const v = {};
   for (const r of rules) {
     if (!r.decls['--c1'] && !r.decls['--c3']) continue;
     const s = parseSel(r.sel);
     if (r.sel.includes('#ops-tablet') && !isInside(row, 'ops-tablet')) continue;
+    if (!rootClassOk(r.sel, row)) continue;
     for (const k of ['--c1', '--c3']) if (r.decls[k]) v[k] = { px: parseFloat(r.decls[k]), spec: r.sel.includes('#') ? 100 : s.spec };
   }
   return { c1: v['--c1'] ? v['--c1'].px : NaN, c3: v['--c3'] ? v['--c3'].px : NaN };
@@ -182,7 +187,7 @@ async function run(dir) {
     const fb = bodyWidth(rules, fix, TERM_W);
     ok(fb.body >= MIN_BODY.term && fb.t.c3 >= 'acknowledged'.length * CHAR_PX, 'an Active-faults row (lead, body, "Not acknowledged") keeps body and state widths at 960x540', { body: fb.body, c3: fb.t.c3 });
 
-    // ---- 4. tablet: All controls and Near me rows, plural count text, collapse and body minimum.
+    // ---- 4. tablet: Here rows (group and control rows), plural count text and body minimum; every station counts as within reach (layout fixture, not a reach test).
     const TB = R.ev(`
       H.app = { started: true, paused: false, opening: false, newAttemptBusy: false, console: null }; H.camera = { mode: 'walk', pos: [0, 0, 0] };
       H.time = H.time || { real: 0 }; H.input = H.input || { captured: false, touchActive: false, clear() {}, exitLock() {}, capture() {} };
@@ -198,12 +203,12 @@ async function run(dir) {
     ok(R.ev('return H.ops.tabletUi.isOpen();'), 'the tablet opens in the render sandbox');
     const root = R.doc.getElementById('ops-tablet');
     const css2 = rules.concat(parseRules((R.doc.getElementById('tb-css') || { textContent: '' }).textContent));
-    R.ev("H.ops.tabletUi.setTab('all'); return 1;");
+    R.ev("H.ops.tablet.reachLocal = () => ({ ok: true, check: null, reason: null }); H.ops.tabletUi.setTab('here'); return 1;");
     const tbBad = { lead: [], body: [], plural: [], blank: [] };
-    const scanTb = (tab) => {
+    const scanTb = (tab, W = TABLET_W) => {
       for (const r of rowsOf(root)) {
         if (r.getAttribute('data-item') === null) continue;
-        const b = bodyWidth(css2, r, TABLET_W);
+        const b = bodyWidth(css2, r, W);
         const lead = r.children.find((c) => cls(c).includes('lead')), trail = r.children.find((c) => cls(c).includes('trail'));
         if (lead && blankEl(lead) && !emptyEl(lead)) tbBad.blank.push(tab + ': ' + JSON.stringify(lead.textContent));
         if (lead && blankEl(lead) && (!b.L.hidden.lead || /--c1/.test(b.L.tpl || ''))) tbBad.lead.push(tab + ': empty lead keeps its column [' + b.L.tpl + '] ' + String(r.textContent).slice(0, 40));
@@ -212,12 +217,15 @@ async function run(dir) {
         if (trail && /\b0 control\b/.test(trail.textContent)) tbBad.plural.push(tab + ': "' + trail.textContent + '"');
       }
     };
-    scanTb('all/collapsed');
-    // Note: open the first three groups with the keyboard path (Enter on a group row toggles it), then scan the control rows too.
-    for (let i = 0; i < 3; i++) { R.ev(`H.ops.tabletUi.key({ code: 'Enter', key: 'Enter', target: null, preventDefault() {}, stopPropagation() {} }); H.ops.tabletUi.key({ code: 'ArrowDown', key: 'ArrowDown', target: null, preventDefault() {}, stopPropagation() {} }); return 1;`); }
-    scanTb('all/open');
+    scanTb('here');
     const n = rowsOf(root).filter((r) => r.getAttribute('data-item') !== null).length;
-    ok(n >= 3, 'tablet All tab lists rows', n);
+    ok(n >= 3, 'tablet Here tab lists rows', n);
+    // Note: the Program tab (wide mode, the one G2 editor locked to a binding) keeps the same row rules at its wide width.
+    const bp = R.ev("for (const c of H.ops.controls.list()) { const b = H.ops.tablet.bindingsOf(c.id).find((p) => H.ops.tablet.authority(c.id, p).ok); if (b) { H.ops.tabletUi.pick(c.id); H.ops.tabletUi.edit(b); return b; } } return null;");
+    ok(!!bp && cls(root).includes('wide'), 'tablet Program tab opens wide on a binding', bp);
+    const nProg = rowsOf(root).filter((r) => r.getAttribute('data-item') !== null).length;
+    scanTb('program', TABLET_WIDE_W);
+    ok(nProg >= 2 && !!root.querySelector('section.pg-src'), 'tablet Program tab renders the editor rows', nProg);
     ok(!tbBad.blank.length, 'tablet blank lead cells are empty', tbBad.blank.slice(0, 4));
     ok(!tbBad.lead.length, 'tablet rows without lead text keep no lead column', tbBad.lead.slice(0, 4));
     ok(!tbBad.body.length, 'tablet list bodies keep >= ' + MIN_BODY.tablet + ' px', tbBad.body.slice(0, 4));

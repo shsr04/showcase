@@ -930,6 +930,9 @@ window.__halcyonFile = "82-ops-lang.js";
     return ok;
   }
   const canEdit = (p, t) => !t || (t.role === 'prog' && canSee(p, t));
+  // Note: G19.4 route of an edit (the Ops tablet at a control); the authority stays the named programming terminal.
+  const routeOf = (o) => (o && o.via ? { via: String(o.via), control: o.control ? String(o.control) : null } : null);
+  const routeText = (r) => (r ? ' (from the Ops tablet' + (r.control ? ' at ' + r.control : '') + ')' : '');
   function hostAlive(h) {
     if (!h) return true;
     const e = O.entity.get(h);
@@ -1796,7 +1799,8 @@ window.__halcyonFile = "82-ops-lang.js";
   function factoryUpgrade(p, d, id) {
     const ar = p.revisions.find((r) => r.rev === p.activeRev);
     // Note: activeRev null = a pre-§12 migration set it aside (RC17-save-2); the installer's text is the station software again.
-    if (!isFactory(p) || (p.activeRev !== null && (!ar || ar.text === d.text))) return { ok: true, id, skipped: true, diags: [] };
+    // Note: a revision the player removed (P.retire) stays removed after a restore; only Save brings it back.
+    if (p.retired || !isFactory(p) || (p.activeRev !== null && (!ar || ar.text === d.text))) return { ok: true, id, skipped: true, diags: [] };
     const pr = parseSource(d.text);
     if (!pr.ok) return { ok: true, id, skipped: true, diags: pr.diags };
     const rev = Math.max(nextRev(p), Number.isFinite(d.rev) ? d.rev : 0);
@@ -1870,8 +1874,8 @@ window.__halcyonFile = "82-ops-lang.js";
     return {
       id: p.id, name: p.name, kind: p.kind, host: p.host, subsystem: p.subsystem, terminals: p.terminals.slice(), routine: p.routine,
       active: ar ? { rev: ar.rev, text: ar.text, appliedAt: ar.appliedAt, by: ar.by } : null,
-      draft: p.draft ? Object.assign({}, p.draft) : null,
-      revisions: p.revisions.map((r) => ({ rev: r.rev, text: r.text, appliedAt: r.appliedAt, by: r.by, ids: Array.isArray(r.ids) ? r.ids.slice() : null })),
+      draft: p.draft ? Object.assign({}, p.draft) : null, retired: p.retired ? Object.assign({}, p.retired) : null,
+      revisions: p.revisions.map((r) => ({ rev: r.rev, text: r.text, appliedAt: r.appliedAt, by: r.by, ids: Array.isArray(r.ids) ? r.ids.slice() : null, authority: r.authority ? Object.assign({}, r.authority) : null, route: r.route ? Object.assign({}, r.route) : null })),
       state: JSON.parse(JSON.stringify(p.state)), log: p.log.slice(), rule: p.rule ? Object.assign({}, p.rule) : null, running: isRunning(p.id),
       bindings: entriesOf(p).map((b) => bindingView(p, b)), controller: p.kind === 'controller' ? ctlView(p) : null, queue: (p.queue || []).map((q) => ({ t: q.t, origin: Object.assign({}, q.origin) })),
       triggeredBy: L.bindings({ target: p.id }).map((b) => ({ id: b.id, program: b.program, source: b.source, event: b.event, repeat: b.repeat, rev: b.rev })),
@@ -1926,21 +1930,47 @@ window.__halcyonFile = "82-ops-lang.js";
     for (let k = 2; progs.has(id); k++) id = nm + '_' + k;
     nameIx = nameAll = null;
     const p = { id, name: nm, kind: 'procedure', host: pickHost(sub, t), subsystem: sub, terminals: [], routine: false, runPrefix: null, runSeq: 1, revisions: [], activeRev: null, draft: { text: opts.kind === 'binding' ? `BINDING ${nm}\n  ON      control.id PRESSED\n  RUN     procedure_name\n  REPEAT  BUSY\nEND` : opts.kind === 'controller' ? `CONTROLLER ${nm}\n  RATE 1 Hz\n\nSETTINGS\n\nSTEPS\n  010  LOG "${nm}"\nEND` : `PROCEDURE ${nm}\n\nSETTINGS\n\nSTEPS\n  010  LOG "${nm}"\nEND`, savedAt: O.clock.t, by: terminal }, state: {}, stateTypes: {}, rule: null, log: [], installed: false, createdBy: terminal };
+    const route = routeOf(opts);
+    if (route) { p.createdVia = route; p.draft.route = route; }
     progs.set(id, p); nameIx = nameAll = null;
-    plog(p, 'created at ' + (t.label || terminal));
+    plog(p, 'created at ' + (t.label || terminal) + routeText(route));
     emit('program', id);
     save('program created');
     return { ok: true, id, diags: [] };
   };
-  P.saveDraft = (id, text, terminal) => {
+  P.saveDraft = (id, text, terminal, opts) => {
     const p = progs.get(id);
     const t = terminal ? O.term.get(terminal) : null;
     if (!p) return { ok: false, diags: [vd('V-RUN-0180', { msg: 'no program ' + id })] };
     if ((terminal && !t) || !canEdit(p, t)) return { ok: false, diags: [vd('V-CAP-0160', { msg: 'this console cannot edit ' + p.name })] };
-    p.draft = { text: String(text), savedAt: O.clock.t, by: terminal || null };
+    p.draft = { text: String(text), savedAt: O.clock.t, by: terminal || null, route: routeOf(opts) || undefined };
     emit('program', id);
     save('draft saved');
     return { ok: true };
+  };
+  // Note: G19.6 Remove: ends the active revision without firing, starting or stopping anything; history, draft and accepted runs stay; Save restores it.
+  P.retire = (id, terminal, opts) => {
+    const p = progs.get(id);
+    const t = terminal ? O.term.get(terminal) : null;
+    if (!p) return { ok: false, check: 'program', reason: 'no program ' + id, diags: [vd('V-RUN-0180', { msg: 'no program ' + id })] };
+    if (!t || !canEdit(p, t)) return { ok: false, check: 'authority', reason: `${t ? t.label || t.id : terminal || 'no terminal'} cannot edit ${p.name}`, diags: [vd('V-CAP-0160', { msg: `${t ? t.label || t.id : terminal || 'no terminal'} cannot edit ${p.name}` })] };
+    if (p.kind !== 'binding' && p.kind !== 'procedure') return { ok: false, check: 'kind', reason: `${p.name} is a ${p.kind}; Remove applies to bindings and procedures`, diags: [] };
+    if (p.activeRev === null) return { ok: false, check: 'inactive', reason: `${p.name} has no installed revision`, diags: [] };
+    // Note: a procedure still named by another installed binding or trigger keeps its revision; the refusal names the caller.
+    const callers = L.bindings({ target: p.id }).filter((b) => b.program !== p.id);
+    if (callers.length) return { ok: false, check: 'caller', reason: `${p.name} is still called by ${callers.map((b) => b.program + ' (' + b.source + ' ' + b.event + ')').join(', ')}`, callers: callers.map((b) => b.program), diags: [] };
+    const route = routeOf(opts);
+    const from = p.activeRev;
+    p.retired = { rev: from, t: O.clock.t, by: t.id, route: route || undefined };
+    p.activeRev = null;
+    nameIx = nameAll = null;
+    entryCache.delete(p.id);
+    ctlDirty = true;
+    resubscribe(p);
+    plog(p, `r${from} removed at ${t.label || t.id}` + routeText(route) + '; nothing fired, started or stopped; Save installs it again');
+    emit('program', id);
+    save('revision removed', true);
+    return { ok: true, rev: null, retiredRev: from, check: null, reason: null, note: `r${from} removed · its control now has no binding from ${p.name}; accepted work continues` };
   };
   P.discardDraft = (id, terminal) => { const p = progs.get(id); const t = terminal ? O.term.get(terminal) : null; if (!p || !canEdit(p, t)) return { ok: false }; p.draft = null; emit('program', id); return { ok: true }; };
   // Note: validation and coherent installation shared by Save and the internal apply (tests); opts.initState is the legacy explicit initialisation used only by tests.
@@ -1992,12 +2022,14 @@ window.__halcyonFile = "82-ops-lang.js";
     const targets = {};
     const tnames = uniq([...(ast.binding && ast.binding.target ? [ast.binding.target] : []), ...ast.ons.map((o) => o.target)]);
     for (const nm of tnames) { const tp = nm === ast.name ? p : findProgByName(nm, p); if (tp) targets[nm] = tp.id; }
-    p.revisions.push({ rev, text, appliedAt: O.clock.t, by: terminal || 'system', ids: al ? al.ids : undefined, targets, authority: t ? { terminal: t.id, caps: caps(t).slice() } : { terminal: null, caps: null } });
+    const route = opts && opts.route ? opts.route : null;
+    p.revisions.push({ rev, text, appliedAt: O.clock.t, by: terminal || 'system', ids: al ? al.ids : undefined, targets, authority: t ? { terminal: t.id, caps: caps(t).slice() } : { terminal: null, caps: null }, route: route || undefined });
     if (p.revisions.length > 40) p.revisions.splice(0, p.revisions.length - 40);
     const from = p.activeRev;
     p.activeRev = rev;
     p.kind = ast.kind;
     p.draft = null;
+    p.retired = null;
     const before = JSON.stringify(p.state);
     if (legacy) initState(p, ast, false);
     else initState(p, ast, true, reset);
@@ -2033,7 +2065,7 @@ window.__halcyonFile = "82-ops-lang.js";
     resubscribe(p);
     ctlDirty = true;
     const active = [...runs.values()].filter((r) => r.program === id && (r.status === 'running' || r.status === 'waiting'));
-    plog(p, `r${rev} installed at ${t ? t.label || t.id : 'system'}` + (from !== null ? ` (was r${from})` : ''));
+    plog(p, `r${rev} installed at ${t ? t.label || t.id : 'system'}` + routeText(route) + (from !== null ? ` (was r${from})` : ''));
     emit('program', id);
     save('revision installed', true);
     const subs = entriesOf(p);
@@ -2061,7 +2093,7 @@ window.__halcyonFile = "82-ops-lang.js";
     return applyText(p, text, terminal, opts);
   };
   // Note: §12.4 the one editing action: keeps the draft, validates it and, when valid and compatible with live state, installs it at the next interpreter boundary.
-  P.save = (id, text, terminal) => {
+  P.save = (id, text, terminal, opts) => {
     const p = progs.get(id);
     const t = terminal ? O.term.get(terminal) : null;
     if (!p) return { ok: false, installed: false, rev: null, diags: [vd('V-RUN-0180', { msg: 'no program ' + id })], note: 'no such program' };
@@ -2075,7 +2107,7 @@ window.__halcyonFile = "82-ops-lang.js";
       return { ok: true, installed: false, rev: p.activeRev, diags: [], note: `no change · r${p.activeRev} keeps running; nothing was reissued or started` };
     }
     p.draft = { text: txt, savedAt: O.clock.t, by: terminal || null };
-    const r = applyText(p, txt, terminal, {});
+    const r = applyText(p, txt, terminal, { route: routeOf(opts) });
     if (!r.ok) {
       const errs = r.diags.filter((d) => d.severity === 'error');
       const first = errs[0] || r.diags[0] || null;

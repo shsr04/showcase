@@ -325,12 +325,12 @@ window.__halcyonFile = "87a-ops-progui.js";
   }
   // Note: G20 tokens only (OPS.grid supplies rows and panels); this template only sizes the Pick list and the read-only source.
   const CSS = `
-  #ops-ws .pg-pick .og-list { max-height: 240px; }
-  #ops-ws .pg-search { width: 100%; }
-  #ops-ws .pg-new { display: flex; gap: 8px; align-items: center; }
-  #ops-ws .pg-new input { flex: 1 1 160px; min-width: 0; }
-  #ops-ws .pg-nodes, #ops-ws .pg-detail, #ops-ws .pg-diags, #ops-ws .pg-cons { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-  #ops-ws .pg-src .code.ro { height: 150px; }
+  #ops-ws .pg-pick .og-list, #ops-tablet .pg-pick .og-list { max-height: 240px; }
+  #ops-ws .pg-search, #ops-tablet .pg-search { width: 100%; }
+  #ops-ws .pg-new, #ops-tablet .pg-new { display: flex; gap: 8px; align-items: center; }
+  #ops-ws .pg-new input, #ops-tablet .pg-new input { flex: 1 1 160px; min-width: 0; }
+  #ops-ws .pg-nodes, #ops-ws .pg-detail, #ops-ws .pg-diags, #ops-ws .pg-cons, #ops-tablet .pg-nodes, #ops-tablet .pg-detail, #ops-tablet .pg-diags, #ops-tablet .pg-cons { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+  #ops-ws .pg-src .code.ro, #ops-tablet .pg-src .code.ro { height: 150px; }
   `;
   function ensureCss() {
     if (document.getElementById('ops-progui-css')) return;
@@ -352,10 +352,10 @@ window.__halcyonFile = "87a-ops-progui.js";
     if (!pt) return null;
     const rows = [G.note(ctxLabel)];
     for (const r of pt.rows) {
-      rows.push(G.row(r.name, r.value === null ? '—' : r.value, r.source, { bold: r.overridden ? 'trail' : null }));
+      rows.push(G.row(r.name, r.value === null ? '—' : r.value, r.source));
       const sub = [r.note, r.procDefault === null ? null : 'procedure default ' + r.procDefault].filter(Boolean).join(' · ');
       if (sub) rows.push(G.row('', sub, '', { indent: 1, muted: true }));
-      if (r.draft !== undefined || r.draftDefault !== undefined) rows.push(G.row('Unsaved draft', r.draft !== undefined ? 'would be ' + r.draft : 'default would be ' + r.draftDefault, '', { indent: 1, bold: 'lead' }));
+      if (r.draft !== undefined || r.draftDefault !== undefined) rows.push(G.row('Unsaved draft', r.draft !== undefined ? 'would be ' + r.draft : 'default would be ' + r.draftDefault, '', { indent: 1, strong: 'attention', cell: 'lead' }));
     }
     for (const a of pt.accepted) {
       const keys = pt.rows.filter((r) => a.args[r.name] !== undefined).map((r) => r.name + ' = ' + a.args[r.name]);
@@ -363,15 +363,16 @@ window.__halcyonFile = "87a-ops-progui.js";
     }
     return panel('Effective operands', rows, 'pg-ops');
   }
-  // Note: the Save result rows: exact message (bold), the kept revision, then other starts, one row each.
+  // Note: the Save result rows: exact message (its state words 'Program is invalid!' / 'Save failed:' are the only bold), the kept revision, then other starts, one row each.
   function savePanel(sv, msg) {
     const G = OPS.grid;
     const rows = [];
     if (sv) {
-      rows.push(G.row('Save', sv.text, sv.rev !== null && sv.rev !== undefined ? 'r' + sv.rev : '', { bold: 'body' }));
+      const bad = sv.kind === 'invalid' ? 'Program is invalid!' : sv.kind === 'failed' ? 'Save failed:' : null;
+      rows.push(G.row('Save', bad && sv.text.startsWith(bad) ? [G.strong('attention', bad), sv.text.slice(bad.length)] : sv.text, sv.rev !== null && sv.rev !== undefined ? 'r' + sv.rev : ''));
       if (sv.detail) rows.push(G.row('', sv.detail, '', { muted: true }));
       (sv.others || []).forEach((o, i) => rows.push(G.row(i ? '' : 'Other starts', o.text, '')));
-    } else if (msg) rows.push(G.row('Result', msg, '', { bold: 'body' }));
+    } else if (msg) rows.push(G.row('Result', msg, ''));
     const p = panel('Save result', rows, 'pg-save');
     if (p) { p.setAttribute('data-fk', 'save-msg'); p.setAttribute('role', 'status'); }
     return p;
@@ -379,7 +380,7 @@ window.__halcyonFile = "87a-ops-progui.js";
   // Note: the newest run of a program: a Latest run panel with the trace jump, then the console's trace panels (traceBlock).
   function runPanels(X, t, r, n, openRun) {
     const G = OPS.grid;
-    const head = panel('Latest run', [G.row('Run', r.id + (Number.isFinite(r.started) ? ' · started ' + fmtT(r.started) : ''), String(r.status || ''), { bold: 'trail' }), n > 1 ? G.note('Newest of ' + n + ' recent runs.') : null, openRun ? G.buttons(btn('Open run trace', () => openRun(r.id))) : null], 'pg-run');
+    const head = panel('Latest run', [G.row('Run', r.id + (Number.isFinite(r.started) ? ' · started ' + fmtT(r.started) : ''), String(r.status || ''), { strong: r.status === 'failed' ? 'attention' : null, cell: 'trail' }), n > 1 ? G.note('Newest of ' + n + ' recent runs.') : null, openRun ? G.buttons(btn('Open run trace', () => openRun(r.id))) : null], 'pg-run');
     return [head, X.traceBlock(r, t.id)];
   }
 
@@ -405,10 +406,10 @@ window.__halcyonFile = "87a-ops-progui.js";
       lst.innerHTML = '';
       let g = null;
       for (const r of rs) {
-        if (r.group !== g) { g = r.group; lst.appendChild(G.title(GROUP_NAME[g])); }
+        if (r.group !== g) { g = r.group; lst.appendChild(G.sub(GROUP_NAME[g])); }
         const on = r.id === sel[selKey];
         const state = r.running ? 'Running' : X.ui.buffers.has(r.id) ? 'Unsaved' : r.hasDraft ? 'Not installed' : '';
-        const it = G.row(state, el('div', null, el('div', null, r.name), el('div', { class: 'muted' }, r.id)), 'r' + (r.rev || '—'), { item: 'pg:' + r.id, on, opens: true, bold: state ? 'lead' : null, onclick: () => pickRow(r.id) });
+        const it = G.row(state, el('div', null, el('div', null, r.name), el('div', { class: 'muted' }, r.id)), 'r' + (r.rev || '—'), { item: 'pg:' + r.id, on, opens: true, strong: state === 'Unsaved' || state === 'Not installed' ? 'attention' : null, cell: 'lead', onclick: () => pickRow(r.id) });
         if (on) it.setAttribute('data-autofocus', '');
         lst.appendChild(it);
       }
@@ -424,6 +425,12 @@ window.__halcyonFile = "87a-ops-progui.js";
   // ------------------------------------------------------------ the Programs view (programming terminals)
   // Note: X = the host console's internals (87-ops-ui.js passes them per call): S, ui, stashEditor, codeView, traceBlock, busy, prog, lang, runs, unavailable, fmtDiag, switchView, roveAll, focusEl, K.
   // Note: one vertical stack, top to bottom (G20): Pick, Starts from, Effective operands, Source, Actions, Save result, Latest run.
+  // Note: E-047/E-048: the terminal kit saves procedures and automatic programs; a binding program is edited only on the Ops tablet, so the terminal refuses it and says where.
+  function termSave(id, text, tid) {
+    const T = OPS.tablet;
+    if (T && T.isBinding && T.isBinding(id)) { const g = safe(() => OPS.prog.get(id), null); const hint = T.editHint(id); return { ok: false, installed: false, rev: g && g.active ? g.active.rev : null, diags: [{ code: 'V-CAP-0160', severity: 'error', msg: hint }], note: hint }; }
+    return OPS.consoles.save(id, text, tid);
+  }
   function editor(main, t, full, X) {
     const P = X.prog();
     const G = OPS.grid;
@@ -436,12 +443,16 @@ window.__halcyonFile = "87a-ops-progui.js";
     main.innerHTML = '';
     if (!P) return X.unavailable(main, 'controller unavailable · procedure store not responding');
     const sel = X.S(t.id);
-    const list = safe(() => P.list(t.id), []) || [];
-    if (!sel.prog || !list.some((p) => p.id === sel.prog)) sel.prog = list.length ? list[0].id : null;
+    // Note: a host that locks the editor to one program (X.only, the Ops tablet) shows no Pick rail and hands picks of other programs to X.open.
+    const only = X.only || null;
+    const list = only ? [] : safe(() => P.list(t.id), []) || [];
+    if (only) sel.prog = only;
+    else if (!sel.prog || !list.some((p) => p.id === sel.prog)) sel.prog = list.length ? list[0].id : null;
     const redraw = () => editor(main, t, true, X);
     // Note: focus returns to the chosen row after a rebuild so keyboard users stay in the list.
     const refocus = (hadFocus) => { if (!hadFocus) return; const it = main.querySelector('.pglist [data-k="pg:' + sel.prog + '"]'); if (it) X.focusEl(it, false); };
     const pick = (id, node, ctl) => {
+      if (only && id !== only) { X.stashEditor(); if (X.open) X.open(id, node || null, ctl || null); return; }
       const had = !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.pglist'));
       X.stashEditor();
       sel.revealPick = true;
@@ -457,17 +468,19 @@ window.__halcyonFile = "87a-ops-progui.js";
     const create = () => {
       const name = nn.value.trim();
       if (!name) return;
-      const r = safe(() => P.create(name, t.id), null);
+      const r = safe(() => (X.create ? X.create(name, t.id) : P.create(name, t.id)), null);
       if (r && r.ok) { sel.prog = r.id; sel.msg = 'Created ' + r.id; sel.diags = null; sel.save = null; sel.node = null; sel.bind = null; } else { sel.diags = (r && r.diags) || [{ code: '—', msg: 'create refused' }]; sel.msg = 'Create refused'; }
       redraw();
     };
     nn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
-    const { rail, list: railScroller } = railList(X, t, sel, 'prog', (id) => pick(id), { rows: [el('div', { class: 'pg-new' }, nn, btn('New', create))] });
+    const { rail, list: railScroller } = only ? {} : railList(X, t, sel, 'prog', (id) => pick(id), { rows: [el('div', { class: 'pg-new' }, nn, btn('New', create))] });
     const pane = el('div', { class: 'og-stack pg-pane', 'data-detail': '', 'data-scroll': '', tabindex: '0', 'data-fk': 'pg-pane', 'aria-label': 'Program editor' });
-    main.appendChild(G.stack(rail, pane));
-    railScroller.scrollTop = listTop;
-    // Note: a picked row is brought fully into the shortened list, with a margin (RC17-shots-7).
-    if (sel.revealPick) { sel.revealPick = false; G.reveal(railScroller, railScroller.querySelector('[data-item].on')); }
+    main.appendChild(only ? G.stack(pane) : G.stack(rail, pane));
+    if (railScroller) {
+      railScroller.scrollTop = listTop;
+      // Note: a picked row is brought fully into the shortened list, with a margin (RC17-shots-7).
+      if (sel.revealPick) { sel.revealPick = false; G.reveal(railScroller, railScroller.querySelector('[data-item].on')); }
+    }
     X.ui.editor = { progId: null, view: null, side: null };
     if (!sel.prog) { pane.appendChild(panel(null, G.note('Select a program.'), 'pg-none')); return; }
     const pg = safe(() => P.get(sel.prog), null);
@@ -484,6 +497,14 @@ window.__halcyonFile = "87a-ops-progui.js";
       else if (ls && ls.text === kept.text) sel.diags = ls.diags;
       else { const L = X.lang(); const v = L ? safe(() => L.validate(kept.text, { terminal: t.id, program: pg.id }), null) : null; sel.diags = v ? v.diags || [] : []; }
     }
+    // Note: E-047: the terminal kit (no X.save) shows a binding program read-only with where it is edited; procedures and automatic programs stay editable here.
+    const TB = OPS.tablet;
+    const termKit = !X.save;
+    const roBind = termKit && !!(TB && TB.isBinding && safe(() => TB.isBinding(pg.id), false));
+    const bindHint = (id) => (TB && TB.editHint ? safe(() => TB.editHint(id), null) : null) || 'Edit on Ops tablet (Q) at the control';
+    const editBindLabel = termKit ? 'Show binding' : 'Edit control binding';
+    // Note: the tablet Program tab does not offer to edit the binding that is already open.
+    const editBtn = (pid, ctl) => (!termKit && only && pid === only ? null : btn(editBindLabel, () => pick(pid, 'binding', ctl)));
     const res = () => PG.resolve(pg.id, { bindingId: sel.bind, controlId: sel.pgctl });
     const chainNow = () => PG.chain(pg.id, { bindingId: sel.bind, controlId: sel.pgctl });
 
@@ -513,7 +534,7 @@ window.__halcyonFile = "87a-ops-progui.js";
     function drawChain() {
       const ch = chainNow();
       nodesBox.innerHTML = '';
-      if (ch) for (const n of ch.nodes) nodesBox.appendChild(G.row(KIND_LABEL[n.kind] || n.kind, n.name || n.title, n.trail || '', { item: 'node:' + n.id, on: n.id === sel.node, bold: n.id === sel.node ? 'body' : null, muted: n.pending ? 'body' : null, tip: n.sub || null, onclick: () => onNode(n) }));
+      if (ch) for (const n of ch.nodes) nodesBox.appendChild(G.row(KIND_LABEL[n.kind] || n.kind, n.name || n.title, n.trail || '', { item: 'node:' + n.id, on: n.id === sel.node, muted: n.pending ? 'body' : null, tip: n.sub || null, onclick: () => onNode(n) }));
       nodesBox.dataset.sig = ch ? chainSig(ch) : '';
       X.roveAll();
     }
@@ -530,7 +551,7 @@ window.__halcyonFile = "87a-ops-progui.js";
         const rec = c ? K.controlRecord(c.id) : null;
         if (c && c.place) add(R('Place', c.place + (c.area ? ' · ' + c.area : '')));
         const stt = c && OPS.panelControls && OPS.panelControls.status ? safe(() => OPS.panelControls.status(c.id), null) : null;
-        if (stt) { const s = R('Status', stt.text, '', { bold: 'body' }); s.setAttribute('data-fk', 'ctl-status'); s.setAttribute('role', 'status'); add(s); }
+        if (stt) { const s = R('Status', stt.text, ''); s.setAttribute('data-fk', 'ctl-status'); s.setAttribute('role', 'status'); add(s); }
         add(G.note('Selecting a control does not press it.'));
         if (stt && stt.state !== 'ready') add(G.buttons(btn('Open Work', () => { if (OPS.panelControls.acknowledgeView) safe(() => OPS.panelControls.acknowledgeView(c.id)); X.switchView('work'); })));
         const bs = rec ? rec.bindings.filter((b) => b.program) : [];
@@ -538,13 +559,15 @@ window.__halcyonFile = "87a-ops-progui.js";
         for (const b of bs) {
           const tgt = b.entry || '';
           add(R('Binding', b.program + (tgt ? ' runs ' + tgt : '') + (b.repeat ? ' · repeat ' + b.repeat : ''), 'r' + (b.rev || '—')));
-          add(G.buttons(btn('Edit control binding', () => pick(b.program, 'binding', c ? c.id : null)), tgt ? btn('Inspect procedure', () => pick(tgt, 'procedure', c ? c.id : null)) : null));
+          if (termKit) add(R('', bindHint(b.program)));
+          add(G.buttons(editBtn(b.program, c ? c.id : null), tgt ? btn('Inspect procedure', () => pick(tgt, 'procedure', c ? c.id : null)) : null));
         }
       } else if (n.kind === 'binding') {
         const bv = r.bindingView;
-        add(R('Binding', r.binding.id, 'r' + (r.binding.active ? r.binding.active.rev : '—'), { bold: 'body' }));
+        add(R('Binding', r.binding.id, 'r' + (r.binding.active ? r.binding.active.rev : '—')));
         if (bv) add(R('Event', bv.source + ' ' + bv.event, bv.repeat ? 'repeat ' + bv.repeat : ''), R('Runs', bv.targetName || bv.target || '?'));
         add(G.note('Picks the procedure and supplies its values.'));
+        if (termKit && r.binding && TB && TB.isBinding && safe(() => TB.isBinding(r.binding.id), false)) add(R('Edit', bindHint(r.binding.id)));
         if ((r.entries || []).length > 1) {
           add(R('Controls', r.entries.length + ' handled by this program'));
           for (const e of r.entries) { const ci = PG.controlInfo(e.source); add(R('', (ci ? ci.human : e.source + ' ' + e.event) + (e.operands && e.operands.length ? ' · ' + e.operands.map((o) => o.name + '=' + o.value).join(', ') : ''), btn(e.source === (bv && bv.source) ? 'Shown' : 'Show operands', () => { X.stashEditor(); sel.pgctl = e.source; sel.node = 'binding'; redraw(); }))); }
@@ -552,22 +575,22 @@ window.__halcyonFile = "87a-ops-progui.js";
         if (r.proc) add(G.buttons(btn('Inspect procedure', () => pick(r.proc.id, 'procedure'))));
       } else if (n.kind === 'procedure') {
         const pr = r.proc || r.program;
-        add(R('Procedure', pr.id, 'r' + (pr.active ? pr.active.rev : '—'), { bold: 'body' }), R('Kind', pr.kind, ''), R('Host', pr.host || '—'));
+        add(R('Procedure', pr.id, 'r' + (pr.active ? pr.active.rev : '—')), R('Kind', pr.kind, ''), R('Host', pr.host || '—'));
         add(G.note(pr.kind !== 'procedure' ? 'This program starts itself from its own trigger.' : 'Holds the steps and default values. A binding value wins.'));
         const cs = r.callers;
         if (!cs.length) add(G.note('No binding names this procedure.'));
         cs.forEach((c, i) => {
           const shown = c.id === (r.binding && r.binding.id) && c.source === (r.bindingView && r.bindingView.source);
-          add(R(i ? '' : cs.length > 1 ? 'Callers (' + cs.length + ')' : 'Caller', (c.control ? c.control.human : c.source + ' ' + c.event) + ' via ' + c.id, 'r' + (c.rev || '—'), { bold: shown ? 'body' : null }));
-          add(G.buttons(btn(shown ? 'Shown' : 'Show operands', () => { X.stashEditor(); sel.bind = c.id; sel.pgctl = c.source; sel.node = 'procedure'; redraw(); }), btn('Edit control binding', () => pick(c.id, 'binding', c.source))));
+          add(R(i ? '' : cs.length > 1 ? 'Callers (' + cs.length + ')' : 'Caller', (c.control ? c.control.human : c.source + ' ' + c.event) + ' via ' + c.id, 'r' + (c.rev || '—')));
+          add(G.buttons(btn(shown ? 'Shown' : 'Show operands', () => { X.stashEditor(); sel.bind = c.id; sel.pgctl = c.source; sel.node = 'procedure'; redraw(); }), editBtn(c.id, c.source)));
         });
         r.starts.filter((s) => s.type !== 'control').forEach((s, i) => add(R(i ? '' : 'Other starts', s.text)));
       } else if (n.kind === 'run' || n.kind === 'order' || n.kind === 'jobs') {
-        add(R(KIND_LABEL[n.kind], n.name || n.title, n.trail || '', { bold: 'body' }));
+        add(R(KIND_LABEL[n.kind], n.name || n.title, n.trail || ''));
         if (n.pending) add(G.note(n.kind === 'run' ? 'Nothing has been started from this path yet.' : 'No physical work was issued.'));
         if (n.kind === 'run' && n.target && n.target.run) add(G.buttons(btn('Open run trace', () => openRun(n.target.run))));
         if ((n.kind === 'order' || n.kind === 'jobs') && n.target) add(G.buttons(btn('Open Work', () => X.switchView('work'))));
-      } else add(R(KIND_LABEL[n.kind] || n.kind, n.name || n.title, n.trail || '', { bold: 'body' }));
+      } else add(R(KIND_LABEL[n.kind] || n.kind, n.name || n.title, n.trail || ''));
     }
     drawChain(); drawDetail();
     pane.appendChild(panel('Starts from', [startLine, nodesBox, detail], 'pg-starts'));
@@ -588,6 +611,19 @@ window.__halcyonFile = "87a-ops-progui.js";
     pane.appendChild(opsHolder);
 
     // -- Source: state row, installed source on demand, draft editor, diagnostics beside it, what Save would do
+    if (roBind) {
+      // Note: read-only binding at a terminal: installed source, the tablet hand-off, no Save or Revert (stashEditor sees no draft).
+      X.ui.editor = { progId: null, view: null, side: null };
+      const rv0 = pg.active ? 'r' + pg.active.rev : '—';
+      const hint = bindHint(pg.id);
+      const hr = R('Edit', hint, '');
+      hr.setAttribute('data-fk', 'tablet-hint');
+      pane.appendChild(panel('Source (read only)', [R('State', 'Installed ' + rv0 + ' · binding', rv0), hr, X.codeView(activeText, { readonly: true, fk: 'active' })], 'pg-src'));
+      drawParams(activeText);
+      if (sel.save) { const sp0 = savePanel(sel.save, sel.msg); if (sp0) pane.appendChild(sp0); }
+      main.scrollTop = keepTop;
+      return;
+    }
     const bad = new Set((sel.diags || []).filter((d) => d.line).map((d) => d.line));
     const cons = el('div', { class: 'pg-cons', 'data-fk': 'consequence', role: 'note', 'aria-label': 'On Save' });
     let consT = 0;
@@ -596,18 +632,20 @@ window.__halcyonFile = "87a-ops-progui.js";
     const stateBody = el('span', { 'data-fk': 'edstate', role: 'status' });
     const rv = pg.active ? 'r' + pg.active.rev : null;
     let srcPanel = null;
-    // Note: state is words plus bold; the accent bar marks the Source panel while the draft differs from what is saved.
+    // Note: state is words; the state word is the only bold part (attention); the accent bar marks the Source panel while the draft differs from what is saved.
     function setDirty() {
       const unsaved = ed.ta.value !== savedText;
-      stateBody.className = unsaved || kept ? 'bold' : '';
-      stateBody.textContent = unsaved ? 'Unsaved draft' + (rv ? ' · Installed ' + rv : '') : kept ? 'Save refused — ' + (rv ? rv + ' remains installed' : 'nothing installed') + (kept.savedAt !== undefined && kept.savedAt !== null ? ' · draft kept ' + fmtT(kept.savedAt) : '') : 'Installed ' + (rv || '—');
+      const word = unsaved ? 'Unsaved draft' : kept ? 'Save refused' : '';
+      const text = unsaved ? 'Unsaved draft' + (rv ? ' · Installed ' + rv : '') : kept ? 'Save refused — ' + (rv ? rv + ' remains installed' : 'nothing installed') + (kept.savedAt !== undefined && kept.savedAt !== null ? ' · draft kept ' + fmtT(kept.savedAt) : '') : 'Installed ' + (rv || '—');
+      stateBody.textContent = '';
+      if (word) { stateBody.appendChild(OPS.grid.strong('attention', word)); stateBody.appendChild(document.createTextNode(text.slice(word.length))); } else stateBody.appendChild(document.createTextNode(text));
       if (srcPanel) srcPanel.className = 'og-pn pg-src' + (unsaved ? ' acc' : '');
     }
     const aLbl = 'Installed r' + (pg.active ? pg.active.rev : '—') + ' · ' + (pg.host || 'host') + (pg.active && pg.active.appliedAt !== undefined && pg.active.appliedAt !== null ? ' · since ' + fmtT(pg.active.appliedAt) : '');
     X.ui.editor = { progId: pg.id, view: ed, side: null, base: savedText };
     const showInst = !!sel.showInstalled;
     const dl = el('div', { class: 'pg-diags', 'data-list': '', 'data-region': '' });
-    (sel.diags || []).forEach((d, i) => dl.appendChild(R(d.line ? 'Line ' + d.line : d.severity === 'warning' ? 'Warning' : 'Error', X.fmtDiag(d), d.severity === 'warning' ? 'warning' : 'error', { item: 'dg:' + i + ':' + d.code, bold: d.severity === 'warning' ? null : 'lead', onclick: () => { if (d.line) ed.gotoLine(d.line); } })));
+    (sel.diags || []).forEach((d, i) => dl.appendChild(R(d.line ? 'Line ' + d.line : d.severity === 'warning' ? 'Warning' : 'Error', X.fmtDiag(d), d.severity === 'warning' ? 'warning' : 'error', { item: 'dg:' + i + ':' + d.code, strong: d.severity === 'warning' ? null : 'attention', cell: 'lead', onclick: () => { if (d.line) ed.gotoLine(d.line); } })));
     const iv = showInst ? X.codeView(activeText, { readonly: true, fk: 'active' }) : null;
     srcPanel = panel('Source', [R('State', stateBody, rv || '—'),
       G.buttons(btn(showInst ? 'Hide installed source' : 'Show installed source', () => { X.stashEditor(); sel.showInstalled = !showInst; redraw(); }, { 'data-sk': 'f', 'data-sl': showInst ? 'HIDE INSTALLED' : 'SHOW INSTALLED', title: aLbl })),
@@ -621,7 +659,7 @@ window.__halcyonFile = "87a-ops-progui.js";
       X.stashEditor();
       const text = ed.ta.value;
       if (what === 'save') {
-        const r = K.save(pg.id, text, t.id);
+        const r = (X.save || termSave)(pg.id, text, t.id);
         const g2 = safe(() => P.get(pg.id), null);
         if (r.ok || (g2 && g2.draft && g2.draft.text === text)) X.ui.buffers.delete(pg.id);
         sel.diags = r.ok ? (r.diags && r.diags.length ? r.diags : null) : r.diags || [];

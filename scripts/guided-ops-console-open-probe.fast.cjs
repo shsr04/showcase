@@ -24,8 +24,8 @@ probe({ file: __filename, log: 'guided-ops-console-open-run' }, async (h) => {
   const measure = () => page.evaluate(() => {
     const root = document.getElementById('ops-ws');
     const vw = window.innerWidth, vh = window.innerHeight;
-    // Note: G20 panels title with a bold grid row (OPS.grid.title); older views used h3.
-    const heading = [...root.querySelectorAll('h3, .og-pn > .og-row.full.bold')].find((e) => /^Active faults/i.test(e.textContent.trim()));
+    // Note: G21.6 panels title with a strong=title grid row (OPS.grid.title); older views used h3.
+    const heading = [...root.querySelectorAll('h3, .og-pn > [data-strong="title"]')].find((e) => /^Active faults/i.test(e.textContent.trim()));
     const first = root.querySelector('[data-k^="fault:"]');
     const rect = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) }; };
     const scrollers = [];

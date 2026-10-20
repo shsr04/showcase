@@ -295,7 +295,7 @@ window.__halcyonFile = "86-ops-content.js";
   const REPLACE_SOURCE = 'PROCEDURE replace_service_link\n\nSETTINGS\n  robot           : ROB_SVC         = robots.service_unit_a\n  slot            : SLOT<CTL_LINK>  = comms.service_connection_b\n  spare           : STOCK<CTL_LINK> = stores.locker_a.link_03\n  service_timeout : DURATION        = 45 min\n\nSTEPS\n  010  robot.replace_module\n         target = slot\n         replacement = spare\n         RESULT job\n\n  020  WAIT  job.done\n         TIMEOUT service_timeout\nEND';
 
   man({
-    id: 'ROBOT-SERVICE', rev: 9, title: 'Service robots · operation and supported work', kind: 'service', terminal: 'doc.robotics', canonical: true,
+    id: 'ROBOT-SERVICE', rev: 10, title: 'Service robots · operation and supported work', kind: 'service', terminal: 'doc.robotics', canonical: true,
     covers: { equipment: ['robots.service_unit_a'].concat(linkSlots().map(([sid]) => sid)), interfaces: ['ROB_SVC@1'] },
     legacy: { '1': 'operation', '2': 'controls', '3': 'controls', '4': 'procedure', '5': 'during-work', '6': 'completion', '7': 'troubleshooting', '8': 'operation', '8.1': 'during-work', '8.2': 'before-starting', '8.3': 'procedure.replace', '9': 'reference' },
     sections: [
@@ -325,7 +325,7 @@ window.__halcyonFile = "86-ops-content.js";
         { t: 'h', n: 'replace', text: 'Replace a control-link module' },
         { t: 'steps', items: [
           'At a Stores terminal, search "control link" or "CL-2". Choose a compatible CL-2 module. The record shows compatibility, recorded quantity, reservations, locker, last test and its date. The module in locker B (stores.service_link_module_b) is the simplest choice for the main link of controller B; a compatible CL-2 module in another locker also works, as does a module made at Fabricator A. Making a module does not install it.',
-          'At the Robotics programming terminal, select the REPAIR control of the link (see the table under Controls). Choose Edit control binding. Check that the slot is the one you mean, and set spare to the stock ID you chose. Save. Save installs the new binding revision and starts nothing. An invalid draft keeps the old revision and shows the exact error.',
+          'Aim at the REPAIR control of the link (see the table under Controls) and press Q: the Ops tablet opens on that control (OPS-TABLET §6). Open its binding. Check that the slot is the one you mean, and set spare to the stock ID you chose. Save. Save installs the new binding revision and starts nothing. An invalid draft keeps the old revision and shows the exact error.',
           'Close the terminal. At the service panel, press the same REPAIR control, for example REPAIR · LINK B for the main link of controller B. Work shows the order as accepted, then the spare being collected.',
           'Leave the console. Follow the order in Work at Robotics or Operations (During work).',
         ] },
@@ -364,7 +364,7 @@ window.__halcyonFile = "86-ops-content.js";
       ]),
       C('troubleshooting', 'Troubleshooting', [
         { t: 'table', columns: ['Observed symptom', 'Check', 'Physical action'], rows: [
-          ['Retrieval failed with E-STO-0303', 'The failed retrieval and corrected count shown in the Stores record for the requested spare.', 'Choose another compatible spare, edit the binding, Save, and press the REPAIR control again.'],
+          ['Retrieval failed with E-STO-0303', 'The failed retrieval and corrected count shown in the Stores record for the requested spare.', 'Choose another compatible spare, change the binding on the Ops tablet at the REPAIR control, Save, and press the REPAIR control again.'],
           ['Robot waits at hull service door 4 or reports route obstructed', 'Door and airlock supply; breaker power.cb.s4.hull and conductor power.cable.s4.hull.', 'At Switchgear, check the conductor fault and supply, then operate the CLOSE handle of power.cb.s4.hull (POWER-SERVICE).'],
           ['Validation or E-ROB-0202: spare refused', 'Stock type and class against the slot class.', 'Use a CL-2 CTL_LINK stock. A CL-1 module fits physically but does not come up on a retrofitted slot.'],
           ['E-ROB-0204 on an exterior slot', 'Which robot took the job.', 'Use service unit A, which carries the exterior tether.'],
@@ -420,7 +420,7 @@ window.__halcyonFile = "86-ops-content.js";
 
   // ============================================================ MANUALS: operations (doc.ops)
   man({
-    id: 'OPS-LANG', rev: 7, title: 'Ops language reference', kind: 'language', terminal: 'doc.ops',
+    id: 'OPS-LANG', rev: 8, title: 'Ops language reference', kind: 'language', terminal: 'doc.ops',
     covers: { errors: ['R-REF-0001', 'R-IF-0002', 'R-CAP-0003'] },
     sections: [
       S(1, 'Source layout', `Ops is the station programming language. Everything the station's software decides is written in it: what a button does, queues and dispatch, sequencing, regulation, retries, recovery and software protections. A source holds one program and ends with END.
@@ -469,7 +469,7 @@ High-level interfaces (THM_CTL, LIFT_CTL, WTR_CTL …) are themselves installed 
       S(5, 'Quantities and expressions', `Quantities carry a dimension and a unit: 90 s, 20 min, 12 degC, 3.5 L/s, 80 %, 88 kPa, 0.4 m/s. The editor shows them as annotated fields. A value of one dimension is never accepted for another (V-DIM-0140). Units: s min h d · Hz · kPa Pa bar · degC K · L/s L/min m3/h · W kW MW · kWh MWh · g kg t · L m3 · mm m km · m/s · deg · % · uSv/h mSv/h · mSv · lx klx · MB GB · kbit/s Mbit/s · A · V.
 
 Expressions in VALUE, LET, IF and WHEN use + - * /, comparisons, AND OR NOT and four functions: clamp(x, low, high), min(a, b), max(a, b), abs(x). They take plain numbers or quantities of one dimension; a quantity divided by one of the same dimension is a plain number. Dimensions are checked through every expression (V-FN-0145 for a function, V-DIM-0140 otherwise). There are no other functions.`),
-      S(6, 'Terminals, capability and physical controls', `A programming terminal shows installed source, unsaved edits and invalid drafts, diagnostics and execution traces for the programs of its subsystem. Its one editing action is Save (§10). It has no Run, Execute, Validate or Apply action, no procedure launcher and no command prompt; lists of programs select source for reading and editing.
+      S(6, 'Terminals, capability and physical controls', `A programming terminal shows installed source, unsaved edits and invalid drafts, diagnostics and execution traces for the programs of its subsystem. Its one editing action is Save (§10), for procedures and automatic programs. It has no Run, Execute, Validate or Apply action, no procedure launcher and no command prompt; lists of programs select source for reading and editing. A binding is shown there read-only: Save refuses it with "Edit on Ops tablet (Q) at <control · station · room>", because bindings are edited on the Ops tablet at their control (OPS-TABLET §6, TERMINAL-USE §5).
 
 Work starts in only two ways: a physical control (button, switch, selector, key switch) fires an event that an installed BINDING routes to a program (§11), or an automatic trigger fires: a condition, a schedule, an operation completion or a controller's startup (§8). Programs may start other programs with RUN inside either chain.
 
@@ -550,7 +550,7 @@ ON names the control's stable ID and one of its declared events (PRESSED, RELEAS
             lift = transport.spoke_a
             stop = transport.spoke_a.stops.deck
 
-REPEAT says what a press does while the program is still running (§14; default BUSY). Bindings are installed source like any program: edited, saved and traced at the programming terminal of their subsystem. A binding runs on its host controller with that subsystem's authority (V-CAP-0160); its host must operate and reach the receiver's host (V-BIND-0201), and it does nothing while its host, the control's supply or the connection is down. An event the control does not declare is refused (V-EVT-0200). Rebinding a control changes what the control does, not what it is: it cannot give the control new capabilities.
+REPEAT says what a press does while the program is still running (§14; default BUSY). Bindings are installed source like any program: shown and traced at the programming terminal of their subsystem, but edited and saved on the Ops tablet at their control (OPS-TABLET §6). A binding runs on its host controller with that subsystem's authority (V-CAP-0160); its host must operate and reach the receiver's host (V-BIND-0201), and it does nothing while its host, the control's supply or the connection is down. An event the control does not declare is refused (V-EVT-0200). Rebinding a control changes what the control does, not what it is: it cannot give the control new capabilities.
 
 Each control's equipment record (information terminals, INSPECT) lists its events, the bindings installed on it with their revisions, its host controller, the receiving programs and the programming and documentation terminals concerned.`, true),
       S(12, 'Controllers and regulation', `A CONTROLLER is executed by its host at a fixed rate:
@@ -619,7 +619,7 @@ Later codes can be consequences of earlier ones, or of what was done afterwards.
 
   // Note: §12 physical controls: one manual for the four control interfaces (catalogue manual 'CTL-PANEL'); R-EV-0004/0005 refer to §2/§3.
   man({
-    id: 'CTL-PANEL', rev: 2, title: 'Physical controls · buttons, switches, selectors and key switches', kind: 'interface', terminal: 'doc.ops',
+    id: 'CTL-PANEL', rev: 3, title: 'Physical controls · buttons, switches, selectors and key switches', kind: 'interface', terminal: 'doc.ops',
     covers: { interfaces: ['CTL_BUTTON@1', 'CTL_SWITCH@1', 'CTL_SELECTOR@1', 'CTL_KEY@1'], errors: ['R-EV-0004', 'R-EV-0005'] },
     sections: [
       S(1, 'Purpose', `Every manually started piece of station work begins at a physical control: a lift landing button, a receiver REPAIR button, a pump service switch, a scene selector, a vent key switch. A control is equipment with a stable ID, a label, a host controller and a supply. Its contacts fire events; the installed bindings decide what happens (OPS-LANG §11). The control itself decides nothing.
@@ -646,11 +646,11 @@ An event reaches its bindings only if the control has supply and a working conne
 A control may carry several bindings; each runs on its program's host with that subsystem's authority. Rebinding a control changes what it starts, never what it is or what it may reach (OPS-LANG §11, R-CAP-0003).
 
 Programs may themselves cause events (an operation completing, a controller starting). A chain of events started by events is followed up to 16 levels; deeper cascades are refused with R-EV-0005, usually a binding that re-triggers its own source.`, true),
-      S(4, 'Control records', `Each control has a consultable record at information terminals and through INSPECT at programming terminals: its ID, label and location, its events, the bindings installed on it with their revisions, the host controller and its supply and connection state, the receiving programs, the programming terminal where its bindings are edited and the documentation terminal for its equipment. The record also lists the last events with their delivery result. The handheld Ops tablet shows the same record and operates the control (OPS-TABLET).
+      S(4, 'Control records', `Each control has a consultable record at information terminals and through INSPECT at programming terminals: its ID, label and location, its events, the bindings installed on it with their revisions, the host controller and its supply and connection state, the receiving programs, the programming terminal whose authority covers its bindings and the documentation terminal for its equipment. The record also lists the last events with their delivery result. The Ops tablet shows the same record at the aimed control, operates the control and edits its bindings (OPS-TABLET).
 
 The trace of every run started from a control begins with the event, the control ID, the binding and its revision.`),
       S(5, 'Repeated presses and stopping work', `What a second press does while work is still running is written in the binding (REPEAT, OPS-LANG §14): ignore it, report busy, queue one more run, or end the running program (issued work continues). A control labelled STOP is an ordinary control bound to a program that issues the equipment's own stop or cancel operation. Walking away from a panel, closing an editor or a WAIT timeout stops nothing.`),
-      S(6, 'Placement', `Controls for work that is started often sit beside the machinery or beside the programming terminal of the subsystem, so an edit can be saved and tried at the same place. The station has no generic launch panel: each control belongs to one piece of equipment or one documented service task.`),
+      S(6, 'Placement', `Controls for work that is started often sit beside the machinery or beside the programming terminal of the subsystem, so a binding changed on the Ops tablet can be tried at the same place. The station has no generic launch panel: each control belongs to one piece of equipment or one documented service task.`),
     ],
   });
 
@@ -1195,7 +1195,7 @@ losses (VOLUME): water lost from the closed loop since the installation reset (t
   });
 
   man({
-    id: 'WATER-SERVICE', rev: 7, title: 'Water recovery and garden water service manual', kind: 'service', terminal: 'doc.water', canonical: true,
+    id: 'WATER-SERVICE', rev: 8, title: 'Water recovery and garden water service manual', kind: 'service', terminal: 'doc.water', canonical: true,
     covers: { interfaces: ['WTR_CTL@1'] },
     legacy: { '1': 'operation', '2': 'controls', '3': 'troubleshooting.supply-transfers' },
     sections: [
@@ -1242,7 +1242,7 @@ losses (VOLUME): water lost from the closed loop since the installation reset (t
         { t: 'steps', items: [
           'To hold or release the fountain pumps, set FOUNTAIN PUMPS · HOLD / RUN to HOLD or RUN.',
           'For the evening programme, press FOUNTAINS · EVENING. A schedule change acts at the scheduled time, not at once.',
-          'To change what a control does, open its installed binding or garden_evening_water at the Water programming terminal, edit the operands, Save, leave the terminal and operate the control.',
+          'To change what a control does, aim at it, press Q and edit the operands of its installed binding on the Ops tablet, then Save, lower the tablet and operate the control. To change the programme itself, edit garden_evening_water at the Water programming terminal, Save and leave the terminal.',
         ] },
         { t: 'h', n: 'irrigation', text: 'Run irrigation or misting now' },
         { t: 'steps', items: [
@@ -1332,7 +1332,7 @@ losses (VOLUME): water lost from the closed loop since the installation reset (t
 
   // ============================================================ MANUALS: garden (doc.garden)
   man({
-    id: 'CROP-LIGHT', rev: 4, title: 'Crop lighting schedules', kind: 'service', terminal: 'doc.garden', canonical: true,
+    id: 'CROP-LIGHT', rev: 5, title: 'Crop lighting schedules', kind: 'service', terminal: 'doc.garden', canonical: true,
     covers: { interfaces: ['LGT_CTL@1'] },
     legacy: { '1': 'operation', '2': 'controls', '3': 'during-work.harvest' },
     sections: [
@@ -1368,7 +1368,7 @@ losses (VOLUME): water lost from the closed loop since the installation reset (t
         { t: 'steps', items: [
           'At the Grow hall panel set TERRACE LAMPS · EVENING / NIGHT to EVENING or NIGHT.',
           'To keep the grow lights on outside the photoperiod set CROP LIGHTS · AUTO / MANUAL to MANUAL; set AUTO to return to crop_16h.',
-          'To change a level or schedule operand, inspect the installed binding at the Grow hall programming terminal, edit it, Save, leave the terminal and operate the switch.',
+          'To change a level or schedule operand, aim at the switch, press Q, edit the operands of its installed binding on the Ops tablet and Save, then lower the tablet and operate the switch.',
         ] },
       ]),
       C('during-work', 'During work', [
@@ -1386,7 +1386,7 @@ losses (VOLUME): water lost from the closed loop since the installation reset (t
         { t: 'table', columns: ['Symptom', 'Check', 'Physical remedy'], rows: [
           ['Lamps dark although the schedule demands light (E-LGT-0601)', 'The supply of the lighting circuit and its breaker.', 'Restore the supply (POWER-SERVICE).'],
           ['Crop lights stay on after AUTO', 'The switch reads MANUAL, or the binding did not run.', 'Set the switch to AUTO again and read the schedule.'],
-          ['Terrace lamps do not follow the switch', 'The installed binding for the switch at the Grow hall programming terminal.', 'Restore the binding operands, Save, operate the switch again.'],
+          ['Terrace lamps do not follow the switch', 'The installed binding for the switch, on the Ops tablet at the switch.', 'Restore the binding operands on the Ops tablet, Save, operate the switch again.'],
         ] },
       ]),
       C('reference', 'Technical reference', [
@@ -1498,7 +1498,7 @@ Observations: items (INT, number of stock records), last_update (TEXT, ship time
           ['Kit for the job', 'Open the kit item record at a Stores terminal (STORES-GUIDE): quantity and reservations. The kit of the job is named in the job catalogue below.', 'No unreserved kit: the order is refused at acceptance, or its unit does not start (E-FAB-0502).'],
           ['Feedstock for the job', 'READ fab.printer_a.feedstock (unreserved mass on the line), or the feedstock item records at a Stores terminal.', 'Less unreserved feedstock than the order needs: refused at acceptance, or the build ends at the next unit (E-FAB-0501).'],
           ['Job record readable', 'The job record fab.jobs.* opens at the Robotics terminal.', 'Not a supported FAB_JOB, unreadable, or quantity outside 1 to 10 (E-FAB-0505).'],
-          ['Host controller and binding', 'READ ctl.fabrication.state; at the Robotics programming terminal list the bindings of ctl.fabrication.', 'START changes nothing, or Work shows the request not taken (E-FAB-0507).'],
+          ['Host controller and binding', 'READ ctl.fabrication.state at the Robotics programming terminal; the installed bindings of the START control on the Ops tablet at the control.', 'START does nothing, or Work shows the request not taken (E-FAB-0507).'],
           ['Fabricator free', 'READ fab.printer_a.state and queue.', 'Another order holds the machine: a later order waits its turn in order of arrival.'],
         ] },
       ]),
@@ -1524,9 +1524,9 @@ Observations: items (INT, number of stock records), last_update (TEXT, ship time
         ] },
         { t: 'h', n: 'other-job', text: 'Order another job or quantity' },
         { t: 'steps', items: [
-          'At the Robotics programming terminal open the binding bind.printer_a_start_button, or write a procedure that calls fab.printer_a.fabricate with job (a FAB_JOB record from the catalogue) and quantity (1 to 10).',
+          'To change the job or quantity, aim at the START control, press Q and edit the operands of its binding bind.printer_a_start_button on the Ops tablet; or write a procedure at the Robotics programming terminal that calls fab.printer_a.fabricate with job (a FAB_JOB record from the catalogue) and quantity (1 to 10).',
           'Raise the TIMEOUT of the wait on the order to at least the time per unit times the quantity; an order that outlasts the wait is reported failed by its run.',
-          'Save, leave the terminal and press the bound control, or start the procedure.',
+          'Save, leave the tablet or the terminal and press the bound control, or start the procedure.',
         ] },
         { t: 'h', n: 'stop', text: 'Stop a running build' },
         { t: 'steps', items: [
@@ -1555,7 +1555,7 @@ Observations: items (INT, number of stock records), last_update (TEXT, ship time
       ]),
       C('troubleshooting', 'Troubleshooting', [
         { t: 'table', columns: ['Symptom', 'Check', 'Remedy'], rows: [
-          ['START pressed, Work shows no new order', 'Control panel lamp; the bindings of ctl.fabrication; READ ctl.fabrication.state. A running order ignores a second press.', 'Restore the host controller or the binding at the Robotics programming terminal (E-FAB-0507). If an order is running, wait or stop it.'],
+          ['START pressed, Work shows no new order', 'Control panel lamp; the bindings of ctl.fabrication; READ ctl.fabrication.state. A running order ignores a second press.', 'Restore the host controller, or the binding on the Ops tablet at the control (E-FAB-0507). If an order is running, wait or stop it.'],
           ['Order refused at acceptance, E-FAB-0502', 'The kit item record at a Stores terminal: quantity and reservations of other orders.', 'Wait for the other order, or obtain kits; reservations of other orders do not count as free.'],
           ['Order refused or build ended, E-FAB-0501', 'READ fab.printer_a.feedstock against the order need (kg per unit times quantity).', 'Restock the feedstock records, or order fewer units.'],
           ['state stalled, no progress', 'Supply to fab.printer_a and the machine condition (INSPECT fab.printer_a).', 'Restore supply (POWER-SERVICE) or repair the machine (E-FAB-0503).'],
@@ -1571,7 +1571,7 @@ Observations: items (INT, number of stock records), last_update (TEXT, ship time
   };
   let fabBuilt = null;
   man({
-    id: 'FAB-SERVICE', rev: 4, title: 'Fabrication Hall · production and job catalogue', kind: 'service', terminal: 'doc.robotics', canonical: true,
+    id: 'FAB-SERVICE', rev: 5, title: 'Fabrication Hall · production and job catalogue', kind: 'service', terminal: 'doc.robotics', canonical: true,
     covers: { equipment: ['fab.printer_a'], interfaces: ['FAB_CTL@1'] },
     legacy: { '1': 'operation', '2': 'controls.job-catalogue' },
     get sections() {
@@ -1613,7 +1613,7 @@ Observations: detector_temperature (TEMPERATURE; the telescope needs its cryocoo
   }).covers.interfaces.push('SCI_DET@1');
 
   man({
-    id: 'OBS-OPS', rev: 7, title: 'Observatory operations', kind: 'service', terminal: 'doc.science', store: 'store.observatory', canonical: true,
+    id: 'OBS-OPS', rev: 8, title: 'Observatory operations', kind: 'service', terminal: 'doc.science', store: 'store.observatory', canonical: true,
     covers: { interfaces: ['SCI_OBS@1'] },
     legacy: { '1': 'controls', '2': 'troubleshooting', '3': 'records' },
     sections: [
@@ -1649,7 +1649,7 @@ Observations: detector_temperature (TEMPERATURE; the telescope needs its cryocoo
         { t: 'steps', items: [
           'Check the conditions under Before starting.',
           'At the Telescope exposure panel press EXPOSE · THALIA LIMB (or EXPOSE · SURVEY IMAGER). The panel status shows the accepted press and its run.',
-          'To observe another target or duration, edit the operands of the binding or SETTINGS of observe_target at the Observatory programming terminal and Save; then press the button again.',
+          'To observe another target or duration, edit the operands of the binding on the Ops tablet at the button, or the SETTINGS of observe_target at the Observatory programming terminal, and Save; then press the button again.',
           'Follow the run in Work and read job_state and shutter at the programming terminal.',
           'When the run ends, open the new record in DOC Records and read target, exposure, pointing error, instrument and quality.',
         ] },
@@ -1809,7 +1809,7 @@ uplink (TEXT): the neighbour the node uses as its uplink (primary or the pre-cab
   });
 
   man({
-    id: 'COMMS-SERVICE', rev: 10, title: 'Communications chain service manual', kind: 'service', terminal: 'doc.ops', canonical: true,
+    id: 'COMMS-SERVICE', rev: 11, title: 'Communications chain service manual', kind: 'service', terminal: 'doc.ops', canonical: true,
     covers: { interfaces: ['COM_RX@1', 'COM_PLAN@1'], equipment: ['comms.receiver_b', 'comms.relay_a'] },
     legacy: { '1': 'background', '2': 'before-starting', '3': 'controls', '4': 'completion', '5': 'procedure.contact-windows', '6': 'during-work.relay-queue' },
     sections: [
@@ -1855,8 +1855,8 @@ uplink (TEXT): the neighbour the node uses as its uplink (primary or the pre-cab
         ] },
         { t: 'h', n: 'edit', text: 'Change what a button does' },
         { t: 'steps', items: [
-          'At the Comms programming terminal open the binding bind.receiver_b_receive_button, or the program it runs.',
-          'Edit the binding or the SETTINGS of the program (contact_source, receiver, archive, band, bulk).',
+          'Aim at the button, press Q and open the binding bind.receiver_b_receive_button on the Ops tablet, or open the program it runs at the Comms programming terminal.',
+          'Edit the operands of the binding on the tablet, or the SETTINGS of the program at the terminal (contact_source, receiver, archive, band, bulk).',
           'Press Save. The new text applies to the next press.',
         ] },
         { t: 'h', n: 'partial', text: 'Continue a partial package' },
@@ -1898,7 +1898,7 @@ uplink (TEXT): the neighbour the node uses as its uplink (primary or the pre-cab
           ['Transfer slow or quality below 1', 'READ link_rate and temperature (noise above 40 degC), pointing_error.', 'Restore cooling (THERM-SERVICE §7) and pointing.'],
           ['Archive error, E-COM-0606', 'records.incoming powered, undamaged and with free capacity.', 'Restore the archive supply or free capacity (RECORDS); request the next contact.'],
           ['Program ended but no package is stored, E-COM-0609', 'Open the reception program that ran (reception_sequence or an edited copy). Competing causes: a copy edited so that it never transfers, or the contact ended before the package was complete. Compare with the records in records.incoming.', 'Restore the program text (Procedure, Change what a button does) and request the next contact.'],
-          ['Button pressed, nothing scheduled, E-COM-0608', 'Open bind.receiver_b_receive_button at the Comms programming terminal: binding installed and ctl.comms operating.', 'Reinstall the binding (OPS-LANG §11).'],
+          ['Button pressed, nothing scheduled, E-COM-0608', 'Aim at the button and press Q: the Ops tablet lists bind.receiver_b_receive_button as installed, and ctl.comms operates.', 'Restore the binding on the Ops tablet with Save (OPS-LANG §11).'],
         ] },
       ]),
       C('reference', 'Technical reference', [
@@ -2038,44 +2038,78 @@ uplink (TEXT): the neighbour the node uses as its uplink (primary or the pre-cab
     ],
   });
 
-  // Note: C-034: the handheld Ops tablet page; its controls reference is generated from the registry when the page is registered (init), so a control flagged remote appears without editing this page.
-  const tabletRemote = () => (O.controls ? O.controls.list().filter((c) => c.remote) : []).sort((a, b) => String(a.subsystem).localeCompare(String(b.subsystem)) || a.id.localeCompare(b.id));
-  const tabletTerms = (c) => (O.term ? O.term.list().filter((t) => (t.role === 'prog' && c.subsystem && (t.caps || []).includes(c.subsystem)) || (c.remote === 'routine' && (t.role === 'ops' || t.role === 'altops'))).map((t) => t.label || t.id) : []);
+  // Note: C-034 rev 2 (E-044, E-047/E-048): the Ops tablet page; the controls reference is generated from the registry when the page is registered, so a new control appears without editing this page. Generated blocks carry generated: true and stay out of the rev fingerprint.
+  const tabletTerms = (c) => {
+    const rec = O.controls && O.controls.record ? O.controls.record(c.id) : null;
+    const ids = rec && rec.programmingTerminals ? rec.programmingTerminals : [];
+    return ids.map((id) => { const t = O.term && O.term.get ? O.term.get(id) : null; return t ? t.label || t.id : id; });
+  };
+  // Note: one row per subsystem (the registry has hundreds of controls): the count, the terminals their bindings are edited as, and the first control as an example.
+  const tabletGroups = () => {
+    const by = new Map();
+    for (const c of (O.controls ? O.controls.list() : []).slice().sort((a, b) => a.id.localeCompare(b.id))) {
+      const k = c.subsystem || '—';
+      if (!by.has(k)) by.set(k, { subsystem: k, n: 0, terms: new Set(), first: c });
+      const g = by.get(k); g.n++; for (const t of tabletTerms(c)) g.terms.add(t);
+    }
+    return [...by.values()].sort((a, b) => a.subsystem.localeCompare(b.subsystem));
+  };
   man({
-    id: 'OPS-TABLET', rev: 1, title: 'Ops tablet · listing and operating physical controls', kind: 'service', terminal: 'doc.ops',
+    id: 'OPS-TABLET', rev: 2, title: 'Ops tablet · operating a control and editing its bindings', kind: 'service', terminal: 'doc.ops',
     covers: {},
     get sections() {
-      const rc = tabletRemote();
+      const gs = tabletGroups();
       return [
-        S(1, 'Purpose', `The Ops tablet is a handheld list of the physical controls of the station. It shows each control by the name it is registered under and by the legend on its plate, and it operates a control the same way a hand on the plate does: one contact, one event. The installed bindings decide what the contact starts (CTL-PANEL §3).
+        S(1, 'Purpose', `The Ops tablet is a handheld tool for the control you stand at. It shows the control by the name it is registered under and by the legend on its plate, operates it the way a hand on the plate does (one contact, one event), and edits its bindings. A binding is the link from one event of the control to a procedure, with the operands that apply to this control only (OPS-LANG §11, CTL-PANEL §3).
 
-The tablet adds nothing to what a control can do. It has no program editor, no Save, no Run or Apply, no schedule and no batch; programs are written and saved at the programming terminals (OPS-LANG §11). It is a tool you carry, not an assistant.`),
-        S(2, 'Raising and lowering', `Q raises the tablet while you walk and no console is open; Q or Esc lowers it. On a touch screen use the Tablet button. While it is raised you stand still and the station keeps running: pressure, fire and power faults act on you exactly as at a console. A console and the tablet are never open together, and the tablet lowers when the menu opens.
+The tablet works at the control only. It is not a remote device: it does not operate or edit anything you cannot reach with your hand, and it adds no authority of its own. It edits bindings only. Procedures and automatic programs are edited at the programming terminals (OPS-LANG §10); the tablet shows them read-only (Inspect procedure). It has no Run, no Apply, no schedule and no batch.`),
+        S(2, 'Raising and lowering', `Q raises the tablet while you walk and no console is open; Q or Esc lowers it. On a touch screen use the Tablet button. When you aim at a control, the prompt line shows a second key beside E: Q EDIT BINDING when a binding is installed, Q ADD BINDING when none is installed and one can be added, Q RECORD when the control can only be read. Q then opens the tablet on the Control tab of that control; with nothing aimed it opens the Here tab.
 
-Keys: Up and Down select, Enter operates, L lifts a cover, / filters, 1 2 3 switch tabs, ? lists the keys.`),
-        S(3, 'Tabs', `Near me lists the controls whose plate you can reach from where you stand, grouped by room and station. All controls lists every registered control in the same groups; open a group with Enter. Record shows the record of the selected control: identity, events, installed bindings with their revisions, host, receiving programs, programming terminal and manuals (CTL-PANEL §4). The Ops terminals keep the same record as the read-only reference.
+While the tablet is raised you stand still and the station keeps running: pressure, fire and power faults act on you exactly as at a console. A console and the tablet are never open together, and the tablet lowers when the menu opens. In the search field and in the source editor every key is text: Q, L, Enter, digits and / do not lower, operate or switch tabs there. Esc leaves the field first.`),
+        S(3, 'Tabs', `Control (tab 1) shows the selected control: status, source, time and quality, the action, who edits it (Editing as), and its installed bindings with their effective operands, with the buttons Edit binding, Inspect procedure, Remove binding and Add binding. Here (tab 2) lists the controls whose plate you can reach from where you stand, grouped by room and station. Program (tab 3) shows one binding for editing, with its header Editing as <terminal>, or a procedure read-only. Keys: Up and Down select on Here, Enter opens a control on Here and operates on Control, L lifts a cover, / searches, 1 2 3 switch tabs, ? lists the keys.
 
-Each row shows the plate legend, the registered name and one status word (Ready, Accepted, Busy, Blocked, Failed or Completed). Below the list the tablet shows the status with its time and quality, what is installed, whether and how you can operate the control, where its bindings are edited, and the control ID as the source.`),
+Each row shows the plate legend, the registered name and one status word (Ready, Accepted, Busy, Blocked, Failed or Completed). Below the list the tablet shows what is installed, whether you can operate the control, who edits its bindings (Editing as), and the control ID as the source.`),
         S(4, 'Operating a control', `The action button names the contact: Press for a button, Set ON or OFF for a switch, Turn key for a key switch, Select followed by the detent for a selector. A covered button needs Lift cover first and then Press within 8 seconds, as at the plate.
 
 The result appears directly below the action: delivered with the work it started, or no binding installed (the contact started nothing), or not delivered with the reason (no supply at the control, no path to its host). A refusal by the tablet fires no event and names the reason.`),
-        S(5, 'Reach at the plate', `A control is within reach when you are inside the envelope of its panel (2 m plus half the panel width), in front of the plate and in the same room. No aiming is needed. Out of reach, the tablet says why: too far, behind the panel, another room, or the panel is not installed. An unpowered or damaged panel is listed and stays blocked, as at the plate.`),
-        S(6, 'Reach through the network', `A control out of reach can be operated only through the ship network, and only when all of these hold:
+        S(5, 'Reach at the plate', `A control is within reach when you are inside the envelope of its panel (2 m plus half the panel width), in front of the plate and in the same room. Operating and editing use this one rule. Out of reach, the tablet says why: too far, behind the panel, another room, or the panel is not installed. An unpowered or damaged panel is listed and stays blocked, as at the plate. There is no network reach and no linked terminal: a control you cannot reach is shown read-only, never operated or edited.`),
+        S(6, 'Editing a binding', `On the Control tab press Edit binding to open the binding of the aimed control on the Program tab, and change its operands or its event; press Add binding for a control that has none. Save checks the draft (syntax, quantities, references, interfaces, capability) and installs a new revision; if you have moved out of reach the Program tab says Save needs reach and names why. Save installs only: it fires no event, starts no run and does not replay a past press. An invalid draft keeps the old revision and shows the exact error. Your unsaved draft is kept while the tablet is lowered and raised.
 
-  1  the control is marked as accepting a networked contact (the list below; everything else is unmarked);
-  2  a terminal with a live screen stands within 6 m of you in the same room, and the tablet links to it;
-  3  the terminal has power and its authority covers the control (a programming terminal of the control's subsystem; Ops terminals only for controls marked routine);
-  4  the control has supply and a working path to its host controller, and a network path from the terminal to the control exists.
+Remove binding acts at once, with no confirmation, and reports \"Removed <id>\" with its revision, history kept, Save restores it. It ends the active revision, keeps the whole history and fires nothing: work already accepted continues, and the next press of the control reports that no binding is installed. A procedure that a binding still calls is not removed; the refusal names the caller. Save restores a removed binding from its last revision.
 
-Covered buttons, key switches, controls without a host connection (the gate release buttons) and controls on a damaged panel are never operated through the network. The first failing condition is shown in words and nothing is fired. A cut cable, a dead host or a lost supply turns the entry back to plate only at the next refresh; restoring it turns it on again.`, true),
-        S(7, 'Honest readings', `Every state shows its source (the control ID), its time and its quality: live, or last known with the time and Unknown when the control or its host cannot be reached. The tablet refreshes at most once per second while raised and reads nothing while lowered. A state is never made up.`),
-        S(8, 'Trace', `An event from the tablet records its origin: pressed on the tablet at the plate, or pressed on the tablet from the linked terminal. The trace of a run started this way begins with that event, the control ID, the binding and its revision (CTL-PANEL §4).`),
-        { n: '9', h: '§9  Controls reference', blocks: [
-          { t: 'p', text: 'Registered controls: ' + (O.controls ? O.controls.list().length : 0) + '. Controls marked as accepting a networked contact: ' + rc.length + '. This table is generated from the control registry.' },
-          { t: 'table', columns: ['Control', 'Name', 'Legend', 'Subsystem', 'Linked terminal'], rows: rc.map((c) => [c.id, c.label, c.legend || '—', c.subsystem || '—', tabletTerms(c).join(', ') || '—']) },
+Procedures and automatic programs are not edited on the tablet. A programming terminal that is asked to Save a binding refuses and names where to do it: "Edit on Ops tablet (Q) at <control · station · room>" (TERMINAL-USE §5).`),
+        S(7, 'Editing as a programming terminal', `An edit has no authority of its own. The tablet names the programming terminal whose authority covers the program and shows it as Editing as <terminal>; the revision records that terminal and the tablet as the route. The first failing condition refuses the edit in words and changes nothing:
+
+  1  the control is registered;
+  2  a programming terminal is registered for the control or lists one of its bindings;
+  3  that terminal is a programming terminal;
+  4  it has power;
+  5  the program is a binding (a procedure is edited at its terminal);
+  6  the program is a binding of this control;
+  7  the terminal's own authority covers what the binding issues (V-CAP-0160).
+
+Standing next to a control therefore never lets you issue what the subsystem terminal could not (OPS-LANG §6, R-CAP-0003). A dead terminal blocks editing, not operating.`),
+        S(8, 'Honest readings', `Every state shows its source (the control ID), its time and its quality: live, or last known with the time and Unknown when the control or its host cannot be reached. The tablet refreshes at most once per second while raised and reads nothing while lowered. A state is never made up.`),
+        S(9, 'Trace', `An event from the tablet records its origin: pressed on the tablet at the plate. The trace of a run started this way begins with that event, the control ID, the binding and its revision (CTL-PANEL §4). A saved or removed binding revision records the terminal it was edited as and the tablet as the route.`),
+        { n: '10', h: '§10  Controls reference', blocks: [
+          { t: 'p', generated: true, text: 'Registered controls: ' + gs.reduce((n, g) => n + g.n, 0) + ' in ' + gs.length + ' subsystems. The table lists each subsystem with its controls and the programming terminals whose authority its bindings are edited as. It is generated from the control registry.' },
+          { t: 'table', generated: true, columns: ['Subsystem', 'Controls', 'Editing as', 'First control'], rows: gs.map((g) => [g.subsystem, String(g.n), [...g.terms].sort().join(', ') || '—', g.first.id]) },
         ] },
       ];
     },
+  });
+
+  // Note: E-047/E-048 terminal-use page: how to move through a console; the keys and words are those of the shipped navigation (design-ui §3).
+  man({
+    id: 'TERMINAL-USE', rev: 1, title: 'Using a console · moving, going back and continuing', kind: 'service', terminal: 'doc.ops',
+    covers: {},
+    sections: [
+      S(1, 'Views and drilling', `A console opens on its opening view. A tab or a digit key (1 to 9) starts a new path from that view. Enter or a click on an identifier opens the thing it names (an order, run, equipment, control, binding, program, breaker, door, alarm, error code or manual) in the view of this console that shows it, and keeps your place. Every identifier is a link, or it says where it is held: nothing is dead text.`),
+      S(2, 'Going back and up', `Each drill adds one step to the path. Back (the Backspace key, or the ‹ Back button in the breadcrumb row) returns one step to the exact previous view, selection and scroll. Up (the U soft key, or the Home key when the cursor is not on a list item) returns to the start of the path. The breadcrumb row above the view shows the path, for example Work › Replace link B › Hull service door 4; each crumb is a link, and a path of more than three steps shows the first, …, and the last. A tab click, a digit key, a soft key letter or the alarm strip starts a new path and clears the old one. R (NEXT REF) steps through the identifiers of the view where there are any.`),
+      S(3, 'Held at', `Some things are not shown at this console. The row then reads <name> · held at <terminal> (<room>): a manual is held at its documentation terminal, a program at its programming terminal, a control at its panel. Go there; the console gives you the place and nothing opens by itself.`),
+      S(4, 'Continue', `Open another console while your path there is empty and the first row can read Continue: <what you were following> ›. It is one link to the same thing, where this console can show it. The opening view is unchanged and nothing jumps by itself.`),
+      S(5, 'Editing from a console', `A programming terminal edits procedures and automatic programs and saves them (OPS-LANG §10). It shows a binding read-only. Save on a binding is refused with "Edit on Ops tablet (Q) at <control · station · room>": walk to the control, aim at it and press Q (OPS-TABLET §6). Operations and information consoles edit nothing.`),
+    ],
   });
 
   man({
@@ -2088,11 +2122,11 @@ Covered buttons, key switches, controls without a host connection (the gate rele
   });
 
   man({
-    id: 'LIFT-OPS', rev: 6, title: 'Lift operations', kind: 'service', terminal: 'doc.ops',
+    id: 'LIFT-OPS', rev: 7, title: 'Lift operations', kind: 'service', terminal: 'doc.ops',
     covers: { interfaces: ['LIFT_CTL@1', 'LIFT_DRV@1'], errors: ['E-LFT-0101', 'E-LFT-0102', 'E-LFT-0103', 'E-LFT-0104', 'E-LFT-0105', 'E-LFT-0106'] },
     sections: [
       S(1, 'Lifts', `Six spoke lifts transport.spoke_a … f (tilting sealed cabs, deck ↔ garden kiosk, about 92 s), the garden central lift transport.central (Station A · node · Station B through the full-height glass shaft, about 2 min) and the spindle transfer pod transport.pod (node dock ↔ traffic cupola, 432 m)${LVL.length ? '. The ' + LVL.length + ' below-deck level lifts (§7) connect the Ring deck with the room below: ' + lvList : ''}. Landing call buttons and car buttons are physical controls (CTL-PANEL): transport.<lift>.landing_<stop>.call_button and transport.<lift>.cab.button_<stop>. The Ops desk also has one garden call button per spoke lift (transport.spoke_<x>.garden_call_button), each bound to lift_landing_request with its lift and garden stop; level lifts have none.`),
-      S(2, 'Host and programs', `ctl.transport runs the whole lift software as installed source, edited at the Transport programming terminal:
+      S(2, 'Host and programs', `ctl.transport runs the whole lift software as installed source. Procedures and controllers are edited at the Transport programming terminal; bindings are edited on the Ops tablet at their control:
 
   BINDING lift_<x>_deck_call, lift_<x>_garden_call      landing buttons (x = a … f)
   BINDING lift_<x>_car_deck, lift_<x>_car_garden        car buttons
@@ -2403,7 +2437,7 @@ Response: keep the pipeway closed, do not enter without a PBA (an FFR is only fo
   const P = (lines) => lines.join('\n');
   const ROUTINES = [];
   const routine = (d) => { ROUTINES.push(d); return d; };
-  // Note: §12: a BINDING is its own installed source (stable id bind.*), hosted and edited with the program it starts.
+  // Note: §12: a BINDING is its own installed source (stable id bind.*), hosted with the program it starts and edited on the Ops tablet at its control.
   const BIND = (id, host, subsystem, rev, control, event, proc, repeat, operands, extra) => routine(Object.assign({
     id, name: id.replace(/^bind\./, ''), kind: 'binding', host, subsystem, rev,
     text: P(['BINDING ' + id.replace(/^bind\./, ''), '  ON      ' + control + ' ' + event, '  RUN     ' + proc, ...(operands || []).map((o) => '            ' + o), '  REPEAT  ' + repeat, 'END']),

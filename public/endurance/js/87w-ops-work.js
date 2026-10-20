@@ -303,6 +303,10 @@ window.__halcyonFile = "87w-ops-work.js";
       causeSource = blockedChild.c.key + ' ' + blockedChild.c.op;
       phase = 'Blocked' + (atBoundary ? ' at ' + (labelOf(atBoundary) || atBoundary) : '');
       phaseKind = 'blocked';
+    } else if (o.status === 'failed' || o.status === 'rejected') {
+      // Note: G21.5: a failed order keeps the boundary and cause its travel waited at (flags.blockedAt from the robot service).
+      const fb = o.flags && o.flags.blockedAt ? { op: o, c: { key: o.member, op: o.id } } : children.find((x) => x.op && x.op.flags && x.op.flags.blockedAt);
+      if (fb) { atBoundary = fb.op.flags.blockedAt.at; cause = fb.op.flags.blockedAt.why || null; causeSource = fb.c.key + ' ' + fb.c.op; }
     } else if (curPhase && curPhase.kind === 'travelling' && cur.op) {
       // Note: a robot standing at a door with no block flag is waiting for the passage or airlock cycle the child operation requested.
       const note = lastNote(cur) || '';
@@ -419,6 +423,9 @@ window.__halcyonFile = "87w-ops-work.js";
     return out;
   }
 
+  // Note: G21.5 row wording: the blocking equipment by name and id, then the cause class (no supply, blocked drive, interlock, not opened).
+  const whereText = (id) => { const l = labelOf(id); return (l && l !== id ? String(l).replace(/\s*\(.*\)$/, '') + ' ' : '') + '(' + id + ')'; };
+  const causeClass = (c) => { c = String(c || ''); return /no supply/.test(c) ? 'no supply' : /blocked|jammed|stalled/.test(c) ? 'blocked drive' : /interlock/.test(c) ? 'interlock' : /did not open|not cycled|opens only/.test(c) ? 'not opened' : c || 'reported dependency'; };
   const STATUS = { requested: 'Request accepted', queued: 'Queued', working: 'Working', blocked: 'Blocked', completed: 'Completed', failed: 'Failed', unknown: 'Unknown', rejected: 'Not started' };
   function statusLabel(r) {
     if (r.kind === 'event') return (r.baseLabel || r.statusLabel) + (r.cause ? ' — ' + r.cause : '');
@@ -427,9 +434,11 @@ window.__halcyonFile = "87w-ops-work.js";
       const chk = (r.timeline || []).find((x) => x.kind === 'check' && x.state === 'completed' && x.key !== 'ROB_DRV.report');
       return 'Completed at ' + O.clock.fmt(r.updatedAt) + (chk ? ' · ' + (chk.key === 'ROB_DRV.check_link' ? 'Link check' : chk.label.replace(/^Checking/, 'Check')) + ' passed' : '') + (r.returning ? ' · ' + (r.executorKind || 'executor') + ' returning' : '');
     }
+    if (r.state === 'failed' && r.boundary && r.cause) return 'Failed · waiting at ' + whereText(r.boundary) + ' \u2014 ' + causeClass(r.cause);
     if (r.state === 'failed') return 'Failed — ' + (r.errorCode || 'error') + (r.errorDetail ? ' · ' + r.errorDetail : '');
     if (r.callerTimedOut) return 'Caller timed out · ' + (r.state === 'blocked' ? 'Blocked' : (r.phase || 'work continues')) + ex;
-    if (r.state === 'blocked') return 'Blocked — ' + (r.cause || 'reported dependency') + (r.boundary ? ' (' + (labelOf(r.boundary) || r.boundary) + ')' : '');
+    if (r.state === 'blocked' && r.boundary) return 'Blocked · waiting at ' + whereText(r.boundary) + ' \u2014 ' + causeClass(r.cause);
+    if (r.state === 'blocked') return 'Blocked — ' + (r.cause || 'reported dependency');
     if (r.state === 'queued') return 'Queued' + ex;
     if (r.stale && r.state !== 'unknown') return (r.phase || STATUS[r.state]) + ' · Unknown — last sample';
     return r.phase || STATUS[r.state] || 'Unknown';
@@ -485,7 +494,8 @@ window.__halcyonFile = "87w-ops-work.js";
     const fuEvs = safe(() => O.events.history({ limit: 400 }), []) || [];
     for (const r of rows) if (r.kind === 'order' && (r.state === 'completed' || r.state === 'failed' || r.returning) && r.group !== 'attention') { r.followUps = followUpsOf(r, rows, runs, fuEvs); r.conditions = r.conditions.concat(registeredConditions(r)); }
     // Note: breaker-control event rows carry the supply guidance too (no order exists for a bare breaker press).
-    for (const r of rows) if (r.kind === 'event') r.conditions = r.conditions.concat(registeredConditions(r)); else if (r.kind === 'order' && r.group === 'attention') r.conditions = r.conditions.concat(registeredConditions(r, 'supply-breaker'));
+    for (const r of rows) if (r.kind === 'event') r.conditions = r.conditions.concat(registeredConditions(r)); else if (r.kind === 'order' && (r.group === 'attention' || (keepsCause(r) && r.boundary))) r.conditions = withGuidance(r);
+    for (const r of rows) if (r.kind === 'order' && keepsCause(r)) r.next = nextOf(r);
     rows.sort((a, b) => GRANK[a.group] - GRANK[b.group] || (b.createdAt || 0) - (a.createdAt || 0));
     let recent = 0;
     const lim = opts.recent === undefined ? 10 : opts.recent;
@@ -499,9 +509,53 @@ window.__halcyonFile = "87w-ops-work.js";
   W.byControl = (controlId, opts) => W.list(Object.assign({ recent: 200 }, opts || {})).filter((r) => r.controlId === controlId);
   W.byEvent = (eventId, opts) => W.list(Object.assign({ recent: 200 }, opts || {})).filter((r) => r.eventId === eventId);
   W.statusLabel = statusLabel;
+  // Note: blocked and failed rows keep their cause conditions (G21.5); the supply chain replaces the bare reported-block row when it resolves.
+  const keepsCause = (r) => r.state === 'blocked' || r.state === 'failed';
+  function withGuidance(r) {
+    // Note: chain order is dependents first: the door's supply above the breaker it relies on.
+    const CHAIN = ['boundary-supply', 'supply-breaker'];
+    const extra = registeredConditions(r, CHAIN).sort((x, y) => CHAIN.indexOf(x.id) - CHAIN.indexOf(y.id));
+    const base = extra.length && r.boundary ? r.conditions.filter((c) => c.id !== 'reported-block') : r.conditions;
+    return base.concat(extra.filter((c) => !base.some((b) => b.id === c.id)));
+  }
+  // Note: errors caused by the request's own arguments (spare named in the binding); the remedy is a binding change on the Ops tablet (E-044).
+  const ARG_ERRORS = ['E-STO-0301', 'E-STO-0303', 'E-ROB-0201', 'E-ROB-0202'];
+  const progKind = (id) => { const p = safe(() => O.prog.get(id), null); return p ? p.kind : null; };
+  const pressText = (id) => { const c = safe(() => O.controls.get(id), null); const l = c && c.legendLines ? c.legendLines : null; return l ? l.join(' / ') : (c && c.label) || id; };
+  // Note: one Next line from the deepest unmet condition (conditions are ordered dependents first); a binding change is made on the Ops tablet, a program change at a programming terminal.
+  function nextOf(r) {
+    const again = r.startControl ? ', then press ' + pressText(r.startControl.id) + ' again' : '';
+    const deep = (r.conditions || []).filter((c) => c.state !== 'met').slice(-1)[0] || null;
+    if (deep && deep.retrip) return { text: 'No ordinary remedy: ' + deep.label.replace(/^Supply breaker closed \u2014 /, '') + ' retrips on close (' + deep.retrip.code + '): leave it open and read the conductor fault (POWER manual, breaker retrips on close)', control: null, error: deep.retrip.code, none: true };
+    if (deep && deep.control) {
+      const ctl = safe(() => O.controls.get(deep.control.id), null);
+      const dev = String(deep.control.id).replace(/\.[a-z_]+$/i, '');
+      const panel = safe(() => O.term.list('panel').find((t) => t.device === dev), null);
+      const lines = ctl && ctl.legendLines ? ctl.legendLines : [];
+      const verb = (lines.find((x) => !String(labelOf(dev) || '').toLowerCase().includes(String(x).trim().toLowerCase())) || lines[lines.length - 1] || deep.control.label).replace(/\s+[IO]$/, '').trim();
+      const where = panel ? ' \u00b7 ' + panel.room + ' (' + panel.id + ')' : (deep.control.where ? ' \u00b7 ' + deep.control.where : '');
+      return { text: 'press ' + verb + ' on ' + (labelOf(dev) || dev) + where + again, control: deep.control.id, panel: panel ? panel.id : null, then: r.startControl ? r.startControl.id : null };
+    }
+    if (r.state === 'failed' && ARG_ERRORS.includes(r.errorCode) && r.bindingProgramId) {
+      // Note: E-047/E-048: only bindings are changed on the Ops tablet; an automatic program is changed at the first programming terminal that lists it.
+      const host = safe(() => O.term.list('prog').find((t) => O.prog.list(t.id).some((p) => p.id === r.bindingProgramId)), null);
+      if (host && progKind(r.bindingProgramId) !== 'binding') return { text: 'change ' + r.bindingProgramId + ' at ' + host.label + ' \u00b7 ' + host.room + ' (' + host.id + ')' + again, program: r.bindingProgramId, terminal: host.id, control: null, then: r.startControl ? r.startControl.id : null };
+      const at = r.startControl ? ' (aim at ' + pressText(r.startControl.id) + (r.startControl.where ? ' \u00b7 ' + r.startControl.where : '') + ')' : '';
+      return { text: 'change ' + r.bindingProgramId + ' on the Ops tablet' + at + again, binding: r.bindingProgramId, control: null, then: r.startControl ? r.startControl.id : null };
+    }
+    if (deep) return { text: 'No ordinary remedy: ' + deep.label + (deep.detail ? ' \u2014 ' + deep.detail : ''), control: null, none: true };
+    return { text: 'No ordinary remedy: ' + (r.errorCode ? r.errorCode + (r.errorDetail ? ' \u00b7 ' + r.errorDetail : '') : (r.cause || 'cause not reported')), control: null, none: true };
+  }
+  // Note: guidance for one blocking equipment at one terminal: the same conditions and Next line a blocked row shows (checks loop it over every route boundary).
+  W.boundaryGuidance = (target, term) => {
+    const r = { kind: 'order', terminal: term || null, state: 'blocked', boundary: target, executorId: null, conditions: [], startControl: null };
+    r.conditions = withGuidance(r);
+    r.next = nextOf(r);
+    return { target, conditions: r.conditions, next: r.next };
+  };
   function registeredConditions(row, only) {
     const out = [];
-    for (const c of CONDS) { if ((!only || c.id === only) && safe(() => c.applies(row), false)) { const v = safe(() => c.evaluate(row), null); if (v) out.push(Object.assign({ id: c.id }, v)); } }
+    for (const c of CONDS) { if ((!only || [].concat(only).includes(c.id)) && safe(() => c.applies(row), false)) { const v = safe(() => c.evaluate(row), null); if (v) out.push(Object.assign({ id: c.id }, v)); } }
     return out;
   }
 
@@ -533,6 +587,8 @@ window.__halcyonFile = "87w-ops-work.js";
     },
   });
   // Note: supply guidance from registered dependencies: a breaker control row, or an order on equipment whose supply circuit has a feeder breaker, names that breaker, its live state, what it supplies and its CLOSE control.
+  // Note: G21.5: the supply asked about is the blocking equipment's (door, hatch, gate), else the executor's.
+  const supplyTarget = (row) => row.boundary || row.executorId || null;
   const supplyOf = (row) => safe(() => {
     let breaker = null, circuits = [];
     if (row.kind === 'event') {
@@ -540,27 +596,53 @@ window.__halcyonFile = "87w-ops-work.js";
       if (!b || !O.power.breaker(b)) return null;
       breaker = b;
       circuits = O.deps.edges().filter((e) => e.via === 'feeder breaker' && e.to === b).map((e) => e.from);
-    } else if (row.executorId) {
-      for (const e of O.deps.of(row.executorId)) if (e.kind === 'power') { const f = O.deps.of(e.to).find((x) => x.via === 'feeder breaker'); if (f) { breaker = breaker || f.to; if (f.to === breaker) circuits.push(e.to); } }
-      if (!breaker) return null;
+    } else if (supplyTarget(row)) {
+      const sp = O.deps.supplyOf(supplyTarget(row));
+      if (!sp) return null;
+      const st = (b) => safe(() => O.power.breaker(b.id).state, null);
+      const bk = sp.breakers.find((b) => st(b) && st(b) !== 'closed') || sp.breakers[0];
+      breaker = bk.id; circuits = bk.circuits.slice();
     } else return null;
     const supplies = [];
     for (const c of circuits) for (const d of O.deps.dependents(c)) if (!supplies.includes(d.from)) supplies.push(d.from);
     return { breaker, supplies };
   }, null);
+  // Note: the re-trip diagnostic of a breaker when it is the cause of its latest trip (trip unit raises it at the instant of the trip).
+  const retripOf = (b) => safe(() => {
+    const br = O.power.breaker(b);
+    const d = O.diag.log((x) => x.code === 'E-PWR-0102' && x.device === b).slice(-1)[0];
+    return br && d && Number.isFinite(br.lastTrip) && d.t >= br.lastTrip ? { code: d.code, diag: d.id, title: d.title, t: d.t } : null;
+  }, null);
   W.addCondition({
     id: 'supply-breaker',
-    applies: (row) => !!row.terminal && (row.kind === 'event' ? /^power\.cb\./.test(row.controlId || '') : row.executorId && ['failed', 'blocked'].includes(row.state)) && !!supplyOf(row),
+    applies: (row) => !!row.terminal && (row.kind === 'event' ? /^power\.cb\./.test(row.controlId || '') : supplyTarget(row) && ['failed', 'blocked'].includes(row.state)) && !!supplyOf(row),
     evaluate(row) {
       const sp = supplyOf(row), ob = observe(row.terminal, sp.breaker, 'state');
       const v = ob.known ? String(plain(ob.sample.v)) : null;
       const rec = safe(() => O.consoles.controlRecord(sp.breaker + '.close_button'), null);
       const names = sp.supplies.slice(0, 4).map((d) => labelOf(d) || d), more = sp.supplies.length - names.length;
       const state = !ob.known ? 'unknown' : v === 'closed' ? 'met' : 'unmet';
+      // Note: G21.5: a breaker whose last trip is a re-trip on close (E-PWR-0102) has a persisting fault; CLOSE is no remedy.
+      const retrip = state !== 'met' ? retripOf(sp.breaker) : null;
+      if (retrip) return { label: 'Supply breaker closed \u2014 ' + (labelOf(sp.breaker) || sp.breaker), state: 'unmet', detail: sp.breaker + ' ' + v + ' \u00b7 retrips on close \u2014 ' + retrip.code + ' (' + retrip.title + ')', supplies: sp.supplies.slice(), control: null, retrip, source: ob.sample ? ob.sample.src : null, sampledAt: ob.sample ? ob.sample.t : null, quality: ob.sample ? ob.sample.quality : 'none' };
       const detail = ob.known
         ? sp.breaker + ' ' + v + (ob.reachable ? '' : ' (last sample)') + (state === 'unmet' ? ' · supplies ' + names.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') + (rec ? ' · close with ' + rec.label + (rec.where ? ' at ' + rec.where : '') : '') : '')
         : 'no current path to ' + sp.breaker + ' from this terminal' + (rec ? ' · if open, close with ' + rec.label + (rec.where ? ' at ' + rec.where : '') : '');
       return { label: 'Supply breaker closed — ' + (labelOf(sp.breaker) || sp.breaker), state, detail, supplies: sp.supplies.slice(), control: state !== 'met' && rec ? { id: rec.id, label: rec.label, where: rec.where || null } : null, source: ob.sample ? ob.sample.src : null, sampledAt: ob.sample ? ob.sample.t : null, quality: ob.sample ? ob.sample.quality : 'none' };
+    },
+  });
+  // Note: G21.5: the blocking equipment itself has supply (parts fed by their circuits); listed above the breaker it relies on.
+  W.addCondition({
+    id: 'boundary-supply',
+    applies: (row) => !!row.terminal && row.kind === 'order' && !!row.boundary && ['failed', 'blocked'].includes(row.state) && !!safe(() => O.deps.supplyOf(row.boundary), null),
+    evaluate(row) {
+      const sp = O.deps.supplyOf(row.boundary);
+      const st = (b) => safe(() => O.power.breaker(b.id).state, null);
+      const off = sp.breakers.filter((b) => st(b) !== 'closed');
+      const b = safe(() => O.atmo.boundary(row.boundary), null);
+      const powered = b && b.powered !== undefined ? b.powered !== false : !off.length;
+      const what = sp.parts.length ? row.boundary + ' parts fed by ' : row.boundary + ' fed by ';
+      return { label: 'Door has supply \u2014 ' + (labelOf(row.boundary) || row.boundary), state: powered ? 'met' : 'unmet', detail: what + sp.circuits.join(', '), parts: sp.parts.slice(), circuits: sp.circuits.slice(), source: row.boundary, sampledAt: O.clock.t, quality: 'good' };
     },
   });
   W.followUps = (orderId, opts) => {

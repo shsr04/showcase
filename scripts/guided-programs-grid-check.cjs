@@ -1,14 +1,16 @@
 'use strict';
-// Note: G20 grid check of the Programs tab (C-011, A63): every programming terminal renders 'editor' through the Node render smoke (no browser).
-// Note: PGGRID_MUTANT=chain|saveabove|table rewrites the rendered DOM like a weak implementation would; the check must then fail.
+// Note: G20 grid check of the Programs tab (C-011, A63): every programming terminal renders 'editor', and the Ops tablet Program tab renders the same editor per binding (Node render smoke, no browser).
+// Note: PGGRID_MUTANT=chain|saveabove|table|roedit rewrites the rendered DOM like a weak implementation would; the check must then fail.
 const { createRenderer } = require('./lib/render-smoke.cjs');
 const { killed, survived, broken, unknown } = require('./lib/mutate.cjs');
 const MUT = process.env.PGGRID_MUTANT || '';
-const MUTANTS = ['chain', 'saveabove', 'table'];
+const MUTANTS = ['chain', 'saveabove', 'table', 'roedit'];
 if (MUT && !MUTANTS.includes(MUT)) unknown(MUT, MUTANTS);
 // Note: panel order of the editor view, top to bottom; 'ops' and 'save' and 'run' are optional.
 const ORDER = ['pick', 'starts', 'ops', 'src', 'act', 'save', 'run'];
 const REQUIRED = ['pick', 'starts', 'src', 'act'];
+// Note: 'binding' when the Ops tablet owns the program (T.isBinding, set once the renderer exists); E-047: a terminal shows it read only.
+let kindOf = () => null;
 const CAP = +(process.env.PGGRID_CAP || 16);
 const fails = [];
 let passes = 0, failed = 0;
@@ -16,7 +18,7 @@ const ok = (c, msg) => { if (c) passes++; else { failed++; if (fails.length < 40
 const all = (root) => { const out = []; const walk = (n) => { for (const c of n.childNodes || []) if (c.nodeType === 1) { out.push(c); walk(c); } }; walk(root); return out; };
 const cls = (e) => String(e.className || '').split(/\s+/);
 const panelOf = (root, k) => root.querySelector('section.pg-' + k);
-const rowsOf = (sec) => sec.children.filter((c, i) => !(i === 0 && cls(c).includes('og-row') && cls(c).includes('full') && cls(c).includes('bold')));
+const rowsOf = (sec) => sec.children.filter((c, i) => !(i === 0 && cls(c).includes('og-row') && cls(c).includes('full') && c.getAttribute('data-strong') === 'title'));
 const text = (e) => String(e.textContent || '').replace(/\s+/g, ' ').trim();
 
 // Note: mutants model weak layouts: chain = Starts-from as one wrapped row of boxes with arrows; saveabove = Save result moved above the source; table = a 5-column operand table.
@@ -28,6 +30,9 @@ function mutate(root, doc) {
     const flow = doc.createElement('div'); flow.className = 'pg-flow';
     rows.forEach((r, i) => { if (i) { const a = doc.createElement('span'); a.textContent = '→'; flow.appendChild(a); } const b = doc.createElement('button'); b.className = 'pg-box'; b.setAttribute('data-item', ''); b.setAttribute('data-k', r.getAttribute('data-k')); b.textContent = text(r); flow.appendChild(b); r.remove(); });
     s.appendChild(flow);
+  } else if (MUT === 'roedit') {
+    // Note: a terminal that lets a read-only binding source be typed into (E-047 broken).
+    for (const t of all(root).filter((e) => e.tagName === 'TEXTAREA')) t.readOnly = false;
   } else if (MUT === 'saveabove') {
     const sv = panelOf(root, 'save'), src = panelOf(root, 'src');
     if (sv && src) src.parentNode.insertBefore(sv, src);
@@ -59,7 +64,14 @@ function editorRules(root, where, o = {}) {
   common(root, where);
   const els = all(root), idx = (e) => els.indexOf(e);
   const pn = Object.fromEntries(ORDER.map((k) => [k, panelOf(root, k)]));
-  for (const k of REQUIRED) ok(!!pn[k], `${where}: panel pg-${k} present`);
+  const onRow = pn.pick ? pn.pick.querySelector('[data-item][aria-selected="true"]') : null;
+  const selId = o.prog || (onRow ? String(onRow.getAttribute('data-k') || '').replace(/^pg:/, '') : null);
+  const ro = !o.tablet && !!selId && kindOf(selId) === 'binding';
+  for (const k of REQUIRED) if (!(o.tablet && k === 'pick') && !(ro && k === 'act')) ok(!!pn[k], `${where}: panel pg-${k} present`);
+  // Note: E-047: at a terminal a binding has no Save or Revert, a read-only source and the Ops tablet hand-off row.
+  if (ro) ok(!pn.act && !!pn.src && !!pn.src.querySelector('[data-fk="tablet-hint"]') && !!pn.src.querySelector('.code.ro') && ![...pn.src.querySelectorAll('textarea')].some((t) => !t.readOnly), `${where}: binding read only at the terminal (no Actions, hint row, read-only code)`);
+  // Note: the Ops tablet locks the editor to one binding (G19.1, E-047): no Pick rail there.
+  if (o.tablet) ok(!pn.pick, `${where}: no Pick rail on the tablet`);
   const seq = ORDER.filter((k) => pn[k]).map((k) => [k, idx(pn[k])]);
   for (let i = 1; i < seq.length; i++) ok(seq[i - 1][1] < seq[i][1], `${where}: ${seq[i - 1][0]} above ${seq[i][0]}`);
   if (pn.act && pn.src) { const sib = pn.src.parentNode.children; ok(sib[sib.indexOf(pn.src) + 1] === pn.act, `${where}: Actions directly under Source`); }
@@ -80,12 +92,13 @@ function editorRules(root, where, o = {}) {
     for (const n of nodes) ok(cls(n).includes('og-row') && n.children.length === 3, `${where}: node ${n.getAttribute('data-k')} is a 3-column row`);
     ok(pn.starts.querySelectorAll('[data-k^="node:"].on').length === 1, `${where}: one selected node`);
   }
-  if (pn.src) ok(!!pn.src.querySelector('[data-pane]'), `${where}: Source holds the code editor`);
+  if (pn.src && !ro) ok(!!pn.src.querySelector('[data-pane]'), `${where}: Source holds the code editor`);
   return pn;
 }
 
 (async () => {
   const R = await createRenderer();
+  kindOf = (id) => R.ev(`return H.ops.tablet && H.ops.tablet.isBinding(${JSON.stringify(id)}) ? 'binding' : 'other';`);
   const t0 = Date.now();
   try {
     const terms = R.terminals().filter((t) => R.views(t.id).includes('editor'));
@@ -142,6 +155,39 @@ function editorRules(root, where, o = {}) {
       }
     }
     ok(runViews >= 1, 'Latest run panel rendered (and ordered last) in ' + runViews + ' views');
+    // Note: the Ops tablet Program tab mounts the same editor (87a) with the tablet kit; the same grid rules hold for every editable binding (sampled, data-driven).
+    let tabletViews = 0;
+    {
+      const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+      R.ev(`H.app = { started: true, paused: false, opening: false, newAttemptBusy: false, console: null }; H.camera = { mode: 'walk', pos: [0, 0, 0] }; H.time = H.time || { real: 0 };
+        H.input = { captured: false, touchActive: false, clear() {}, exitLock() {}, capture() {} }; return 1;`);
+      if (R.ev('return typeof H.ops.tabletUi;') === 'undefined') { const f = path.join(__dirname, '../public/endurance/js/87e-ops-tablet-ui.js'); R.w.sandbox.__halcyonFileError = (n, e) => { throw e; }; vm.runInContext(fs.readFileSync(f, 'utf8'), R.w.sandbox, { filename: f }); }
+      // Note: layout fixture: every plate counts as within reach so the Save path reaches the core validator.
+      R.ev('H.ops.tablet.reach = () => ({ ok: true, check: null, reason: null }); H.ops.tabletUi.open(); return 1;');
+      const pairs = R.ev(`const out = []; for (const c of H.ops.controls.list()) { for (const b of H.ops.tablet.bindingsOf(c.id)) if (H.ops.tablet.authority(c.id, b).ok && !out.some((x) => x[1] === b)) out.push([c.id, b]); } return out;`);
+      ok(pairs.length >= 3, 'tablet: editable bindings found: ' + pairs.length);
+      const step = Math.max(1, Math.ceil(pairs.length / CAP));
+      const troot = R.doc.getElementById('ops-tablet');
+      pairs.filter((x, i) => i % step === 0).forEach(([cid, b], i) => {
+        R.ev(`H.ops.tabletUi.pick(${JSON.stringify(cid)}); H.ops.tabletUi.edit(${JSON.stringify(b)}); return 1;`);
+        let main = troot.querySelector('.tb-prog');
+        ok(!!main, `tablet ${b}: Program tab mounts the editor`);
+        if (!main) return;
+        mutate(main, R.doc); editorRules(main, 'tablet ' + b, { tablet: true }); tabletViews++;
+        if (i) return;
+        const rev = R.ev(`return H.ops.prog.get(${JSON.stringify(b)}).active.rev;`);
+        const ta = main.querySelector('section.pg-src [data-pane] textarea');
+        ta.value = ta.value + '\nTHIS IS NOT A STATEMENT ((\n'; ta.dispatch('input');
+        main.querySelector('section.pg-act [data-act="save"]').click();
+        main = troot.querySelector('.tb-prog');
+        mutate(main, R.doc); editorRules(main, `tablet ${b} after invalid save`, { tablet: true, needSave: true });
+        const sv = panelOf(main, 'save');
+        ok(!!sv && /Program is invalid! Changes not applied\./.test(text(sv)), `tablet ${b}: invalid Save text in Save result (${sv ? text(sv).slice(0, 80) : 'none'})`);
+        ok(R.ev(`return H.ops.prog.get(${JSON.stringify(b)}).active.rev;`) === rev, `tablet ${b}: installed revision kept`);
+        saves++;
+      });
+      ok(tabletViews >= 3, 'tablet Program renders: ' + tabletViews);
+    }
     // Note: the Ops console inspection view shares the Pick panel and the grid rules.
     for (const t of R.terminals().filter((x) => R.views(x.id).includes('programs'))) {
       const main = R.render(t.id, 'programs');
@@ -150,7 +196,7 @@ function editorRules(root, where, o = {}) {
       ok(!!pick && !!src && all(main).indexOf(pick) < all(main).indexOf(src), `${t.id} programs: Pick above Source`);
       inspected++;
     }
-    console.log(`guided-programs-grid-check: ${views} editor renders, ${saves} invalid saves, ${runViews} with Latest run, ${inspected} inspection views, ${passes} PASS, ${failed} FAIL, ${((Date.now() - t0) / 1000).toFixed(1)} s${MUT ? ' (mutant ' + MUT + ')' : ''}`);
+    console.log(`guided-programs-grid-check: ${views} editor renders, ${tabletViews} tablet Program renders, ${saves} invalid saves, ${runViews} with Latest run, ${inspected} inspection views, ${passes} PASS, ${failed} FAIL, ${((Date.now() - t0) / 1000).toFixed(1)} s${MUT ? ' (mutant ' + MUT + ')' : ''}`);
   } finally { R.close(); }
   for (const f of fails) console.log('FAIL ' + f);
   // Note: a mutant is killed by the first failed grid rule; a clean run under a mutant means it survived.

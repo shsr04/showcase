@@ -327,6 +327,8 @@ window.__halcyonFile = "86a-ops-docs.js";
     }
     // Note: live-state claims in static prose (G5, RC16-g4b-2) are part of the audit of every canonical, service and drawing page.
     if (D.livelinted(d)) for (const x of D.liveClaims(d)) issues.push('live claim ' + x);
+    // Note: E-047: no authored page tells the player to edit or save a binding at a programming terminal.
+    if (!d.generated) for (const x of D.bindingTerminalClaims(d)) issues.push('binding edited at a terminal: ' + x);
     return issues;
   };
   // Note: a static page may state design facts and dated records ("on D177"), never present state; each pattern is one way to say "now".
@@ -342,6 +344,26 @@ window.__halcyonFile = "86a-ops-docs.js";
     }
     return hits;
   };
+
+  // Note: E-047/E-048: a binding is edited on the Ops tablet at its control; a page may not send the player to a programming terminal to edit or save one (procedures and automatic programs stay there).
+  D.BINDING_EDIT_VERB = /\b(edit(?:s|ed|ing)?|save[sd]?|saving|open(?:s|ed)?|change[sd]?|changing|restore[sd]?|reinstall(?:s|ed)?|rebind(?:s|ing)?)\b/i;
+  // Note: scopes are one sentence of prose, one list item, or one whole table row (cells joined), so a phrase split over cells is still one claim.
+  D.claimScopes = (d) => {
+    const out = [];
+    const flat = (v) => (v == null ? '' : typeof v === 'string' ? v : Array.isArray(v) ? v.map(flat).join(' ') : typeof v === 'object' ? Object.values(v).map(flat).join(' ') : String(v));
+    for (const s of d.sections || []) {
+      out.push(String(s.h || ''));
+      for (const b of D.blocks(s)) {
+        if (b.generated || b.t === 'example' || b.t === 'figure' || b.t === 'reference' || b.t === 'errors') continue;
+        if (b.text) for (const x of String(b.text).split(/(?<=[.!?])\s+|\n+/)) out.push(x);
+        for (const i of b.items || []) out.push(flat(i));
+        for (const r of b.rows || []) out.push(flat(r));
+      }
+    }
+    return out.filter((x) => x.trim());
+  };
+  D.bindingTerminalClaim = (t) => D.BINDING_EDIT_VERB.test(t) && /\bbindings?\b/i.test(t) && /\bprogramming terminals?\b/i.test(t) && !/\bOps tablet\b/.test(t);
+  D.bindingTerminalClaims = (d) => D.claimScopes(d).filter(D.bindingTerminalClaim).map((x) => x.slice(0, 90));
 
   H.addModule({
     name: 'ops-docs',

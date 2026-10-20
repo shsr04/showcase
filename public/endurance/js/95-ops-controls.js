@@ -136,8 +136,8 @@ window.__halcyonFile = "95-ops-controls.js";
   const RADS = eqOf('THM_RAD').map((r) => r.slice(17));
   // Note: hull mission routes as the docking sequencer documents them (84 MISSION values).
   const ROUTES = { s4: ['HULL SURVEY', 'SECTOR 4'], s6: ['HULL SURVEY', 'SECTOR 6'], radiator_b: ['SURVEY', 'RADIATOR B'], spindle: ['SURVEY', 'SPINDLE'] };
-  // Note: C-034: the hull crawler survey missions are the first controls that accept a networked tablet contact (non-hazard missions; the docking programming terminal covers them).
-  const survey = (k) => B('docking.sequencer.survey_' + k + '_button', ROUTES[k].join('|'), 'Hull crawler · ' + ROUTES[k].join(' ').toLowerCase() + ' mission', 'ctl.docking', 'docking', 'white', { remote: true });
+  // Note: hull crawler survey missions, one button per documented route.
+  const survey = (k) => B('docking.sequencer.survey_' + k + '_button', ROUTES[k].join('|'), 'Hull crawler · ' + ROUTES[k].join(' ').toLowerCase() + ' mission', 'ctl.docking', 'docking', 'white');
   const lockCycle = (lock, legend, label, host, sub) => B(lock + '.cycle_button', legend, label, host, sub, 'yellow', { lamp: lockLamp(lock) });
   // Note: records replication (REC_DRV.replicate) per store to the Haven D backup; Haven D replicates to Haven A.
   const STORES = eqOf('REC_DRV');
@@ -345,7 +345,7 @@ window.__halcyonFile = "95-ops-controls.js";
       const a = OPS.term.get(c.station.anchor);
       OPS.controls.add({
         id: c.id, label: c.label, kind: c.kind, values: c.kind === 'selector' ? c.values.slice() : undefined, initial: c.initial,
-        host: c.host, bus: c.station.bus, subsystem: c.sub, station: c.station.id, guard: !!c.guard, remote: c.remote || false, legend: c.legend.replace('|', ' · '), legendLines: c.legend.split('|'),
+        host: c.host, bus: c.station.bus, subsystem: c.sub, station: c.station.id, guard: !!c.guard, legend: c.legend.replace('|', ' · '), legendLines: c.legend.split('|'),
         location: { area: a ? a.area : c.station.area || null, room: (a ? a.room + ' · ' : '') + c.station.label, pos: c.pos || null },
         powered: c.powered || c.station.powered || undefined,
         pos: c.pos || null, normal: c.normal || null, docTerminal: DOC_OF[c.sub] || null, progTerminal: PROG_OF[c.sub] || null,
@@ -512,6 +512,8 @@ window.__halcyonFile = "95-ops-controls.js";
     operate,
     // Note: test seam: returns draw(ctx, o) that paints the plate of station `id` into a 2D context with relProbe = o.rel (a release view) and reports {w, h, sx, sy} in canvas px and px per m.
     drawPlateDebug: (id) => { const st = STATIONS.find((q) => q.id === id); if (!st) return null; return (ctx, o = {}) => { const W = st.hw * 2 - 0.024, ph = plateH(st), w = Math.round(512 * (W + 0.024) / 0.9), h = Math.round((w * ph) / W), saved = relProbe; relProbe = o.rel ? () => o.rel : saved; try { drawPlate(ctx, w, h, null, { st }); } finally { relProbe = saved; } return { w, h, sx: w / W, sy: h / ph }; }; },
+    // Note: G22.3: true for a panel control whose station has no placed pose (or that is missing); ids without a panel station are placed by their own module and answer false.
+    unplaced: (id) => { const c = ALL.get(id); return !!c && (!!c.missing || !c.pos); },
     lamp: (id) => { const c = ALL.get(id); return c ? lampOf(c) : null; },
     // Note: G4: { state: ready|accepted|busy|blocked|failed|completed, text, lamp 0|1|2, since, detail, event } for any registered control, or null.
     status: (id) => { const c = ALL.get(id); return c && !c.foreign && !c.missing ? Object.assign({}, statusOf(c)) : null; },
@@ -1026,6 +1028,8 @@ window.__halcyonFile = "95-ops-controls.js";
     }
     if (!pick) return null;
     const c = pick.c;
+    // Note: G19.5: the Q chip rides on the offer as a generic alt field; the tablet model derives its wording from the control record.
+    offer.alt = H.ops.tablet && H.ops.tablet.altOffer ? H.ops.tablet.altOffer(c.id) : null;
     const lg = c.legend.replace('|', ' · ');
     if (c.kind === 'button') offer.prompt = c.guard && !(guardUntil.get(c.id) > nowReal()) ? 'Lift cover · ' + lg : 'Press ' + lg;
     else if (c.kind === 'switch' || c.kind === 'key') offer.prompt = (c.kind === 'key' ? 'Turn key · ' : 'Switch · ') + lg + ' → ' + c.values[detent(c) === 1 ? 0 : 1];

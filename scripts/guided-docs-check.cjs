@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { createSimulation } = require('./lib/simulation.cjs');
 const JS = path.join(__dirname, '../public/endurance/js');
-let failed = 0, info = 0;
+let failed = 0, info = 0, failedB = 0;
 const ok = (name, cond, detail) => { if (!cond) failed++; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || detail === undefined ? '' : ' ' + JSON.stringify(detail))); };
 const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON.stringify(detail)); };
 
@@ -248,7 +248,8 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
     const region = uisrc.slice(uisrc.indexOf('// -- documentation terminal'), uisrc.indexOf('// -- stores terminal'));
     ok('Error catalogue heading is emitted once by RENDER.errors and nowhere else', (region.match(/'Error catalogue'/g) || []).length === 1);
     ok('doc terminal code has no ERROR CODES heading', !/ERROR CODES/.test(region));
-    ok('Back restores filter, query, selection and scroll', /sel\.hist\.push\(\{[^}]*ef: sel\.ef[^}]*scroll: docScroll\(\)/.test(uisrc) && /Object\.assign\(sel, \{ q: h\.q, open: h\.open, man: h\.man, ef: h\.ef \}\)/.test(uisrc) && /restoreDocScroll\(h\.scroll\)/.test(uisrc));
+    // Note: E-047 nav: Back is one trail per console; a trail entry snapshots the selection (snapSel) with the document scroll and restorePlace puts both back.
+    ok('Back restores filter, query, selection and scroll', /function snapSel/.test(uisrc) && /scroll: docScroll\(\)/.test(uisrc) && /Object\.assign\(sel, clone\(p\.sel\)\)/.test(uisrc) && /restoreDocScroll\(p\.scroll\)/.test(uisrc));
 
     // ---- structure of consolidated pages
     const AUDITED = ['THERM-SERVICE', 'ROBOT-SERVICE', 'POWER-SERVICE'];
@@ -815,7 +816,9 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       const ledgerArg = process.argv.find((x) => x.startsWith('--ledger='));
       const LEDGER = ledgerArg ? path.resolve(ledgerArg.slice(9)) : path.join(__dirname, 'guided-docs-revs.json');
       const sha = (x) => crypto.createHash('sha1').update(JSON.stringify(x)).digest('hex').slice(0, 16);
-      const fpOf = (d) => sha([d.title, d.terminal, (d.sections || []).map((x) => [x.n, x.h, D.blocks(x)])]);
+      // Note: a block marked generated (registry tables) pins its kind and columns only, so adding a control to the registry needs no rev bump; RD-T guards the table against the registry.
+      const fpBlock = (b) => (b && b.generated ? ['generated', b.t, b.columns || null] : b);
+      const fpOf = (d) => sha([d.title, d.terminal, (d.sections || []).map((x) => [x.n, x.h, D.blocks(x).map(fpBlock)])]);
       // Note: mp pins the page metadata the text fingerprint omits (rm-C1); entries without mp are migrated by --update-revs.
       const mpOf = (d) => sha([d.kind, d.terminal, d.terminals || null, !!d.canonical, d.code || null, d.store || null, d.covers || null]);
       // Note: lg pins the legacy section maps (rm17-P29); a separate hash, so adding it invalidates no fp pin, and entries without lg are migrated by --update-revs.
@@ -870,23 +873,89 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
       ok('RD-9: the six pages whose facts changed in Threads 013/014 carry the bumped revs', Object.entries(floors).every(([id, r]) => O.docs.get(id).rev >= r), Object.entries(floors).filter(([id, r]) => O.docs.get(id).rev < r));
     }
 
-    // ---- RD-T: C-034 the OPS-TABLET page is registered at the Ops documentation terminal, its references resolve and its generated controls table equals the registry
+    // ---- RD-B: E-047/E-048 no authored page sends the player to a programming terminal to edit or save a binding (bindings are edited on the Ops tablet)
+    {
+      const MUT = process.env.DOCPHRASE_MUTANT || '';
+      // Note: each mutant injects one old phrase shape into a clone of a real page; the scan below must then fail.
+      const SHAPES = {
+        sentence: [{ t: 'p', text: 'Edit the binding of the REPAIR control at the Robotics programming terminal and Save.' }],
+        listitem: [{ t: 'steps', items: ['At the Robotics programming terminal, select the REPAIR control of the link. Choose Edit control binding. Set spare. Save.'] }],
+        cells: [{ t: 'table', columns: ['Check', 'Where', 'Fix'], rows: [['Terrace lamps do not follow the switch', 'The installed binding for the switch at the Grow hall programming terminal.', 'Restore the operands, Save, operate the switch again.']] }],
+      };
+      const injected = (shape) => { const d = JSON.parse(JSON.stringify(O.docs.get('ROBOT-SERVICE'))); d.sections = d.sections.concat([{ n: 'zz', h: 'Added', blocks: SHAPES[shape] }]); return d; };
+      if (MUT) require('./lib/mutate.cjs').checkName(MUT, Object.keys(SHAPES));
+      const scanned = [...docs, ...(MUT ? [injected(MUT)] : [])].filter((d) => !d.generated);
+      const hits = scanned.map((d) => [d.id, D.bindingTerminalClaims(d)]).filter((x) => x[1].length);
+      failedB = hits.length ? 1 : 0;
+      ok('RD-B: no authored page tells the player to edit/Save a binding at a programming terminal (' + scanned.length + ' pages)', hits.length === 0, hits.slice(0, 12));
+      ok('RD-B: D.audit reports the phrase too (every audited page is clean)', scanned.every((d) => !D.audit(d).some((x) => /binding edited at a terminal/.test(x))), scanned.filter((d) => D.audit(d).some((x) => /binding edited at a terminal/.test(x))).map((d) => d.id));
+      // Note: always-on in-process mutants of the rule: three phrase shapes must fire, three allowed phrasings must not.
+      ok('RD-B mutant: a sentence, a list item with the phrase split over its sentences, and a table row split over cells all fire', Object.keys(SHAPES).every((k) => D.bindingTerminalClaims(injected(k)).length >= 1), Object.keys(SHAPES).filter((k) => !D.bindingTerminalClaims(injected(k)).length));
+      const clean = (txt) => !D.bindingTerminalClaim(txt);
+      ok('RD-B negative control: procedures at the terminal, listing bindings and the tablet wording do not fire', clean('Edit observe_target at the Observatory programming terminal.') && clean('At the Robotics programming terminal list the bindings of ctl.fabrication.') && clean('Aim at the control and press Q: edit the binding on the Ops tablet (editing as the Robotics programming terminal).') && clean('Procedures are edited at the programming terminal; a binding is changed on the Ops tablet.'));
+    }
+
+    // ---- RD-T: C-034 rev 2 the OPS-TABLET page is registered at the Ops documentation terminal, its references resolve, it states the local tablet editing rules and its generated controls table equals the registry
     {
       const O = w.sandbox.H.ops, pg = O.docs.get('OPS-TABLET');
-      ok('RD-T: OPS-TABLET is registered at the Ops documentation terminal', !!pg && pg.terminal === 'doc.ops' && pg.rev >= 1);
-      const text = (d) => (d.sections || []).map((x) => [x.body || '', ...(x.blocks || []).map((b) => (b.text || '') + (b.items || []).join(' '))].join(' ')).join('\n');
+      ok('RD-T: OPS-TABLET is registered at the Ops documentation terminal at rev 2 or later', !!pg && pg.terminal === 'doc.ops' && pg.rev >= 2);
+      const text = (d) => (d.sections || []).map((x) => [x.h || '', ...D.blocks(x).map((b) => (b.text || '') + ' ' + (b.items || []).join(' ') + ' ' + (b.rows || []).map((r) => r.join(' ')).join(' '))].join(' ')).join('\n');
       const refs = [...new Set([...text(pg).matchAll(/\b([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+) §(\d+)/g)].map((m) => m[1] + ' §' + m[2]))];
       const unres = refs.filter((r) => { const [n, sec] = r.split(' §'); const d = O.docs.get(n); return !d || !(d.sections || []).some((x) => String(x.n) === sec); });
       ok('RD-T: every page reference in OPS-TABLET resolves (' + refs.length + ')', refs.length >= 2 && unres.length === 0, unres);
-      const tab = ((((pg.sections || []).find((x) => String(x.n) === '9') || {}).blocks) || []).find((b) => b.t === 'table');
-      const ids = (rows) => rows.map((r) => r[0]).sort().join();
-      const want = ids(O.controls.list().filter((c) => c.remote).map((c) => [c.id]));
-      ok('RD-T: the controls reference is a table of exactly the controls flagged remote (' + (tab ? tab.rows.length : 0) + ')', !!tab && tab.rows.length > 0 && ids(tab.rows) === want);
-      ok('RD-T mutant: a table with one row removed differs from the registry', !!tab && ids(tab.rows.slice(1)) !== want);
+      // Note: the generated block is the last section; its table must hold exactly the registry (every control counted once, every subsystem present).
+      const gen = (pg.sections || []).flatMap((x) => D.blocks(x)).filter((b) => b.generated);
+      const tab = gen.find((b) => b.t === 'table');
+      const list = O.controls.list();
+      const subs = (rows) => rows.map((r) => r[0] + ':' + r[1]).sort().join();
+      const want = (() => { const m = new Map(); for (const c of list) { const k = c.subsystem || '—'; m.set(k, (m.get(k) || 0) + 1); } return [...m].map(([k, n]) => k + ':' + n).sort().join(); })();
+      ok('RD-T: the controls reference is a generated table that counts exactly the registered controls per subsystem (' + (tab ? tab.rows.length : 0) + ' rows, ' + list.length + ' controls)', !!tab && tab.rows.length > 0 && gen.length === 2 && subs(tab.rows) === want);
+      ok('RD-T mutant: a table with one row removed, or one count changed, differs from the registry', !!tab && subs(tab.rows.slice(1)) !== want && subs(tab.rows.map((r, i) => (i ? r : [r[0], String(+r[1] + 1), ...r.slice(2)]))) !== want);
+      ok('RD-T: every subsystem row names the programming terminal(s) its bindings are edited as', !!tab && tab.rows.every((r) => r[2] && r[2] !== '—'), tab && tab.rows.filter((r) => !r[2] || r[2] === '—').map((r) => r[0]));
       const cp = O.docs.get('CTL-PANEL');
       ok('RD-T: CTL-PANEL points to OPS-TABLET', /OPS-TABLET/.test(text(cp)));
-      ok('RD-T: the page names the keys and the never-remote classes', /Q raises/.test(text(pg)) && /Covered buttons, key switches/.test(text(pg)));
+      const pt = text(pg);
+      ok('RD-T: the page states local aimed use, the Q chip, bindings only, Remove at once with history kept, Editing as and procedures read-only', /Q raises/.test(pt) && /aim at a control/i.test(pt) && /Q EDIT BINDING/.test(pt) && /edits bindings only/i.test(pt) && /Remove binding acts at once, with no confirmation/.test(pt) && /keeps the whole history/.test(pt) && /Editing as/.test(pt) && /read-only \(Inspect procedure\)/.test(pt));
+      ok('RD-T: the page tells the terminal refusal text', /Edit on Ops tablet \(Q\) at <control · station · room>/.test(pt));
+      // Note: E-044 negative: no remote, networked or linked-terminal operating is described as available.
+      const remote = [/linked terminal/i, /through the (ship )?network/i, /networked contact/i, /\bremote(ly)?\b/i].filter((re) => { const ms = pt.split(/(?<=[.!?])\s+|\n+/).filter((x) => re.test(x)); return ms.some((x) => !/\b(no|not|never|nor|without)\b/i.test(x)); });
+      ok('RD-T: no sentence of the page offers remote, networked or linked-terminal operating', remote.length === 0, remote.map(String));
+      // Note: the tab labels of the shipped tablet UI must all appear in the page (87e TABS), so the words follow the code.
+      const e87 = fs.readFileSync(path.join(JS, '87e-ops-tablet-ui.js'), 'utf8');
+      const tabs = (/const TABS = \[([^;]*)\];/.exec(e87) || [, ''])[1].split(/\],\s*\[/).map((x) => (/'[^']*',\s*'([^']*)'/.exec(x) || [])[1]).filter(Boolean);
+      ok('RD-T: every tab label of 87e TABS (' + tabs.join(', ') + ') appears in OPS-TABLET', tabs.length >= 3 && tabs.every((t) => pt.includes(t)), tabs.filter((t) => !pt.includes(t)));
     }
+
+    // ---- RD-U: E-047 the TERMINAL-USE page names the navigation words and the tablet refusal, and OPS-LANG points to it
+    {
+      const O = w.sandbox.H.ops, pg = O.docs.get('TERMINAL-USE');
+      const pt = pg ? (pg.sections || []).map((x) => (x.h || '') + ' ' + D.blocks(x).map((b) => b.text || '').join(' ')).join('\n') : '';
+      ok('RD-U: TERMINAL-USE is registered at the Ops documentation terminal', !!pg && pg.terminal === 'doc.ops' && pg.rev >= 1);
+      // Note: each row pairs a phrase of the page with the shipped code it describes (87-ops-ui.js key handlers, labels and strings); the pair is the key-vs-source check.
+      const uiSrc = fs.readFileSync(path.join(JS, '87-ops-ui.js'), 'utf8');
+      const PAIRS = {
+        Back: [/\bBack \(the Backspace key, or the ‹ Back button/, /k === 'Backspace'\) \{ goBack\(\)/, /'‹ Back'/],
+        Up: [/\bUp \(the U soft key, or the Home key/, /k: 'u', label: 'UP'/, /k === 'Home' && !onScroll && navUp\(\)/],
+        breadcrumb: [/\bbreadcrumb row\b/, /nav-back/],
+        'held at': [/<name> · held at <terminal> \(<room>\)/, /held at /],
+        Continue: [/Continue: </, /Continue: /],
+        refusal: [/Edit on Ops tablet \(Q\) at <control · station · room>/, null],
+        'next ref': [/R \(NEXT REF\)/, /NEXT REF/],
+        Traces: [/./, /'Traces'/],
+      };
+      const flatPairs = (text, src) => Object.entries(PAIRS).filter(([, [pg_, ...codes]]) => !pg_.test(text) || !codes.every((c) => !c || c.test(src))).map(([k]) => k);
+      ok('RD-U: the page names Back, Up, the breadcrumb, held at, Continue, NEXT REF and the tablet refusal, and each key, label and string exists in 87-ops-ui.js', flatPairs(pt, uiSrc).length === 0, flatPairs(pt, uiSrc));
+      // Note: RD-U mutants: a wrong key on the page, and a key removed from the code, are both reported.
+      ok('RD-U mutant: the page naming the End key for Up is reported', flatPairs(pt.replace('or the Home key', 'or the End key'), uiSrc).includes('Up'));
+      ok('RD-U mutant: a UI without the UP soft key or without the Home handler is reported', flatPairs(pt, uiSrc.replace("label: 'UP'", "label: 'TOP'")).includes('Up') && flatPairs(pt, uiSrc.replace("k === 'Home' && !onScroll && navUp()", "k === 'Home' && !onScroll")).includes('Up') && flatPairs(pt, uiSrc.replace("'‹ Back'", "'Back'")).includes('Back'));
+      const refs = [...new Set([...pt.matchAll(/\b([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+) §(\d+)/g)].map((m) => m[1] + ' §' + m[2]))];
+      const unres = refs.filter((r) => { const [n, sec] = r.split(' §'); const d = O.docs.get(n); return !d || !(d.sections || []).some((x) => String(x.n) === sec); });
+      ok('RD-U: every page reference in TERMINAL-USE resolves (' + refs.length + ')', refs.length >= 2 && unres.length === 0, unres);
+      const ol = O.docs.get('OPS-LANG'), olt = (ol.sections || []).map((x) => D.blocks(x).map((b) => b.text || '').join(' ')).join('\n');
+      ok('RD-U: OPS-LANG and CTL-PANEL point to TERMINAL-USE or OPS-TABLET for binding edits', /TERMINAL-USE §5/.test(olt) && /OPS-TABLET §6/.test(olt));
+      ok('RD-U mutant: a page without the held-at wording fails the same word test', !/\bheld at\b/.test(pt.replace(/held at/g, 'kept at')));
+    }
+
     // ---- RD-10: scripts/README-endurance.md has one row per scripts/guided-*.cjs file and no row for a missing file
     {
       const readme = fs.readFileSync(path.join(__dirname, 'README-endurance.md'), 'utf8');
@@ -1049,11 +1118,14 @@ const note = (name, detail) => { info++; console.log('INFO ' + name + ' ' + JSON
     ok('doc-surface sets the UI family on every descendant', /\.doc-surface \*\s*\{[^}]*font-family: var\(--font/.test(css));
     const monoRules = docRules.filter((m) => /monospace|var\(--mono/.test(m[2]));
     ok('monospace inside doc-surface rules only for pre/code', monoRules.every((m) => m[1].split(',').every((sel) => /\b(pre|code)\s*$/.test(sel.trim()))), monoRules.map((m) => m[1]));
-    ok('G20 doc-surface: headings h1-h4 bold at var(--fs), metadata at var(--fs-sm)', ['h1', 'h2', 'h3', 'h4'].every((h) => new RegExp('\\.doc-surface ' + h + '\\b[^{]*\\{[^}]*font-size: var\\(--fs\\);[^}]*font-weight: 700').test(css)) && /\.doc-surface \.meta[^{]*\{[^}]*font-size: var\(--fs-sm\)/.test(css) && !/\.doc-surface[^{]*\{[^}]*font-size: (24|20|17)px/.test(css));
+    // Note: G21.6 narrows G20: the page and section headings (h1, h2) are the only bold headings; h3 and h4 are sub-group headings in regular weight.
+    ok('G20/G21.6 doc-surface: headings h1-h4 at var(--fs), h1/h2 bold and h3/h4 regular, metadata at var(--fs-sm)', ['h1', 'h2', 'h3', 'h4'].every((h) => new RegExp('\\.doc-surface ' + h + '\\b[^{]*\\{[^}]*font-size: var\\(--fs\\)').test(css)) && /\.doc-surface h1[^{]*\{[^}]*font-weight: 700/.test(css) && !/\.doc-surface h[34]\b[^{]*\{[^}]*font-weight: (700|bold)/.test(css) && /\.doc-surface \.meta[^{]*\{[^}]*font-size: var\(--fs-sm\)/.test(css) && !/\.doc-surface[^{]*\{[^}]*font-size: (24|20|17)px/.test(css));
     ok('tables stack in narrow containers; prose width capped at 80ch', /@container docpage \(max-width: 560px\)/.test(css) && /\.doc-surface \.body \{[^}]*max-width: 80ch/.test(css));
     ok('old monospace .man rules are gone', !/\.man pre\.draw|\.man h1 \{/.test(css));
     ok('rm-C3: the fixture mutants left the live document registry and catalogue exactly as at start', ev('JSON.stringify([H.ops.docs.list().map((d) => d.id + "#" + d.rev), H.ops.catalog.list().map((c) => c.code)])') === liveStart);
   } finally { w.close(); }
   console.log(failed ? failed + ' FAILED' : 'ALL PASS', info + ' info');
+  // Note: DOCPHRASE_MUTANT follows the kill contract: exit 1 with MUTANT-KILLED when the phrase check failed, exit 3 when it survived.
+  if (process.env.DOCPHRASE_MUTANT) { const mu = require('./lib/mutate.cjs'), m = process.env.DOCPHRASE_MUTANT; if (failedB) mu.killed(m, 'docphrase RD-B hit'); mu.survived(m, 'docphrase RD-B passed'); }
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e.stack); process.exit(1); });

@@ -101,7 +101,7 @@
     const [root, method] = String(path || '').split('.');
     const api = O[root];
     if (!api || typeof api[method] !== 'function') throw new Error('unknown simulation command ' + path);
-    if (!['press', 'release', 'set', 'toggle', 'select', 'operate', 'save', 'saveDraft', 'create', 'discardDraft', 'acknowledge', 'debugFire', 'debugVessel', 'debugSetPhase', 'call', 'write', 'presence', 'extinguish', 'patch', 'wearMask', 'removeMask', 'take', 'now', 'request', 'retry', 'debugIgnite', 'debugExposure', 'debugPlayerPos', 'inject', 'setState', 'acknowledgeView', 'operateRemote'].includes(method)) throw new Error('simulation command is not writable: ' + path);
+    if (!['press', 'release', 'set', 'toggle', 'select', 'operate', 'save', 'saveDraft', 'create', 'discardDraft', 'acknowledge', 'debugFire', 'debugVessel', 'debugSetPhase', 'call', 'write', 'presence', 'extinguish', 'patch', 'wearMask', 'removeMask', 'take', 'now', 'request', 'retry', 'debugIgnite', 'debugExposure', 'debugPlayerPos', 'inject', 'setState', 'acknowledgeView', 'saveVia', 'draftVia', 'createVia', 'retireVia'].includes(method)) throw new Error('simulation command is not writable: ' + path);
     return api[method](...(args || []));
   }
 

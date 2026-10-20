@@ -270,8 +270,8 @@ window.__halcyonFile = "96-ops-sim-host.js";
     const commands = {
       controls: ['press', 'release', 'set', 'toggle', 'select'],
       panelControls: ['operate', 'acknowledgeView'],
-      // Note: C-034: a networked tablet contact runs in the worker too, which re-checks link, path, power and authority.
-      tablet: ['operateRemote'],
+      // Note: C-034/E-044: tablet binding edits run in the worker too, which re-checks the authority rows; reach is checked on the main thread before the command.
+      tablet: ['saveVia', 'draftVia', 'createVia', 'retireVia'],
       prog: ['save', 'saveDraft', 'create', 'discardDraft'],
       cw: ['acknowledge'],
       dispatch: ['call', 'set', 'write'],

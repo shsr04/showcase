@@ -1337,7 +1337,7 @@ H.phys = (() => {
   let lastPrompt = null, noteText = '', noteUntil = 0;
   api.notice = (text, secs) => { noteText = String(text || ''); noteUntil = api.simT + (secs > 0 ? secs : 3); };
   const eye = [0, 0, 0];
-  const cur = { id: '', prompt: '', def: null };
+  const cur = { id: '', prompt: '', def: null, alt: null };
   function updateInteraction() {
     const I = H.interact;
     let best = null, bestPri = -Infinity, bestDef = null;
@@ -1351,7 +1351,7 @@ H.phys = (() => {
         if (r && (r.priority || 0) > bestPri) { best = r; bestPri = r.priority || 0; bestDef = d; }
       }
     }
-    if (best) { cur.id = bestDef.id; cur.prompt = best.prompt; cur.def = bestDef; I.current = cur; } else I.current = null;
+    if (best) { cur.id = bestDef.id; cur.prompt = best.prompt; cur.def = bestDef; cur.alt = best.alt && best.alt.key && best.alt.text ? best.alt : null; I.current = cur; } else I.current = null;
     // Note: zero-g push-off hint (key W, not an E interaction) shows when no E prompt is up.
     const hint = !best && H.input.enabled && H.camera.mode === 'walk' && api.canPushOff() ? 'Push off' : '';
     I.hint = hint;
@@ -1359,11 +1359,14 @@ H.phys = (() => {
     const note = !best && noteText && noteUntil > api.simT ? noteText : '';
     const text = best ? best.prompt : note || hint;
     const key = best ? 'E' : note ? '' : 'W';
-    if (text !== lastPrompt) {
-      lastPrompt = text;
+    // Note: G19.5: an offer may carry a generic second key chip (alt = {key, text}) in the same style, after the E text.
+    const alt = best && cur.alt ? cur.alt : null;
+    const sig = text + (alt ? '\u0000' + alt.key + alt.text : '');
+    if (sig !== lastPrompt) {
+      lastPrompt = sig;
       const el = document.getElementById('hud-prompt');
-      if (el && !I.customPrompt) el.innerHTML = text ? (key ? '<span class="key">' + key + '</span>' : '') + escapeHtml(text) : '';
-      H.events.emit('prompt', { text, key: text ? key : '' });
+      if (el && !I.customPrompt) el.innerHTML = text ? (key ? '<span class="key">' + key + '</span>' : '') + escapeHtml(text) + (alt ? ' <span class="key">' + escapeHtml(alt.key) + '</span>' + escapeHtml(alt.text) : '') : '';
+      H.events.emit('prompt', { text, key: text ? key : '', alt: alt ? { key: alt.key, text: alt.text } : null });
     }
     if (H.input.interactQueued) {
       H.input.interactQueued = false;

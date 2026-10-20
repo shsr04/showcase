@@ -44,7 +44,7 @@ H.ui = H.ui || {};
     const P = H.player;
     P.eyeInterpolated(1, intro.end);
     v3.copy(intro.look, P.forward);
-    intro.t = 0;
+    intro.t = 0; intro.info = null;
     intro.spin0 = H.time.spin;
     const spinEnd = intro.spin0 + C.OMEGA * intro.dur;
     const cy = geo.toCyl(intro.end);
@@ -90,7 +90,41 @@ H.ui = H.ui || {};
     return o;
   }
 
+  // Note: G22.1 intro place from the registries (zone labeler, places, level-lift rooms, sector table) at the pose the run really starts at; no place literal lives in this file.
+  function introPlaceOf(feet) {
+    const zone = H.zone.at(feet), room = H.zone.label(feet, zone);
+    const here = H.places.list().find((q) => v3.distSq(q.pos, feet) < 0.25) || null;
+    const th = geo.theta(feet), chunk = Math.floor((th + C.CHUNK_DTHETA / 2) / C.CHUNK_DTHETA) % C.N_CHUNKS;
+    const lift = C.LEVEL_LIFTS.find((l) => l.room === room);
+    const sector = lift ? lift.sector : Math.floor(chunk / (C.N_CHUNKS / C.N_SPOKES));
+    return { place: here ? here.label : room, room, zone, sector, sectorName: C.SEGMENT_PROGRAMS[sector], placeId: here ? here.id : null };
+  }
+  let introCap = null;
+  // Note: the caption names the real start place during the descent; it is a DOM line under the letterbox, not a toast.
+  function introCaption(s) {
+    if (!introCap) {
+      if (typeof document.createElement !== 'function') return;
+      introCap = document.createElement('div');
+      introCap.id = 'intro-place';
+      introCap.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(7vh + 34px);z-index:10;text-align:center;color:rgba(255,255,255,0.88);font-size:13px;letter-spacing:0.18em;text-transform:uppercase;line-height:1.7;pointer-events:none;transition:opacity 1.2s ease;opacity:0;text-shadow:0 1px 6px rgba(0,0,0,0.7)';
+      document.body.appendChild(introCap);
+    }
+    if (!intro.info) { intro.info = introPlaceOf(H.player.pos); introCap.textContent = ''; const a = document.createElement('div'), b = document.createElement('div'); a.textContent = intro.info.place; b.style.cssText = 'font-size:10px;opacity:0.7'; b.textContent = intro.info.room + ' · Sector ' + (intro.info.sector + 1) + ' · ' + intro.info.sectorName + ' · SHIP ' + H.time.clock(); introCap.appendChild(a); introCap.appendChild(b); }
+    introCap.style.opacity = s > 0.5 && s < 0.97 ? '1' : '0';
+  }
+  // Note: test seam: place strings for a feet pose and the sampled flight (eye positions at progress fractions, station-fixed frame at the end) for the pose the player stands at now.
+  H.ui.introPlace = introPlaceOf;
+  H.ui.introFlight = (n = 24) => {
+    const saved = intro.keysI; intro.keysI = null; setupIntro();
+    const o = { pos: [0, 0, 0], forward: [0, 0, 1], up: [0, 1, 0], fovY: 0 }, eyes = [];
+    for (let i = 0; i <= n; i++) { introPose(i / n, o); eyes.push(o.pos.slice()); }
+    const out = { end: intro.end.slice(), above: intro.keysS[0].slice(), eyes, info: introPlaceOf(H.player.pos) };
+    intro.keysI = saved; intro.info = null;
+    return out;
+  };
+
   function endIntro() {
+    if (introCap) introCap.style.opacity = '0';
     if (H.camera.mode !== 'intro') return;
     H.camera.setMode('walk');
     if (!H.input.touchActive) H.input.requestLock();
@@ -406,7 +440,7 @@ H.ui = H.ui || {};
     const esc = [...hp.children].find((d) => d.firstElementChild && d.firstElementChild.textContent === 'Esc');
     if (esc) esc.lastChild.textContent = 'menu (pauses the station) · at a terminal: typing → command mode, then leave';
     const ops = [...hp.children].find((d) => d.classList.contains('tracked') && d.textContent === 'Operations');
-    const rows = [row('Terminal keys', 'command mode: 1–9 views · letters = soft keys along the bottom'), row('S', 'programming terminal: Save (checks and installs; nothing runs)'), row('↑↓ ⏎ ⌫ [ ]', 'select · open · back · previous / next item'), row('/ ?', 'search or lookup · key map'), row('×2', 'panel controls arm first: press again to operate')];
+    const rows = [row('Terminal keys', 'command mode: 1–9 views · letters = soft keys along the bottom'), row('S', 'programming terminal: Save a procedure or automatic program (checks and installs; nothing runs); binding edits are on the Ops tablet (Q)'), row('↑↓ ⏎ ⌫ [ ]', 'select · open · back · previous / next item'), row('/ ?', 'search or lookup · key map'), row('×2', 'panel controls arm first: press again to operate')];
     if (ops) { let at = ops; for (const r of rows) { at.insertAdjacentElement('afterend', r); at = r; } }
   }
 
@@ -529,6 +563,7 @@ H.ui = H.ui || {};
         if (!intro.keysI) setupIntro();
         intro.t += dt;
         H.camera.override = introPose(M.clamp(intro.t / intro.dur, 0, 1), intro.override);
+        introCaption(intro.t / intro.dur);
         if (intro.t >= intro.dur) endIntro();
       } else if (mode === 'observe') {
         H.camera.override = observePose(dt);
