@@ -21,7 +21,7 @@ const MUTANTS = {
   // Note: the Records tab is no longer sorted by arrival.
   'no-arrival': ['87-ops-ui.js', ".sort((a, b) => (arrivalT(b.r) || 0) - (arrivalT(a.r) || 0) || String(a.r.id).localeCompare(String(b.r.id)))", ".sort((a, b) => String(a.r.id).localeCompare(String(b.r.id)))"],
   // Note: nothing is ever unread.
-  'no-unread': ['87-ops-ui.js', "const isUnread = (tid, r) => Number.isFinite(arrivalT(r)) && arrivalT(r) >= 0 && !ui.read.has(readKey(tid, r.id));", "const isUnread = () => false;"],
+  'no-unread': ['87-ops-ui.js', "const isUnread = (tid, r) => (OPS.reception ? OPS.reception.unread(r, (id) => ui.read.has(readKey(tid, id))) : Number.isFinite(arrivalT(r)) && arrivalT(r) >= 0 && !ui.read.has(readKey(tid, r.id)));", "const isUnread = () => false;"],
   // Note: opening a record does not mark it read.
   'no-mark-read': ['87-ops-ui.js', "sel[key] = r.id; ui.read.add(readKey(t.id, r.id)); draw();", "sel[key] = r.id; draw();"],
   // Note: the read set is not saved.

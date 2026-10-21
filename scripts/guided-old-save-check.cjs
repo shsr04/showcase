@@ -22,7 +22,7 @@ const MUTANTS = {
   nosite86: [['86-ops-content.js', "if (typeof prog.upgradeFactory === 'function') { const { _needs, ...def } = r; prog.upgradeFactory(Object.assign({ terminals: [] }, def)); }", '']],
   noplantsite: [['83-ops-plant.js', "if (typeof ops.prog.upgradeFactory === 'function') ops.prog.upgradeFactory(", 'if (false) ops.prog.upgradeFactory(']],
   revcompare: [[LANG, '(!ar || ar.text === d.text)', '(!ar || ar.rev === (Number.isFinite(d.rev) ? d.rev : 1))']],
-  overwriteplayer: [[LANG, 'if (!isFactory(p) || (p.activeRev', 'if ((p.activeRev']],
+  overwriteplayer: [[LANG, 'if (p.retired || !isFactory(p) || (p.activeRev', 'if (p.retired || (p.activeRev']],
 };
 
 const open = (dir, o) => {

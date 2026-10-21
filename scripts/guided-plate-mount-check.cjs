@@ -21,7 +21,7 @@ const ROLE_TITLES = new Set(['PROGRAMS', 'MANUALS', 'OPERATIONS', 'ALT OPS', 'ST
 // Note: mutants: no-panel-header = equipment panels without header (V-047); noposts = header posts of zero length (V-036); tiny-line = lines shrink below the floor instead of wrapping (V-017); one-sided = no back header on lane stations (V-016); no-sight = plate placement without the sight rule (V-034/V-022); dup-name = repeated machinery name (V-034b); stubs = console post starts at the old 1.96 m stub height (V-052); top-copy = stations() computes its own cabinet top again (RM19-4).
 const MUTANTS = {
   'no-panel-header': ['87-ops-ui.js', '      if (H.ringKit && H.ringKit.consolePlate) H.ringKit.consolePlate(mb, c, base, t);', '      if (!panel && H.ringKit && H.ringKit.consolePlate) H.ringKit.consolePlate(mb, c, base, t);'],
-  noposts: ['30-ring.js', 'st.n[0] * 0.02, st.y + wv[1] * e - st.n[1] * 0.02, top, h1, st.base);', 'st.n[0] * 0.02, st.y + wv[1] * e - st.n[1] * 0.02, h1, h1, st.base);'],
+  noposts: ['30-ring.js', 'st.n[0] * pb, st.y + wv[1] * e - st.n[1] * pb, top, h1, st.base);', 'st.n[0] * pb, st.y + wv[1] * e - st.n[1] * pb, h1, h1, st.base);'],
   'tiny-line': ['30-ring.js', 'if (px < MIN_PX - 1e-9) { if (check) return null; px = MIN_PX; }', 'if (px < 0) return null;'],
   'one-sided': ['30-ring.js', '    if (st.free) ls.forEach(', '    if (false) ls.forEach('],
   'no-sight': ['30-ring.js', 'for (const E of g.eye ? eyes.concat([g.eye]) : eyes) if (sightClash(A, B, E, SIGHT_GAP)) return true;', 'void 0;'],

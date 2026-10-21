@@ -57,12 +57,12 @@ const MUTANTS = {
   'teleport': { expect: 'evidence.no-teleport', mut: (rs) => { rs[3].teleports = 1; } },
   'time-too-short': { expect: 'evidence.time-above-straight-line-bound', mut: (rs) => { rs[2].totalSec = 1; rs[2].lengthM = 500; } },
   'missing-wait': { expect: 'evidence.slowest-wait-present', mut: (rs) => { delete rs[1].slowestWaitSec; } },
-  'lift-wait-zero': { expect: 'evidence.lift-wait-and-ride-recorded', mut: (rs) => { const r = rs.find((x) => x.lift); r.lift.waitSec = 0; } },
+  'lift-wait-zero': { expect: 'evidence.lift-wait-and-ride-recorded', mut: (rs) => { const r = rs.find((x) => x.lift && /^lift-/.test(String((D.CONNECTIONS.find((c) => c.id === x.id) || {}).mode))); r.lift.waitSec = 0; } },
   'missing-connection': { expect: 'evidence.every-required-connection-has-a-record', mut: (rs) => { rs.pop(); } },
   'waypoints-stale': { expect: 'evidence.walk-connections-have-waypoints', wp: (c) => (c.id === 'ops-thermal' ? null : D.waypoints(c)) },
   'garden-walked-without-ride': { expect: 'evidence.spoke-walked-has-real-ride', mut: (rs) => { const r = rs.find((x) => x.id === 'ops-garden'); r.edges = r.edges.filter((e) => e.kind !== 'spoke-lift'); r.lift = null; } },
   'teleport-in-ride': { expect: 'evidence.no-teleport', mut: (rs) => { rs.find((x) => x.id === 'garden-ops').teleports = 1; } },
-  'silent-open': { expect: 'evidence.open-only-with-reason-and-listed-mode', mut: (rs) => { rs.find((x) => x.status === 'open').reason = null; } },
+  'silent-open': { expect: 'evidence.open-only-with-reason-and-listed-mode', mut: (rs) => { const r = rs.find((x) => x.status === 'open') || rs[0]; r.status = 'open'; r.reason = null; } },
 };
 
 (async () => {

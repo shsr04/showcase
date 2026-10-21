@@ -19,9 +19,9 @@ const MUTANTS = {
   // Note: the collider ignores the jam: leaf() reports the fully open half gap while the leaf is stuck (isOpen stays honest, the capsule would walk through a jammed leaf).
   'leaf-ignores-jam': ['20-structure.js', 'leaf: () => (gateMem[gi] && gateMem[gi].mem > 0.5 ? 0 : st.amt * (w / 2 - LEAF_TRAVEL_INSET)),', 'leaf: () => (gateMem[gi] && gateMem[gi].mem > 0.5 ? 0 : (st.jam ? 1 : st.amt) * (w / 2 - LEAF_TRAVEL_INSET)),'],
   'rib-step': ['30-ring.js', 'RIB_STEP = 6;', 'RIB_STEP = 5;'],
-  'rib-drop': ['30-ring.js', "          W.ribs.at.push(s);\n          bx(", "          if (W.ribs.at.length === 1 && !W.ribs.skipped) { W.ribs.skipped = 1; continue; }\n          W.ribs.at.push(s);\n          bx("],
-  'rib-offgrid': ['30-ring.js', 's += RIB_STEP) {\n          if (dsU', 's += (s < S(hallU[0]) + 4 ? RIB_STEP + 1 : RIB_STEP)) {\n          if (dsU'],
-  'arch-narrow': ['30-ring.js', 'a: Math.min(yh - 1, yh + 1), b: Math.max(yh - 1, yh + 1), k: \'gap\'', "a: yh - 1, b: yh + 0.2, k: 'gap'"],
+  'rib-drop': ['30-ring.js', "          W.ribs.at.push(s);\n          bx(mb, s, Y(hA) + dir * (WT / 2 + 0.06), 0.15, 0.06, 0, hallH)", "          if (W.ribs.at.length === 1 && !W.ribs.skipped) { W.ribs.skipped = 1; continue; }\n          W.ribs.at.push(s);\n          bx(mb, s, Y(hA) + dir * (WT / 2 + 0.06), 0.15, 0.06, 0, hallH)"],
+  'rib-offgrid': ['30-ring.js', 's += RIB_STEP) {\n          if (dsU.some((u) => Math.abs(S(u) - s) < 2.0)) continue;\n          if (stair', 's += (s < S(hallU[0]) + 4 ? RIB_STEP + 1 : RIB_STEP)) {\n          if (dsU.some((u) => Math.abs(S(u) - s) < 2.0)) continue;\n          if (stair'],
+  'arch-narrow': ['30-ring.js', 'a0 = Math.min(yh - 1, yh + 1), b0 = Math.max(yh - 1, yh + 1)', 'a0 = yh - 1, b0 = yh + 0.2'],
 };
 let mutantPatch = null;
 if (MUTATE) {
