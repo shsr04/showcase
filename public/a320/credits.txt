@@ -1,0 +1,10 @@
+Airport and runway data from OurAirports (public domain) https://ourairports.com/data/
+Elevation tiles from https://registry.opendata.aws/terrain-tiles/ Mapzen Terrain Tiles, including USGS 3DEP, SRTM, GMTED and ETOPO1. See https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+Cockpit layout reference https://docs.flybywiresim.com/pilots-corner/a32nx/a32nx-briefing/flight-deck/
+Three.js MIT license ./vendor/three.LICENSE
+
+Atmosphere reference https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/earth-atmosphere-equation-metric/
+OpenAP A320 reference dimensions and clean/gear drag parameters, Junzi Sun et al.
+https://github.com/junzis/openap/blob/master/openap/data/dragpolar/a320.yml
+https://github.com/junzis/openap/blob/master/openap/data/aircraft/a320.yml
+The simulator integrates a six-degree-of-freedom rigid body: lift curve with stall and Mach effects, tail with downwash, ground effect, drag polar with wave drag, lateral derivatives, oleo struts with tyre friction, engine spool and thrust lapse, fly-by-wire normal and direct law with protections. Geometry, weights, thrust and speed limits are commonly published A320-200 and CFM56-5B4 figures. Aerodynamic coefficients are textbook estimates tuned to typical stall speeds, approach attitudes and fuel flow, not manufacturer data. Flat earth, ISA temperature, rigid airframe apart from one wing bending mode. Entertainment only.
