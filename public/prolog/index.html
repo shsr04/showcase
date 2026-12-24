@@ -1,0 +1,259 @@
+<!doctype html><meta charset="utf-8" /><meta
+  name="viewport"
+  content="width=device-width,initial-scale=1"
+/><title>Room Zero • Institute for Acoustic Memory</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background: #101613;
+    color: #ffe1a3;
+    font: 15px/1.5 monospace;
+    overflow: hidden;
+  }
+  canvas,
+  #hud,
+  #screen {
+    position: fixed;
+    inset: 0;
+  }
+  canvas {
+    touch-action: none;
+  }
+  #hud {
+    pointer-events: none;
+    padding: 3vh;
+    text-shadow: 0 2px 3px black;
+    background: radial-gradient(transparent 46%, #0007);
+  }
+  #hud:before {
+    content: "·";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    line-height: 0;
+    font-size: 28px;
+  }
+  #msg {
+    position: absolute;
+    bottom: 15%;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #101615df;
+    padding: 8px;
+    white-space: pre-line;
+    text-align: center;
+  }
+  #screen {
+    background: #02080470;
+    backdrop-filter: blur(4px);
+    display: grid;
+    place-items: center;
+    padding: 3vw;
+  }
+  #panel {
+    width: min(820px, 94vw);
+    max-height: 92dvh;
+    overflow: auto;
+    background: repeating-linear-gradient(#201d15 0 2px, #1c1912 2px 4px);
+    padding: clamp(16px, 4vw, 48px);
+    border: 1px solid #977749;
+    box-shadow: 0 20px 80px #000;
+  }
+  h1 {
+    font: 900 clamp(42px, 8vw, 95px)/1 Arial;
+    letter-spacing: -0.07em;
+    margin: 24px 0;
+    color: #ffb958;
+  }
+  h2 {
+    font: bold 26px Arial;
+  }
+  button,
+  input,
+  textarea {
+    font: inherit;
+    color: inherit;
+    background: #100f0a;
+    border: 1px solid #785d39;
+    padding: 9px;
+    max-width: 100%;
+  }
+  button {
+    cursor: pointer;
+    margin: 3px;
+  }
+  button:hover,
+  button:focus,
+  .active {
+    background: #ffbc65;
+    color: #171712;
+  }
+  textarea {
+    width: 100%;
+    height: 25vh;
+  }
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 25vh;
+    overflow: auto;
+    color: #ffbf69;
+  }
+  small {
+    letter-spacing: 2px;
+  }
+  #touch {
+    position: fixed;
+    bottom: 4%;
+    width: 100%;
+    display: none;
+    justify-content: space-between;
+    touch-action: none;
+  }
+  #touch button {
+    padding: 14px;
+  }
+  @media (pointer: coarse) {
+    #touch {
+      display: flex;
+    }
+    #msg {
+      bottom: 23%;
+      width: 90%;
+    }
+  }
+  [hidden] {
+    display: none !important;
+  }
+  #panel:has(.assist) {
+    padding: clamp(12px, 2vw, 24px);
+  }
+  .objective {
+    font: bold 1.18em/1.35 Arial;
+    color: #fff4d8;
+    margin: 10px 0;
+  }
+  .goal {
+    width: calc(100% - 38px);
+    font-size: 16px;
+    border-color: #ffc775;
+  }
+  .assist {
+    margin: 10px 0;
+    font-size: 0.92em;
+  }
+  .tools > div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid #ffc77529;
+    padding: 3px 0;
+  }
+  .tools span {
+    color: #d8c3a3;
+    overflow-wrap: anywhere;
+  }
+  .assist button {
+    padding: 5px 8px;
+    transition: transform 0.1s;
+  }
+  .assist button:active,
+  button:active {
+    transform: translateY(2px) scale(0.96);
+  }
+  .tools strong {
+    color: #91ebcf;
+    font-weight: normal;
+  }
+  select {
+    font: inherit;
+    background: #101613;
+    color: #91ebcf;
+    border: 1px solid #438670;
+    padding: 8px;
+    max-width: 12ch;
+  }
+  .preview {
+    overflow-wrap: anywhere;
+    margin: 6px 0;
+  }
+  .preview button {
+    padding: 2px 6px;
+    margin: 2px;
+  }
+  .variable,
+  .join {
+    color: #91ebcf;
+  }
+  .variable {
+    background: #18312b;
+    border-color: #438670;
+  }
+  .hint {
+    color: #e4cfad;
+  }
+  .fix,
+  .prove {
+    background: #ffbf69;
+    color: #171712;
+    overflow-wrap: anywhere;
+  }
+  .assist button:hover {
+    background: #ffdd9b;
+    color: #111;
+  }
+  pre[role="status"]:empty {
+    display: none;
+  }
+  pre[role="status"] {
+    background: #100f0a;
+    padding: 8px;
+    border-left: 3px solid #91ebcf;
+    margin: 6px 0;
+    max-height: 17vh;
+  }
+  @media (max-width: 600px) {
+    #panel:has(.assist) button {
+      padding: 6px;
+      margin: 2px;
+    }
+    .tools > div {
+      gap: 2px;
+    }
+    .tools span {
+      font-size: 12px;
+    }
+    .assist {
+      font-size: 13px;
+    }
+  }
+  #panel:has(.assist) {
+    padding-block: 12px;
+  }
+
+  .assist button:focus {
+    color: #111;
+    background: #ffbc65;
+  }
+  .preview:empty {
+    display: none;
+  }
+</style>
+<div id="hud">
+  <span id="loc"></span>
+  <div id="msg"></div>
+</div>
+<div id="touch">
+  <div>
+    <button data-key="KeyA">◀</button><button data-key="KeyW">▲</button
+    ><button data-key="KeyS">▼</button><button data-key="KeyD">▶</button>
+  </div>
+  <div><button id="use">E</button><button id="book">☰</button></div>
+</div>
+<div id="screen"><section id="panel"></section></div>
+<script src="cases.js"></script>
+<script type="module" src="game.js"></script>

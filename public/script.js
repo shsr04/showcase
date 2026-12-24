@@ -1,3 +1,5 @@
+import { installDrawers } from "./drawers/drawers.js";
+
 const canvas = document.getElementById("bgCanvas");
 const warpCanvas = document.getElementById("warpCanvas");
 const warpCtx = warpCanvas.getContext("2d");
@@ -754,6 +756,52 @@ function playInsertWarp(disk) {
     });
 }
 
+function playDrawerSound(kind) {
+    if (!audioUnlocked || !audioCtx || !masterGain) return;
+
+    const now = audioCtx.currentTime;
+    const length = kind === "slide" ? 0.22 : 0.05;
+    const samples = Math.floor(audioCtx.sampleRate * length);
+    const buffer = audioCtx.createBuffer(1, samples, audioCtx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < samples; i++) {
+        data[i] = Math.random() * 2 - 1;
+    }
+
+    const noise = audioCtx.createBufferSource();
+    const filter = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+    noise.buffer = buffer;
+    filter.type = "bandpass";
+    gain.gain.setValueAtTime(0.0001, now);
+    if (kind === "slide") {
+        filter.Q.value = 1.6;
+        filter.frequency.setValueAtTime(420, now);
+        filter.frequency.linearRampToValueAtTime(980, now + length);
+        gain.gain.linearRampToValueAtTime(0.16, now + length * 0.4);
+    } else {
+        filter.Q.value = 3;
+        filter.frequency.value = 2100;
+        gain.gain.linearRampToValueAtTime(0.3, now + 0.004);
+
+        const bump = audioCtx.createOscillator();
+        const bumpGain = audioCtx.createGain();
+        bump.frequency.setValueAtTime(110, now);
+        bump.frequency.exponentialRampToValueAtTime(46, now + 0.11);
+        bumpGain.gain.setValueAtTime(0.24, now);
+        bumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+        bump.connect(bumpGain);
+        bumpGain.connect(masterGain);
+        bump.start(now);
+        bump.stop(now + 0.14);
+    }
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + length);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    noise.start(now);
+}
+
 function updateReaderForDisk(disk, verb = "SCANNING") {
     readerTitle.textContent = disk.dataset.title || "UNKNOWN DISK";
     readerMessage.textContent = disk.dataset.copy ?? "The machine cannot explain this cartridge.";
@@ -801,6 +849,16 @@ function launchDisk(disk) {
     window.setTimeout(() => {
         window.location.href = disk.href;
     }, 1850);
+}
+
+/** Clears the launch effect when the browser's Back button restores this page from its cache. */
+function resetLaunch() {
+    stopReaderBootLoop();
+    warpActive = false;
+    warpCtx.clearRect(0, 0, width, height);
+    document.body.classList.remove("warp-active", "launch-flash");
+    reader.classList.remove("is-loading", "is-hot");
+    clearArm();
 }
 
 function isInsideReader(x, y) {
@@ -934,6 +992,9 @@ function installDiskInteractions() {
 
 function installGlobalInteractions() {
     window.addEventListener("resize", resize);
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) resetLaunch();
+    });
     document.addEventListener("pointerdown", (event) => {
         if (!dragState.active && !event.target.closest(".diskette, .reader")) {
             clearArm();
@@ -955,6 +1016,16 @@ function installGlobalInteractions() {
     window.addEventListener("touchstart", ensureAudio, { once: true, passive: true });
 }
 
+const drawers = installDrawers({
+    desk: document.getElementById("desk"),
+    grid: document.getElementById("diskGrid"),
+    reader,
+    disks,
+    reducedMotion,
+    isLocked: () => dragState.active || reader.classList.contains("is-loading"),
+    onSwitch: clearArm,
+    playSound: playDrawerSound,
+});
 resize();
 installDiskInteractions();
 installGlobalInteractions();
@@ -966,4 +1037,19 @@ if (webgl) {
     } else {
         requestAnimationFrame(renderBackground);
     }
+}
+
+/** Replaces the plain drawer buttons with the 3D desk. The page stays usable if this fails. */
+async function modelDesk() {
+    const { createDeskScene } = await import("./drawers/scene.js");
+    const deskScene = createDeskScene({
+        canvas: document.getElementById("deskCanvas"),
+        counts: drawers.counts,
+        onLost: () => drawers.setScene(null),
+    });
+    if (await deskScene.warmUp()) drawers.setScene(deskScene);
+}
+
+if (webgl) {
+    modelDesk().catch((error) => console.warn("The drawers stay plain buttons.", error));
 }

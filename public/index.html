@@ -22,6 +22,11 @@
             <p class="terminal-subtitle">Explore the cyberspace wilderness.</p>
         </header>
 
+        <div class="desk" id="desk">
+            <canvas id="deskCanvas" aria-hidden="true"></canvas>
+            <div class="desk-drawers" id="deskDrawers" role="tablist" aria-label="Diskette drawers"></div>
+        </div>
+
         <section class="control-deck" aria-label="Minigame disk selector">
             <div class="reader-column">
                 <div class="reader" id="reader" aria-label="Game reader drop target">
@@ -45,7 +50,7 @@
 
             </div>
 
-            <div class="disk-grid" id="diskGrid">
+            <div class="disk-grid" id="diskGrid" role="tabpanel">
                 <a class="diskette" href="./glider" draggable="true" data-tone="glider" data-code="NVG-01" data-title="Voxel Glider" data-copy="Navigate the voxel labyrinth." aria-label="Voxel Glider diskette. Drag to reader.">
                     <span class="disk-top">
                         <span class="disk-code">VOX-01</span>
@@ -274,12 +279,13 @@
                 </a>
                 <a class="diskette" href="./a320/" draggable="true" data-tone="a320" data-code="AIR-20" data-title="A320" data-copy="Fly across America." aria-label="A320 diskette"><span class="disk-top"><span class="disk-code">AIR-20</span><span class="write-protect"></span></span><span class="disk-shutter"></span><span class="disk-label"><strong>A320</strong><span>Fly across America.</span></span></a>
                 <a class="diskette" href="./goban/" draggable="true" data-tone="goban" data-code="GBN-21" data-title="Goban" data-copy="Play Go against the machine." aria-label="Goban diskette"><span class="disk-top"><span class="disk-code">GBN-21</span><span class="write-protect"></span></span><span class="disk-shutter"></span><span class="disk-label"><strong>Goban</strong><span>Play Go against the machine.</span></span></a>
+                <a class="diskette" href="./phoenix-racer/" draggable="true" data-tone="phoenix-racer" data-code="PHX-22" data-title="PHOENIX RACER" data-copy="Race along the edge of night." aria-label="PHOENIX RACER diskette"><span class="disk-top"><span class="disk-code">PHX-22</span><span class="write-protect"></span></span><span class="disk-shutter"></span><span class="disk-label"><strong>PHOENIX RACER</strong><span>Race along the edge of night.</span></span></a>
             </div>
         </section>
     </main>
 
     <div class="drag-ghost" id="dragGhost" aria-hidden="true"></div>
 
-    <script src="script.js"></script>
+    <script type="module" src="script.js"></script>
 </body>
 </html>

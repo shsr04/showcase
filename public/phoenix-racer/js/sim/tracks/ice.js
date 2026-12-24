@@ -1,0 +1,41 @@
+import { spiral } from "./shapes.js";
+
+/** Ice Caverns: an icy spiral down into the dark, then a climb to the big leap. */
+export default {
+  id: "ice",
+  name: "Ice Caverns",
+  side: "night",
+  laps: 3,
+  width: 11.5,
+  wall: 1.3,
+  grip: 0.74,
+  nodes: [
+    { p: [0, 0, 0] },
+    { p: [0, 0, 120] },
+    { p: [55, 4, 225] },
+    { p: [20, 7, 340], kind: "tunnel" },
+    ...spiral({ at: [-90, 335], radius: 62, from: 90, sweep: 360, heights: [6, -9], kind: "tunnel", bank: 0.8 }),
+    { p: [-190, -12, 392], kind: "tunnel" },
+    { p: [-280, -15, 405], kind: "tunnel" },
+    { p: [-385, -15, 375], bank: 0.9 },
+    { p: [-445, -11, 290] },
+    { p: [-445, -8, 200], kind: "loop", dir: [0, -1], length: 160, shift: 18 },
+    { p: [-428, -6, 60] },
+    { p: [-385, 0, -30], kind: "tunnel" },
+    { p: [-300, 7, -85], kind: "tunnel" },
+    { p: [-270, 13, -165], kind: "tunnel" },
+    { p: [-200, 18, -230], bank: 0.8 },
+    { p: [-100, 19, -245], kind: "jump", ramp: 3.6 },
+    { p: [-53, 12, -246] },
+    { p: [50, 6, -245] },
+    { p: [120, 2, -195], bank: 0.9 },
+    { p: [85, 0, -122], kind: "repair" },
+    { p: [14, 0, -68] },
+  ],
+  boosts: [
+    { node: 0, d: 60, x: 2 },
+    { node: 16, d: 30, x: 0 },
+    { node: 18, d: 40, x: 0 },
+    { node: 22, d: 20, x: 0 },
+  ],
+};

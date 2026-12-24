@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#07080c" />
+  <title>PHOENIX RACER</title>
+  <meta name="description" content="Race along the edge of night on a planet that never turns." />
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+  <script type="module" src="./js/main.js"></script>
+</head>
+<body data-state="menu">
+  <canvas id="view" aria-label="Race view"></canvas>
+
+  <main id="menu" class="panel" hidden>
+    <h1>PHOENIX RACER</h1>
+    <div class="page" data-page="Race">
+      <div class="cards">
+        <section class="card" data-slot="track" role="group" aria-label="Track"></section>
+        <section class="card" data-slot="car" role="group" aria-label="Car"></section>
+      </div>
+      <div class="launch">
+        <section class="slim" data-slot="difficulty" role="group" aria-label="Rivals"></section>
+        <div class="actions">
+          <button type="button" class="main" data-mode="single" data-font="labelInk">Race</button>
+          <button type="button" class="two" data-mode="season"><span data-font="label">Championship</span> <span data-slot="season"></span></button>
+          <button type="button" data-mode="trial" data-font="label">Time trial</button>
+        </div>
+      </div>
+    </div>
+    <div class="page options" data-page="Options" hidden>
+      <label><span data-font="text">Music</span><input type="range" min="0" max="1" step="0.05" data-volume="music" /></label>
+      <label><span data-font="text">Effects</span><input type="range" min="0" max="1" step="0.05" data-volume="effects" /></label>
+      <label><span data-font="text">1990s picture</span><input type="checkbox" data-retro /></label>
+    </div>
+    <div class="page" data-page="Controls" hidden>
+      <ul class="keys">
+        <li><kbd data-font="text">↑</kbd><kbd data-font="text">W</kbd><span data-font="dim">gas</span></li>
+        <li><kbd data-font="text">↓</kbd><kbd data-font="text">S</kbd><span data-font="dim">brake</span></li>
+        <li><kbd data-font="text">←</kbd><kbd data-font="text">→</kbd><kbd data-font="text">A</kbd><kbd data-font="text">D</kbd><span data-font="dim">steer</span></li>
+        <li><kbd data-font="text">Space</kbd><span data-font="dim">drift</span></li>
+        <li><kbd data-font="text">Shift</kbd><span data-font="dim">turbo</span></li>
+        <li><kbd data-font="text">Q</kbd><kbd data-font="text">E</kbd><span data-font="dim">slam</span></li>
+        <li><kbd data-font="text">C</kbd><span data-font="dim">camera</span></li>
+        <li><kbd data-font="text">R</kbd><span data-font="dim">back to road</span></li>
+        <li><kbd data-font="text">Esc</kbd><span data-font="dim">pause</span></li>
+      </ul>
+      <p data-font="text">Drift, jump or follow a rival closely to charge the turbo. Big crashes drain the hull, and with no hull left the car is wrecked. The repair lane refills it.</p>
+    </div>
+    <nav class="pager" aria-label="Pages">
+      <button type="button" data-turn="-1"><span data-font="label" aria-hidden="true">‹</span><span data-slot="back"></span></button>
+      <span data-slot="page"></span>
+      <button type="button" data-turn="1"><span data-slot="on"></span><span data-font="label" aria-hidden="true">›</span></button>
+    </nav>
+  </main>
+
+  <canvas id="hud" hidden aria-hidden="true"></canvas>
+  <p id="say" class="spoken" aria-live="polite"></p>
+
+  <div id="touch" hidden>
+    <div class="touch-top"><button type="button" data-tap="reset" data-font="text">Reset</button><button type="button" data-tap="camera" data-font="text">View</button><button type="button" data-tap="pause" data-font="text">Pause</button></div>
+    <div class="touch-side is-upper"><button type="button" data-tap="slamLeft" data-font="text">← Slam</button><button type="button" data-hold="turbo" data-font="hot">Turbo</button><button type="button" data-tap="slamRight" data-font="text">Slam →</button></div>
+    <div class="touch-side is-left"><button type="button" data-hold="left" aria-label="Left" data-font="head">←</button><button type="button" data-hold="right" aria-label="Right" data-font="head">→</button></div>
+    <div class="touch-side is-right"><button type="button" data-hold="drift" data-font="text">Drift</button><button type="button" data-hold="brake" data-font="text">Brake</button><button type="button" class="main" data-hold="gas" data-font="dark">Gas</button></div>
+  </div>
+
+  <section id="pause" class="panel small" hidden aria-labelledby="pauseTitle">
+    <h2 id="pauseTitle" data-font="headHot">Paused</h2>
+    <div class="actions column">
+      <button type="button" class="main" data-do="resume" data-font="labelInk">Resume</button>
+      <button type="button" data-do="restart" data-font="label">Restart race</button>
+      <button type="button" data-do="quit" data-font="label">Main menu</button>
+    </div>
+    <div class="options">
+      <label><span data-font="text">Music</span><input type="range" min="0" max="1" step="0.05" data-volume="music" /></label>
+      <label><span data-font="text">Effects</span><input type="range" min="0" max="1" step="0.05" data-volume="effects" /></label>
+    </div>
+  </section>
+
+  <section id="results" class="panel small" hidden aria-labelledby="resultsTitle">
+    <h2 id="resultsTitle" data-slot="title" data-font="headHot"></h2>
+    <div class="page" data-page="Race">
+    <table><thead><tr><th data-font="dim">No.</th><th data-font="dim">Driver</th><th data-font="dim">Car</th><th data-font="dim">Time</th><th data-font="dim">Best lap</th></tr></thead><tbody data-slot="rows"></tbody></table>
+    </div>
+    <div class="page" data-page="Table" hidden>
+    <table data-slot="table"><caption data-font="text"></caption><tbody></tbody></table>
+    </div>
+    <nav class="pager" aria-label="Pages">
+      <button type="button" data-turn="-1"><span data-font="label" aria-hidden="true">‹</span><span data-slot="back"></span></button>
+      <span data-slot="page"></span>
+      <button type="button" data-turn="1"><span data-slot="on"></span><span data-font="label" aria-hidden="true">›</span></button>
+    </nav>
+    <div class="actions">
+      <button type="button" class="main" data-do="next" data-font="labelInk">Race again</button>
+      <button type="button" data-do="quit" data-font="label">Main menu</button>
+    </div>
+  </section>
+
+  <section id="story" class="panel small" hidden aria-labelledby="storyTitle">
+    <p data-slot="count" data-font="dim"></p>
+    <h2 id="storyTitle" data-font="headHot"></h2>
+    <div class="radio">
+      <canvas data-slot="map" width="80" height="62" aria-hidden="true"></canvas>
+      <p data-slot="message" data-font="text"></p>
+    </div>
+    <p data-slot="standing" data-font="hot"></p>
+    <div class="actions">
+      <button type="button" class="main" data-do="go" data-font="labelInk">Race</button>
+      <button type="button" data-do="renew" data-font="label">New season</button>
+      <button type="button" data-do="quit" data-font="label">Main menu</button>
+    </div>
+  </section>
+
+  <p id="broken" class="panel small" hidden data-font="text">PHOENIX RACER needs WebGL. Turn on hardware acceleration or try another browser.</p>
+</body>
+</html>
