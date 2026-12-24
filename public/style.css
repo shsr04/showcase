@@ -809,3 +809,6 @@ h1::after {
         display: none;
     }
 }
+.diskette:nth-child(19) { --x: 41%; --y: 61%; --tilt: -7deg; z-index: 11; }
+.diskette:nth-child(20) { --x: 66%; --y: 72%; --tilt: 4deg; z-index: 12; }
+.diskette:nth-child(21) { --x: 11%; --y: 79%; --tilt: -3deg; z-index: 12; }

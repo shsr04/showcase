@@ -1,0 +1,66 @@
+/* Dictionary of shapes. Scoped to body[data-mode="dictionary"] and .view-dictionary. */
+
+body[data-mode="dictionary"] .view-dictionary { display: flex; }
+
+.dict-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dict-head h2 { margin: 0; font: 600 20px/1.2 var(--serif); letter-spacing: 0.03em; }
+.dict-head h2:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 4px; }
+
+.view-dictionary input[type="search"] {
+  width: 100%; height: 38px; padding: 0 12px; border-radius: 9px;
+  border: 1px solid var(--line); background: rgba(0, 0, 0, 0.22);
+  color: var(--ink); font: inherit;
+}
+.view-dictionary input[type="search"]:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+
+.dict-bands { grid-template-columns: repeat(5, 1fr); }
+.dict-bands span { font-size: 12px; padding: 0 2px; }
+
+#dictList { display: flex; flex-direction: column; gap: 14px; }
+.dict-cat h3 {
+  margin: 0 0 6px; color: var(--mute);
+  font: 600 11.5px/1 var(--sans); letter-spacing: 0.14em; text-transform: uppercase;
+}
+
+.dict-cat details { border-top: 1px solid var(--line); }
+.dict-cat details:last-child { border-bottom: 1px solid var(--line); }
+
+.dict-cat summary {
+  list-style: none; display: flex; align-items: center; gap: 8px;
+  min-height: 40px; padding: 6px 4px; cursor: pointer; border-radius: 6px;
+}
+.dict-cat summary::-webkit-details-marker { display: none; }
+.dict-cat summary:hover { background: rgba(255, 240, 210, 0.05); }
+.dict-cat summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.dict-cat summary::before {
+  content: ""; flex: none; width: 0.55em; height: 0.55em;
+  border-right: 2px solid var(--mute); border-bottom: 2px solid var(--mute);
+  rotate: -45deg; margin-inline: 4px 2px;
+}
+.dict-cat details[open] > summary::before { rotate: 45deg; }
+.dict-cat details[open] > summary .dict-name { color: var(--gold); }
+
+.dict-name { font-family: var(--serif); font-style: italic; font-size: 16px; flex: 1 1 auto; min-width: 0; }
+.dict-band {
+  flex: none; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--line);
+  color: var(--mute); font: 11.5px/1.2 var(--sans);
+}
+.dict-seen { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--gold); }
+
+.dict-body { padding: 2px 6px 12px 28px; }
+.dict-body .fine { margin: 0 0 4px; }
+.dict-text { margin: 8px 0 0; line-height: 1.5; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .dict-cat summary::before { transition: rotate 0.15s; }
+}
+
+/* Narrow and portrait screens: a smaller diagram stays in view while the list scrolls. */
+@media (max-width: 860px), (max-aspect-ratio: 1/1) {
+  body[data-mode="dictionary"] .board-wrap {
+    --bs: min(calc(100vw - 16px), 42dvh);
+    position: sticky; top: 0; z-index: 1;
+    background: var(--bg);
+  }
+  .dict-cat details { scroll-margin-top: calc(42dvh + 8px); }
+}
