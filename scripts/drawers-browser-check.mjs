@@ -122,8 +122,9 @@ const cases = {
     assert.ok(second.every((t) => !first.includes(t)));
     await choose(page, "III");
     const third = await visibleTitles(page);
-    assert.equal(third.length, 6);
+    assert.equal(third.length, 7);
     assert.ok(third.includes("PHOENIX RACER"));
+    assert.ok(third.includes("Seafarer"));
     assert.equal(await page.getAttribute('.diskette[data-title="PHOENIX RACER"]', "href"), "./phoenix-racer/");
     await page.reload();
     await idle(page);
@@ -161,7 +162,7 @@ const cases = {
       tabs[2].click();
     });
     await idle(page);
-    assert.equal((await visibleTitles(page)).length, 6);
+    assert.equal((await visibleTitles(page)).length, 7);
     assert.equal(await page.locator('[role=tab][aria-selected="true"]').count(), 1);
   },
   async "focus moves to the new drawer's button"({ page }) {

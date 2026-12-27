@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <title>Seafarer</title>
+  <meta name="description" content="Sail a Portuguese galleon through the swell off the Cape of Storms." />
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none; touch-action: none; }
+    canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+    #veil { position: fixed; inset: 0; background: #000; pointer-events: none; transition: opacity 3.5s ease; }
+    #veil.gone { opacity: 0; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="view" tabindex="0" aria-label="Seafarer viewport"></canvas>
+  <div id="veil"></div>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
